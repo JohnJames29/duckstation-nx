@@ -350,7 +350,7 @@ void Settings::Load(SettingsInterface& si)
   {
     // Ignore types when multitap not enabled
     const auto [port, slot] = Controller::ConvertPadToPortAndSlot(i);
-    if (Controller::PadIsMultitapSlot(slot) && !mtap_enabled[port])
+    if (Controller::PadIsMultitapSlot(i) && !mtap_enabled[port])
     {
       controller_types[i] = ControllerType::None;
       continue;

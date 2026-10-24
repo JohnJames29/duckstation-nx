@@ -26,6 +26,11 @@
 #include "util/ini_settings_interface.h"
 #include "util/input_manager.h"
 #include "util/postprocessing.h"
+#ifdef __SWITCH__
+#include "util/switch_input_source.h"
+#include "util/switch_shortcuts.h"
+#include "game_database.h"
+#endif
 
 #include "common/byte_stream.h"
 #include "common/error.h"
@@ -1364,7 +1369,12 @@ void FullscreenUI::DrawLandingWindow()
 
   ImGui::PushStyleColor(ImGuiCol_Text, UIBackgroundTextColor);
 
-  if (BeginHorizontalMenu("landing_window", menu_pos, menu_size, 4))
+  #ifdef __SWITCH__
+  const int landing_items=5;
+#else
+  const int landing_items=4;
+#endif
+  if (BeginHorizontalMenu("landing_window", menu_pos, menu_size, landing_items))
   {
     ResetFocusHere();
 
@@ -1387,6 +1397,12 @@ void FullscreenUI::DrawLandingWindow()
     {
       SwitchToSettings();
     }
+
+#ifdef __SWITCH__
+    if (HorizontalMenuItem(GetCachedTexture("fullscreenui/applications-system.png"), "Connect Controllers",
+        "Pair controllers and choose player order using the Switch system screen."))
+      Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
+#endif
 
     if (HorizontalMenuItem(GetCachedTexture("fullscreenui/exit.png"), FSUI_CSTR("Exit"),
                            FSUI_CSTR("Return to desktop mode, or exit the application.")) ||
@@ -3631,16 +3647,114 @@ void FullscreenUI::DrawControllerSettingsPage()
   SettingsInterface* bsi = GetEditingSettingsInterface();
   const bool game_settings = IsEditingGameSettings(bsi);
 
+
+#ifdef __SWITCH__
+  using Layout=SwitchInputPolicy::Layout;
+  static unsigned edit_player=0;
+  static Layout edit_layout=Layout::Full;
+  static bool show_advanced=false;
+  const auto* game=s_game_settings_entry ? GameDatabase::GetEntryForSerial(s_game_settings_entry->serial) :
+                      (game_settings ? System::GetGameDatabaseEntry() : nullptr);
+  const unsigned max_players=game?std::clamp<unsigned>(game->max_players,1,8):8;
+  edit_player=std::min(edit_player,max_players-1);
+  const std::string profile=SwitchInputSource::ProfileSection(edit_player,edit_layout);
+  MenuHeading("Native Switch controllers");
+  if(MenuButton(ICON_FA_GAMEPAD " Connect Controllers", "Open the Switch pairing and player-order screen."))
+    Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
+  DrawToggleSetting(bsi,"Automatic player ports and multitap",
+    "Use the identified game's player limit. Keeps controller type choices and saved mappings.",
+    "SwitchInput","AutoPlayers",true);
+  if(MenuButtonWithValue("Player order", "Preferences follow this player slot when controllers are replaced.",
+       fmt::format("Player {}",edit_player+1).c_str())) {
+    ImGuiFullscreen::ChoiceDialogOptions options;
+    for(unsigned i=0;i<max_players;i++) options.emplace_back(fmt::format("Player {}",i+1),i==edit_player);
+    OpenChoiceDialog("Choose player",false,std::move(options),[](s32 i,const std::string&,bool){
+      if(i>=0) edit_player=i;
+      CloseChoiceDialog();
+    });
+  }
+  if(MenuButtonWithValue("Controller layout", "Full controllers, left Joy-Con and right Joy-Con keep separate preferences.",
+      SwitchInputPolicy::LayoutName(edit_layout))) {
+    OpenChoiceDialog("Choose layout",false,{{"Paired Joy-Cons / full controller",edit_layout==Layout::Full},
+      {"Left Joy-Con, sideways",edit_layout==Layout::Left},{"Right Joy-Con, sideways",edit_layout==Layout::Right}},
+      [](s32 i,const std::string&,bool){if(i>=0) edit_layout=static_cast<Layout>(i);CloseChoiceDialog();});
+  }
+  const std::string type_section=fmt::format("SwitchPlayer{}",edit_player+1);
+  if(MenuButtonWithValue("PlayStation controller type", "Automatic preserves the existing game/controller compatibility setting.",
+      bsi->GetStringValue(type_section.c_str(),"Type","Automatic").c_str())) {
+    OpenChoiceDialog("PlayStation controller type",false,{{"Automatic / existing setting",false},
+      {"Digital Controller",false},{"Analog Controller (DualShock)",false},{"Disconnected",false}},
+      [game_settings,type_section](s32 i,const std::string&,bool){
+        if(i>=0) {auto lock=Host::GetSettingsLock();auto* si=GetEditingSettingsInterface(game_settings);
+          if(i==0) si->DeleteValue(type_section.c_str(),"Type");
+          else si->SetStringValue(type_section.c_str(),"Type",i==1?"DigitalController":i==2?"AnalogController":"None");
+          SetSettingsChanged(si);
+        } CloseChoiceDialog();
+      });
+  }
+  if(edit_layout!=Layout::Full)
+    ActiveButton("Sideways: SL/SR = L1/R1; L/ZL or R/ZR = L2/R2. Stick click = Select. Hold +/- for menu.",false,false);
+  else
+    ActiveButton("Physical face positions match PlayStation. Press both stick clicks for the quick menu.",false,false);
+  const auto* info=Controller::GetControllerInfo(ControllerType::AnalogController);
+  if(MenuButton("Reset this layout to automatic defaults", "Only this player's selected layout is reset. Other settings are kept.")) {
+    for(const auto& binding:info->bindings)
+      bsi->SetStringValue(profile.c_str(),binding.name,
+        SwitchInputSource::DefaultBinding(binding.generic_mapping,edit_player,edit_layout).c_str());
+    SetSettingsChanged(bsi);
+  }
+  if(game_settings&&MenuButton("Reset game mapping overrides", "Remove this game's Switch mappings for every player; inherit global preferences.")) {
+    for(unsigned player=0;player<8;player++) for(auto layout:{Layout::Full,Layout::Left,Layout::Right})
+      bsi->ClearSection(SwitchInputSource::ProfileSection(player,layout).c_str());
+    SetSettingsChanged(bsi);
+  }
+  MenuHeading(game_settings?"This game's mappings (otherwise inherit global)":"Global mappings (otherwise automatic)");
+  // Values describe physical positions after native orientation normalization.
+  // No connection/device identifier is persisted; all bindings use player order.
+  static constexpr const char* keys[]={"B","A","Y","X","L","R","ZL","ZR","Plus","Minus",
+    "DPadUp","DPadRight","DPadDown","DPadLeft","-LeftX","+LeftX","-LeftY","+LeftY",
+    "LStick","RStick","-RightX","+RightX","-RightY","+RightY"};
+  static constexpr const char* labels[]={"Bottom face","Right face","Left face","Top face",
+    "L / SL","R / SR","ZL / upper corner shoulder","ZR / lower corner shoulder",
+    "Start (+/- short press)","Select (Minus / single stick click)",
+    "D-pad / single stick up","D-pad / single stick right","D-pad / single stick down","D-pad / single stick left",
+    "Left stick left","Left stick right","Left stick up","Left stick down",
+    "Left stick click (full controller)","Right stick click (full controller)",
+    "Right stick left","Right stick right","Right stick up","Right stick down"};
+  for(const auto& binding:info->bindings) {
+    const std::string key=binding.name;
+    const std::string current=bsi->GetStringValue(profile.c_str(),key.c_str(),"Inherit");
+    if(MenuButtonWithValue(fmt::format("{}##{}",Host::TranslateToCString(info->name,binding.display_name),profile).c_str(),
+         nullptr,current.empty()?"Unbound":current.c_str(),true,LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY)) {
+      ImGuiFullscreen::ChoiceDialogOptions options={{"Inherit global / automatic",false},{"Unbound",false}};
+      const unsigned count=edit_layout==Layout::Full?std::size(keys):18;
+      for(unsigned i=0;i<count;i++) options.emplace_back(labels[i],false);
+      OpenChoiceDialog("Assign a physical control",false,std::move(options),
+        [game_settings,profile,key,player=edit_player](s32 i,const std::string&,bool){
+          if(i>=0) { auto lock=Host::GetSettingsLock();auto* si=GetEditingSettingsInterface(game_settings);
+            if(i==0) si->DeleteValue(profile.c_str(),key.c_str());
+            else si->SetStringValue(profile.c_str(),key.c_str(),i==1?"":fmt::format("P{}/{}",player,keys[i-2]).c_str());
+            SetSettingsChanged(si);
+          } CloseChoiceDialog();
+        });
+    }
+  }
+  if(MenuButton(show_advanced?"Hide advanced controller settings":"Advanced controller settings",
+      "Existing controller profiles, analog options, macros and manual multitap configuration."))
+    show_advanced=!show_advanced;
+  if(!show_advanced) { EndMenuButtons(); return; }
+#endif
+
   MenuHeading(FSUI_CSTR("Configuration"));
 
   if (IsEditingGameSettings(bsi))
   {
     if (DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_COG, "Per-Game Configuration"),
-                          FSUI_CSTR("Uses game-specific settings for controllers for this game."), "Pad",
+                          FSUI_CSTR("Uses game-specific settings for controllers for this game."), "ControllerPorts",
                           "UseGameSettingsForController", false, IsEditingGameSettings(bsi), false))
     {
       // did we just enable per-game for the first time?
-      if (bsi->GetBoolValue("Pad", "UseGameSettingsForController", false) &&
+      if (bsi->GetBoolValue("ControllerPorts", "UseGameSettingsForController", false) &&
           !bsi->GetBoolValue("Pad", "GameSettingsInitialized", false))
       {
         bsi->SetBoolValue("Pad", "GameSettingsInitialized", true);
@@ -3649,7 +3763,7 @@ void FullscreenUI::DrawControllerSettingsPage()
     }
   }
 
-  if (IsEditingGameSettings(bsi) && !bsi->GetBoolValue("Pad", "UseGameSettingsForController", false))
+  if (IsEditingGameSettings(bsi) && !bsi->GetBoolValue("ControllerPorts", "UseGameSettingsForController", false))
   {
     // nothing to edit..
     EndMenuButtons();
@@ -5242,7 +5356,11 @@ void FullscreenUI::DrawPauseMenu()
                             ImGuiWindowFlags_NoBackground))
   {
     static constexpr u32 submenu_item_count[] = {
+#ifdef __SWITCH__
+      13, // None
+#else
       12, // None
+#endif
       4,  // Exit
       3,  // Achievements
     };
@@ -5264,6 +5382,11 @@ void FullscreenUI::DrawPauseMenu()
 
         if (ActiveButton(FSUI_ICONSTR(ICON_FA_PLAY, "Resume Game"), false) || WantsToCloseMenu())
           ClosePauseMenu();
+
+#ifdef __SWITCH__
+        if (ActiveButton(ICON_FA_GAMEPAD " Connect Controllers", false))
+          Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
+#endif
 
         if (ActiveButton(FSUI_ICONSTR(ICON_FA_FAST_FORWARD, "Toggle Fast Forward"), false))
         {
@@ -6538,7 +6661,11 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
 {
   ImGuiFullscreen::ChoiceDialogOptions options = {
     {FSUI_ICONSTR(ICON_FA_WRENCH, "Game Properties"), false},
+#ifdef __SWITCH__
+    {ICON_FA_HOME " Create / Update HOME Shortcut", false},
+#else
     {FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Open Containing Directory"), false},
+#endif
     {FSUI_ICONSTR(ICON_FA_PLAY, "Resume Game"), false},
     {FSUI_ICONSTR(ICON_FA_UNDO, "Load State"), false},
     {FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Default Boot"), false},
@@ -6550,14 +6677,31 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
 
   OpenChoiceDialog(
     entry->title.c_str(), false, std::move(options),
-    [entry_path = entry->path, entry_serial = entry->serial](s32 index, const std::string& title, bool checked) {
+    [entry_path = entry->path, entry_serial = entry->serial, entry_title=entry->title,
+     entry_cover=GameList::GetCoverImagePathForEntry(entry)](s32 index, const std::string& title, bool checked) {
       switch (index)
       {
         case 0: // Open Game Properties
           SwitchToGameSettingsForPath(entry_path);
           break;
         case 1: // Open Containing Directory
+#ifdef __SWITCH__
+          Host::RunOnCPUThread([entry_path,entry_serial,entry_title,entry_cover](){
+            ImGuiFullscreen::OpenConfirmMessageDialog("Create HOME shortcut", 
+              "Install or update a HOME icon for " + entry_title +
+              ". It will use the shared DuckStation installation and this game's saved settings. " +
+              (entry_cover.empty()?"No cover is assigned; the DuckStation icon will be used.":"The library cover will be used as its artwork."),
+              [entry_path,entry_serial,entry_title,entry_cover](bool yes){
+                if(!yes) return;
+                Error error;
+                if(SwitchShortcuts::Create(entry_path,entry_serial,entry_title,entry_cover,&error))
+                  ImGuiFullscreen::ShowToast("HOME shortcut ready",entry_title);
+                else ImGuiFullscreen::OpenInfoMessageDialog("Shortcut could not be completed",error.GetDescription());
+              }, "Create / Update", "Cancel");
+          });
+#else
           ExitFullscreenAndOpenURL(Path::CreateFileURL(Path::GetDirectory(entry_path)));
+#endif
           break;
         case 2: // Resume Game
           DoStartPath(entry_path, System::GetGameSaveStateFileName(entry_serial, -1));

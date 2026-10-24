@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: (GPL-3.0 OR CC-BY-NC-ND-4.0)
 
 #include "system.h"
+#ifdef __SWITCH__
+#include "util/switch_input_source.h"
+#endif
 #include "IconsFontAwesome5.h"
 #include "achievements.h"
 #include "bios.h"
@@ -953,6 +956,9 @@ void System::LoadSettings(bool display_osd_messages)
 
   Host::LoadSettings(si, lock);
   InputManager::ReloadSources(si, lock);
+#ifdef __SWITCH__
+  SwitchInputSource::ApplyPlayerConfiguration(si);
+#endif
   InputManager::ReloadBindings(si, *Host::GetSettingsInterfaceForBindings());
 
   // apply compatibility settings
@@ -1058,7 +1064,8 @@ bool System::UpdateGameSettingsLayer()
   bool use_game_settings_for_controller = false;
   if (new_interface)
   {
-    new_interface->GetBoolValue("ControllerPorts", "UseGameSettingsForController", &use_game_settings_for_controller);
+    if (!new_interface->GetBoolValue("ControllerPorts", "UseGameSettingsForController", &use_game_settings_for_controller))
+      new_interface->GetBoolValue("Pad", "UseGameSettingsForController", &use_game_settings_for_controller);
     if (!use_game_settings_for_controller)
       new_interface->GetStringValue("ControllerPorts", "InputProfileName", &input_profile_name);
   }
@@ -1388,6 +1395,18 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
 
   // Update running game, this will apply settings as well.
   UpdateRunningGame(disc ? disc->GetFileName().c_str() : parameters.filename.c_str(), disc.get(), true);
+
+#ifdef __SWITCH__
+  if (!SwitchInputSource::PrepareForGame())
+  {
+    Error::SetString(error, "Controller setup was cancelled or no player-one controller is connected. Connect Controllers from the launcher and try again.");
+    s_state = State::Shutdown;
+    ClearRunningGame();
+    Host::OnSystemDestroyed();
+    Host::OnIdleStateChanged();
+    return false;
+  }
+#endif
 
   if (!parameters.override_exe.empty())
   {

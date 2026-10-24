@@ -1,5 +1,9 @@
 add_subdirectory(common)
 add_subdirectory(util)
+if(NINTENDO_SWITCH)
+  enable_language(ASM)
+  add_subdirectory("${CMAKE_SOURCE_DIR}/dep/switch-forwarder" switch-forwarder)
+endif()
 add_subdirectory(core)
 add_subdirectory(scmversion)
 

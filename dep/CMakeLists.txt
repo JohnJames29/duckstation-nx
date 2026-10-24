@@ -1,4 +1,7 @@
 set(FMT_INSTALL OFF CACHE BOOL "")
+if(NINTENDO_SWITCH)
+  include(switch-uam/Uam.cmake)
+endif()
 add_subdirectory(fmt EXCLUDE_FROM_ALL)
 disable_compiler_warnings_for_target(fmt)
 add_subdirectory(minizip EXCLUDE_FROM_ALL)

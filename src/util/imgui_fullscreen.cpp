@@ -3016,6 +3016,28 @@ void ImGuiFullscreen::DrawToast()
 void ImGuiFullscreen::SetTheme(bool light)
 {
   s_light_theme = light;
+#ifdef __SWITCH__
+  // PS1 console grey and DuckStation gold, rendered by the existing lightweight UI.
+  if(!light) {
+    UIBackgroundColor=HEX_TO_IMVEC4(0x171b27,0xff);
+    UIBackgroundTextColor=HEX_TO_IMVEC4(0xf2f1eb,0xff);
+    UIBackgroundLineColor=HEX_TO_IMVEC4(0x79839c,0xff);
+    UIBackgroundHighlightColor=HEX_TO_IMVEC4(0x37445b,0xff);
+    UIPopupBackgroundColor=HEX_TO_IMVEC4(0x202737,0xfa);
+    UIPrimaryColor=HEX_TO_IMVEC4(0x26334c,0xff);
+    UIPrimaryLightColor=HEX_TO_IMVEC4(0x465775,0xff);
+    UIPrimaryDarkColor=HEX_TO_IMVEC4(0x101522,0xff);
+    UIPrimaryTextColor=HEX_TO_IMVEC4(0xffffff,0xff);
+    UIDisabledColor=HEX_TO_IMVEC4(0x9297a6,0xff);
+    UITextHighlightColor=HEX_TO_IMVEC4(0xffd27a,0xff);
+    UIPrimaryLineColor=HEX_TO_IMVEC4(0x9ba9c3,0xff);
+    UISecondaryColor=HEX_TO_IMVEC4(0x3c557c,0xff);
+    UISecondaryStrongColor=HEX_TO_IMVEC4(0xe8af52,0xff);
+    UISecondaryWeakColor=HEX_TO_IMVEC4(0x26334c,0xff);
+    UISecondaryTextColor=HEX_TO_IMVEC4(0xffffff,0xff);
+    return;
+  }
+#endif
 
   if (!light)
   {

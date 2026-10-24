@@ -45,6 +45,7 @@
 
 #ifdef __SWITCH__
 #include <switch.h>
+#include "util/switch_shortcuts.h"
 #endif
 
 Log_SetChannel(NoGUIHost);
@@ -242,6 +243,26 @@ bool NoGUIHost::InitializeConfig(std::string settings_filename)
   Host::Internal::SetBaseSettingsLayer(s_base_settings_interface.get());
 
   u32 settings_version;
+#ifdef __SWITCH__
+  const bool existing_settings = FileSystem::FileExists(s_base_settings_interface->GetFileName().c_str());
+  if (existing_settings && (!s_base_settings_interface->Load() ||
+      !s_base_settings_interface->GetUIntValue("Main", "SettingsVersion", &settings_version) ||
+      settings_version != SETTINGS_VERSION))
+  {
+    g_nogui_window->ReportError("Settings preserved", "The existing settings.ini could not be read or uses a different version. It has not been overwritten. Restore a backup or move it aside to create new settings.");
+    return false;
+  }
+  if (existing_settings)
+  {
+    const std::string backup = s_base_settings_interface->GetFileName() + ".before-switch-candidate";
+    if (!FileSystem::FileExists(backup.c_str()) &&
+        !FileSystem::CopyFilePath(s_base_settings_interface->GetFileName().c_str(), backup.c_str(), false))
+    {
+      g_nogui_window->ReportError("Settings preserved", "Cannot back up settings.ini before the first candidate run. Check free space on the SD card.");
+      return false;
+    }
+  }
+#endif
   if (!s_base_settings_interface->Load() ||
       !s_base_settings_interface->GetUIntValue("Main", "SettingsVersion", &settings_version) ||
       settings_version != SETTINGS_VERSION)
@@ -1053,6 +1074,9 @@ bool NoGUIHost::ParseCommandLineParametersAndInitializeConfig(int argc, char* ar
   std::optional<s32> state_index;
   std::string settings_filename;
   bool starting_bios = false;
+#ifdef __SWITCH__
+  std::string shortcut_key;
+#endif
 
   bool no_more_args = false;
 
@@ -1068,6 +1092,13 @@ bool NoGUIHost::ParseCommandLineParametersAndInitializeConfig(int argc, char* ar
         PrintCommandLineHelp(argv[0]);
         return false;
       }
+#ifdef __SWITCH__
+      else if (CHECK_ARG_PARAM("--game-key"))
+      {
+        shortcut_key = argv[++i];
+        continue;
+      }
+#endif
       else if (CHECK_ARG("-version"))
       {
         PrintCommandLineVersion();
@@ -1187,6 +1218,20 @@ bool NoGUIHost::ParseCommandLineParametersAndInitializeConfig(int argc, char* ar
   }
 
   // Check the file we're starting actually exists.
+#ifdef __SWITCH__
+  if (!shortcut_key.empty())
+  {
+    Error error;
+    std::string path;
+    if (!SwitchShortcuts::Resolve(shortcut_key, &path, &error))
+    {
+      g_nogui_window->ReportError("HOME shortcut needs attention", error.GetDescription());
+      autoboot.reset();
+      return true; // Keep the library available for recovery.
+    }
+    AutoBoot(autoboot)->filename = std::move(path);
+  }
+#endif
 
   if (autoboot && !autoboot->filename.empty() && !FileSystem::FileExists(autoboot->filename.c_str()))
   {

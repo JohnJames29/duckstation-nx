@@ -4,7 +4,7 @@
 
 #include <cstring>
 
-#include <uam.h>
+#include "UamBridge.h"
 
 #include "deko3d_device.h"
 
@@ -41,12 +41,15 @@ std::unique_ptr<GPUShader> Deko3DDevice::CreateShaderFromBinary(GPUShaderStage s
   auto& device = Deko3DDevice::GetInstance();
   auto& shaderHeap = device.GetShaderHeap();
 
+  if (data.size() < sizeof(DkshHeader)) return {};
   const DkshHeader* header = reinterpret_cast<const DkshHeader*>(data.data());
+  if (header->magic != 0x48534b44 || header->control_sz > data.size() ||
+      header->code_sz > data.size() - header->control_sz || header->control_sz < sizeof(DkshHeader)) return {};
   u8* control = new u8[header->control_sz];
   memcpy(control, &data[0], header->control_sz);
 
   auto memory = shaderHeap.Alloc(header->code_sz, DK_SHADER_CODE_ALIGNMENT);
-  std::memcpy(shaderHeap.CPUPointer<void>(memory), &data[header->control_sz], data.size_bytes());
+  std::memcpy(shaderHeap.CPUPointer<void>(memory), &data[header->control_sz], header->code_sz);
 
   dk::Shader shader;
   dk::ShaderMaker{shaderHeap.GetMemBlock(), memory.offset}.setControl(control).setProgramId(0).initialize(shader);
@@ -71,15 +74,15 @@ std::unique_ptr<GPUShader> Deko3DDevice::CreateShaderFromSource(GPUShaderStage s
     return {};
   }
 
-  const uam_pipeline_stage to_uam_stage[] = {uam_pipeline_stage_vertex, uam_pipeline_stage_fragment,
-                                             uam_pipeline_stage_geometry, uam_pipeline_stage_compute};
+  const int to_uam_stage[] = {UamStage_Vertex, UamStage_Fragment, UamStage_Geometry, UamStage_Compute};
 
   std::string sourceNullTerminated(source);
 
-  u8* shader_out;
-  u32 shader_size;
-  if (!uam_compileDksh(to_uam_stage[static_cast<u32>(stage)], sourceNullTerminated.c_str(), 3, &shader_out,
-                       &shader_size))
+  size_t shader_size=0;
+  char* log=nullptr;
+  u8* shader_out=static_cast<u8*>(UamCompileGlsl(sourceNullTerminated.c_str(),to_uam_stage[static_cast<u32>(stage)],&shader_size,&log));
+  if(log) { if(!shader_out) Log_ErrorPrintf("UAM: %s",log); std::free(log); }
+  if (!shader_out)
   {
     const char* const stageStrings[] = {"vertex", "fragment", "geometry", "compute"};
     Log_ErrorPrintf("Failed to compile %s shader:\n%s", stageStrings[static_cast<u32>(stage)],

@@ -1,6 +1,16 @@
 #include "switch_input_source.h"
 #include "common/string_util.h"
 #include "core/host.h"
+#include "core/system.h"
+#include "core/controller.h"
+#include "core/settings.h"
+#include "core/game_database.h"
+#include "core/fullscreen_ui.h"
+#include "common/settings_interface.h"
+#include "common/timer.h"
+#include "imgui_manager.h"
+#include <algorithm>
+#include <cmath>
 
 #include "common/bitutils.h"
 
@@ -18,10 +28,6 @@ static const GenericInputBinding s_switch_generic_axis[][2] = {
   {GenericInputBinding::RightStickUp, GenericInputBinding::RightStickDown},
 };
 
-static u64 pseudo_buttons = HidNpadButton_StickLLeft | HidNpadButton_StickLUp | HidNpadButton_StickLRight |
-                            HidNpadButton_StickLDown | HidNpadButton_StickRLeft | HidNpadButton_StickRUp |
-                            HidNpadButton_StickRRight | HidNpadButton_StickRDown;
-
 static const GenericInputBinding s_switch_generic_binding_button_mapping[] = {
   GenericInputBinding::Circle,   GenericInputBinding::Cross,   GenericInputBinding::Triangle,
   GenericInputBinding::Square,   GenericInputBinding::L3,      GenericInputBinding::R3,
@@ -38,85 +44,263 @@ static const GenericInputBinding s_switch_generic_binding_button_mapping[] = {
 static_assert(std::size(s_switch_button_names) == SwitchInputSource::NUM_BUTTONS);
 static_assert(std::size(s_switch_generic_binding_button_mapping) == SwitchInputSource::NUM_BUTTONS);
 
-SwitchInputSource::SwitchInputSource() {}
 
-SwitchInputSource::~SwitchInputSource() {}
+using namespace SwitchInputPolicy;
+SwitchInputSource* SwitchInputSource::s_instance = nullptr;
+std::atomic<bool> SwitchInputSource::s_reset_requested{false};
+std::atomic<bool> SwitchInputSource::s_pairing{false};
+static_assert(static_cast<u64>(A) == HidNpadButton_A && static_cast<u64>(RSR) == HidNpadButton_RightSR);
+SwitchInputSource::SwitchInputSource() = default;
+SwitchInputSource::~SwitchInputSource() { if (s_instance==this) s_instance=nullptr; }
 
-bool SwitchInputSource::Initialize(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock)
+bool SwitchInputSource::Initialize(SettingsInterface&, std::unique_lock<std::mutex>&)
 {
-  padConfigureInput(NUM_CONTROLLERS, HidNpadStyleSet_NpadStandard);
-  padInitialize(&m_controllers[0].pad_state, HidNpadIdType_Handheld, HidNpadIdType_No1);
-  padInitialize(&m_controllers[1].pad_state, HidNpadIdType_No2);
-  padInitialize(&m_controllers[2].pad_state, HidNpadIdType_No3);
-  padInitialize(&m_controllers[3].pad_state, HidNpadIdType_No4);
-
-  for (u32 i = 0; i < 4; i++)
-  {
-    hidInitializeVibrationDevices(m_controllers[i].vibration_handles, 2, static_cast<HidNpadIdType>(i),
-                                             HidNpadStyleSet_NpadStandard);
+  s_instance=this;
+  padConfigureInput(NUM_CONTROLLERS, HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadGc | HidNpadStyleTag_NpadSystemExt);
+  hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
+  padInitialize(&m_handheld, HidNpadIdType_Handheld);
+  for (u32 i=0;i<NUM_CONTROLLERS;i++) {
+    m_controllers[i].id=static_cast<HidNpadIdType>(i);
+    padInitialize(&m_controllers[i].pad_state, static_cast<HidNpadIdType>(i));
+    m_controllers[i].has_style_event=R_SUCCEEDED(hidAcquireNpadStyleSetUpdateEventHandle(
+      static_cast<HidNpadIdType>(i),&m_controllers[i].style_event,true));
   }
-  hidInitializeVibrationDevices(&m_controllers[0].vibration_handles[2], 2, HidNpadIdType_Handheld,
-                                           HidNpadStyleTag_NpadHandheld);
   return true;
 }
-void SwitchInputSource::UpdateSettings(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock) {}
-void SwitchInputSource::Shutdown() {}
+void SwitchInputSource::UpdateSettings(SettingsInterface&, std::unique_lock<std::mutex>&) { s_reset_requested=true; }
+void SwitchInputSource::Shutdown() {
+  ResetAll();
+  for(auto& data:m_controllers) if(data.has_style_event) { eventClose(&data.style_event); data.has_style_event=false; }
+  if(s_instance==this) s_instance=nullptr;
+}
+void SwitchInputSource::RequestInputReset() { s_reset_requested=true; }
+bool SwitchInputSource::IsPairing() { return s_pairing.load(); }
+bool SwitchInputSource::ReloadDevices() { s_reset_requested=true; return true; }
 
-bool SwitchInputSource::ReloadDevices()
+void SwitchInputSource::ReleaseState(u32 player)
 {
-  PollEvents();
-  return true;
+  ControllerData& data=m_controllers[player];
+  // Clear binding state without synthesizing a pressed hotkey on the next poll.
+  InputManager::ClearBindStateFromSource(MakeGenericControllerButtonKey(InputSourceType::Switch,player,0),true);
+  InputManager::ClearBindStateFromSource(MakeGenericControllerAxisKey(InputSourceType::Switch,player,0),true);
+  if (player==0) {
+    for (u32 b=0;b<NUM_BUTTONS;b++)
+      if(s_switch_generic_binding_button_mapping[b]!=GenericInputBinding::Unknown)
+        ImGuiManager::ProcessGenericInputEvent(s_switch_generic_binding_button_mapping[b],0.f);
+    for (const auto& a:s_switch_generic_axis)
+      for(auto b:a) ImGuiManager::ProcessGenericInputEvent(b,0.f);
+  }
+  for(unsigned v=0;v<data.vibration_count;v++) {
+    HidVibrationValue stop={0.f,160.f,0.f,320.f};
+    hidSendVibrationValue(data.vibration_handles[v],&stop);
+  }
+  data.buttons=0; data.axes={}; data.barrier.Reset(); data.menu.Reset();
 }
+void SwitchInputSource::ResetAll() { for(u32 i=0;i<NUM_CONTROLLERS;i++) ReleaseState(i); }
 
+bool SwitchInputSource::RefreshTopology()
+{
+  padUpdate(&m_handheld);
+  const u32 attached=HidNpadAttribute_IsLeftWired|HidNpadAttribute_IsRightWired;
+  const bool handheld=appletGetOperationMode()==AppletOperationMode_Handheld &&
+    padIsConnected(&m_handheld) && (padGetAttributes(&m_handheld)&attached)==attached;
+  bool changed=false;
+  for(u32 i=0;i<NUM_CONTROLLERS;i++) {
+    auto& data=m_controllers[i];
+    const HidNpadIdType id=(i==0&&handheld)?HidNpadIdType_Handheld:static_cast<HidNpadIdType>(i);
+    const bool id_changed=data.id!=id;
+    if(id_changed) { ReleaseState(i); data.id=id; padInitialize(&data.pad_state,id); }
+    padUpdate(&data.pad_state);
+    const bool connected=padIsConnected(&data.pad_state) && i<m_player_limit;
+    const u32 style=connected?padGetStyleSet(&data.pad_state):0;
+    const bool style_event=data.has_style_event&&R_SUCCEEDED(eventWait(&data.style_event,0));
+    if(id_changed || style_event || connected!=data.connected || style!=data.style) {
+      ReleaseState(i);
+      data.connected=connected; data.style=style;
+      data.layout=(style&HidNpadStyleTag_NpadJoyLeft)?Layout::Left:
+                  (style&HidNpadStyleTag_NpadJoyRight)?Layout::Right:Layout::Full;
+      data.vibration_count=0;
+      if(connected) {
+        const unsigned count=(data.layout==Layout::Full && !(style&HidNpadStyleTag_NpadGc))?2:1;
+        if(R_SUCCEEDED(hidInitializeVibrationDevices(data.vibration_handles,count,id,static_cast<HidNpadStyleTag>(style))))
+          data.vibration_count=count;
+        Host::OnInputDeviceConnected(fmt::format("P{}",i),fmt::format("Player {} ({})",i+1,LayoutName(data.layout)));
+      } else Host::OnInputDeviceDisconnected(fmt::format("P{}",i));
+      changed=true;
+    }
+  }
+  return changed;
+}
+void SwitchInputSource::ReloadBindings()
+{
+  ResetAll();
+  auto lock=Host::GetSettingsLock();
+  InputManager::ReloadBindings(*Host::GetSettingsInterface(),*Host::GetSettingsInterfaceForBindings());
+}
 void SwitchInputSource::PollEvents()
 {
-  for (u32 i = 0; i < NUM_CONTROLLERS; i++)
-  {
-    padUpdate(&m_controllers[i].pad_state);
-
-    bool is_connected = padIsConnected(&m_controllers[i].pad_state);
-    if (is_connected)
-    {
-      std::string ident(StringUtil::StdStringFromFormat("P%u", i));
-      if (!m_controllers[i].connected)
-        Host::OnInputDeviceConnected(ident, ident);
-
-      UpdateState(i);
+  if(s_reset_requested.exchange(false)) ResetAll();
+  if(RefreshTopology()) ReloadBindings();
+  // No controller events are delivered while HOME/applet/sleep owns focus.
+  if(appletGetFocusState()!=AppletFocusState_InFocus) { ResetAll(); return; }
+  for(u32 i=0;i<NUM_CONTROLLERS;i++) if(m_controllers[i].connected) UpdateState(i);
+}
+void SwitchInputSource::UpdateState(u32 player)
+{
+  auto& data=m_controllers[player];
+  const auto left=padGetStickPos(&data.pad_state,0), right=padGetStickPos(&data.pad_state,1);
+  Sample sample=Normalize(data.layout,padGetButtons(&data.pad_state),
+    {left.x/32767.f,left.y/32767.f,right.x/32767.f,right.y/32767.f});
+  if(data.layout==Layout::Full) {
+    for(u32 pad=0;pad<NUM_CONTROLLER_AND_CARD_PORTS;pad++) {
+      if(PlayerForPad(pad)!=static_cast<int>(player)||g_settings.controller_types[pad]!=ControllerType::DigitalController) continue;
+      if(sample.axes[0]<-0.5f) sample.buttons|=Left;
+      if(sample.axes[0]>0.5f) sample.buttons|=Right;
+      if(sample.axes[1]<-0.5f) sample.buttons|=Up;
+      if(sample.axes[1]>0.5f) sample.buttons|=Down;
     }
-    else if (m_controllers[i].connected)
-    {
-      std::string ident(StringUtil::StdStringFromFormat("P%u", i));
-      Host::OnInputDeviceDisconnected(ident);
+  }
+  if(!data.barrier.Accept(sample)) return;
+  if(data.menu.Update(data.layout,sample,Common::Timer::GetCurrentValue()/static_cast<double>(Common::Timer::ConvertSecondsToValue(1.0)))) {
+    ResetAll();
+    FullscreenUI::OpenPauseMenu();
+    return;
+  }
+  for(u32 axis=0;axis<4;axis++) {
+    const float value=std::clamp(sample.axes[axis],-1.f,1.f);
+    // UI is owned by player one to prevent duplicate navigation from multiple pads.
+    if(player==0) {
+      ImGuiManager::ProcessGenericInputEvent(s_switch_generic_axis[axis][0],std::max(-value,0.f));
+      ImGuiManager::ProcessGenericInputEvent(s_switch_generic_axis[axis][1],std::max(value,0.f));
     }
-
-    m_controllers[i].connected = is_connected;
+    InputManager::InvokeEvents(MakeGenericControllerAxisKey(InputSourceType::Switch,player,axis),value,GenericInputBinding::Unknown);
+    data.axes[axis]=value;
+  }
+  u64 diff=sample.buttons^data.buttons;
+  data.buttons=sample.buttons;
+  while(diff) {
+    const u32 button=CountTrailingZeros(diff); diff&=~(1ULL<<button);
+    InputManager::InvokeEvents(MakeGenericControllerButtonKey(InputSourceType::Switch,player,button),
+      (sample.buttons&(1ULL<<button))?1.f:0.f,
+      player==0?s_switch_generic_binding_button_mapping[button]:GenericInputBinding::Unknown);
   }
 }
 
-void SwitchInputSource::UpdateState(u32 controller)
+bool SwitchInputSource::ConnectControllers(bool force)
 {
-  for (u32 i = 0; i < 2; i++)
-  {
-    HidAnalogStickState state = padGetStickPos(&m_controllers[controller].pad_state, i);
-    InputManager::InvokeEvents(MakeGenericControllerAxisKey(InputSourceType::Switch, controller, 2 * i + 0),
-                               static_cast<float>(state.x) / JOYSTICK_MAX, GenericInputBinding::Unknown);
-    InputManager::InvokeEvents(MakeGenericControllerAxisKey(InputSourceType::Switch, controller, 2 * i + 1),
-                               static_cast<float>(state.y) / -JOYSTICK_MAX, GenericInputBinding::Unknown);
+  if(!s_instance || appletGetAppletType()!=AppletType_Application) return false;
+  auto& self=*s_instance;
+  if(self.RefreshTopology()) self.ReloadBindings();
+  if(!force&&self.m_controllers[0].connected) return true;
+  const bool paused=System::IsPaused();
+  if(System::IsValid()) System::PauseSystem(true);
+  self.ResetAll();
+  HidLaControllerSupportArg arg;
+  hidLaCreateControllerSupportArg(&arg);
+  arg.hdr.player_count_min=1;
+  arg.hdr.player_count_max=static_cast<s8>(self.m_player_limit);
+  arg.hdr.enable_take_over_connection=1;
+  arg.hdr.enable_left_justify=1;
+  arg.hdr.enable_permit_joy_dual=1;
+  arg.hdr.enable_single_mode=self.m_player_limit==1;
+  HidLaControllerSupportResultInfo result{};
+  s_pairing=true;
+  const Result rc=force?hidLaShowControllerSupportForSystem(&result,&arg,true):hidLaShowControllerSupport(&result,&arg);
+  s_pairing=false;
+  self.RefreshTopology(); self.ReloadBindings();
+  const bool valid=R_SUCCEEDED(rc)&&self.m_controllers[0].connected;
+  if(System::IsValid()&&!paused&&valid) System::PauseSystem(false);
+  if(!valid&&System::IsValid()) FullscreenUI::OpenPauseMenu();
+  return valid;
+}
+bool SwitchInputSource::PrepareForGame() { return ConnectControllers(false); }
+Layout SwitchInputSource::PlayerLayout(u32 player)
+{
+  return s_instance&&player<NUM_CONTROLLERS?s_instance->m_controllers[player].layout:Layout::Full;
+}
+std::string SwitchInputSource::ProfileSection(u32 player, Layout layout)
+{
+  return fmt::format("SwitchPlayer{}{}",player+1,LayoutName(layout));
+}
+void SwitchInputSource::ApplyPlayerConfiguration(SettingsInterface& si)
+{
+  const auto* game=System::GetGameDatabaseEntry();
+  const unsigned limit=game?std::clamp<unsigned>(game->max_players,1,8):1;
+  if(s_instance) s_instance->m_player_limit=System::GetGameSerial().empty()?8:limit;
+  const bool automatic=game&&si.GetBoolValue("SwitchInput","AutoPlayers",true);
+  if(automatic)
+    g_settings.multitap_mode=limit>4?MultitapMode::BothPorts:limit>2?MultitapMode::Port1Only:MultitapMode::Disabled;
+  // Existing digital/analog choices are retained. Only absent players get a usable type.
+  for(u32 pad=0;pad<NUM_CONTROLLER_AND_CARD_PORTS;pad++) {
+    const int player=PlayerForPad(pad);
+    if(player<0) { g_settings.controller_types[pad]=ControllerType::None; continue; }
+    // Read the stored type again after automatic multitap configuration: the
+    // normal loader ignores slots that weren't enabled by the saved mode.
+    if(automatic) {
+      const std::string type=si.GetStringValue(Controller::GetSettingsSection(pad).c_str(),"Type");
+      const auto parsed=Settings::ParseControllerTypeName(type.c_str());
+      g_settings.controller_types[pad]=(parsed&&*parsed!=ControllerType::None)?*parsed:
+        (g_settings.controller_types[pad]==ControllerType::None?ControllerType::DigitalController:g_settings.controller_types[pad]);
+    }
+    const std::string type=si.GetStringValue(fmt::format("SwitchPlayer{}",player+1).c_str(),"Type");
+    if(const auto parsed=Settings::ParseControllerTypeName(type.c_str());parsed)
+      g_settings.controller_types[pad]=*parsed;
   }
-  u64 buttons = padGetButtons(&m_controllers[controller].pad_state);
-  buttons &= ~pseudo_buttons;
-  buttons &= (1ull << NUM_BUTTONS) - 1;
-
-  u64 buttons_diff = buttons ^ m_controllers[controller].buttons;
-  m_controllers[controller].buttons = buttons;
-  while (buttons_diff)
-  {
-    u32 button = CountTrailingZeros(buttons_diff);
-    buttons_diff &= ~(1ull << button);
-    float value = buttons & (1ull << button) ? 1.f : 0.f;
-    InputManager::InvokeEvents(MakeGenericControllerButtonKey(InputSourceType::Switch, controller, button), value,
-                               s_switch_generic_binding_button_mapping[button]);
+}
+int SwitchInputSource::PlayerForPad(u32 pad)
+{
+  return PlayerForSlot(pad,g_settings.IsMultitapPortEnabled(0),g_settings.IsMultitapPortEnabled(1),
+                       s_instance?s_instance->m_player_limit:8);
+}
+std::string SwitchInputSource::DefaultBinding(GenericInputBinding binding,u32 player,Layout layout)
+{
+  // Singles synthesize D-pad from their rotated stick. Avoid also driving analog
+  // axes by default; a game may deliberately choose an analog-only override.
+  if(layout==Layout::Full) {
+    for(u32 axis=0;axis<4;axis++) for(u32 dir=0;dir<2;dir++)
+      if(s_switch_generic_axis[axis][dir]==binding)
+        return fmt::format("P{}/{}{}",player,dir?'+':'-',s_switch_axis_names[axis]);
   }
+  if(layout!=Layout::Full&&(binding==GenericInputBinding::L3||binding==GenericInputBinding::R3)) return {};
+  for(u32 b=0;b<NUM_BUTTONS;b++)
+    if(binding!=GenericInputBinding::Unknown&&s_switch_generic_binding_button_mapping[b]==binding)
+      return fmt::format("P{}/{}",player,s_switch_button_names[b]);
+  return {};
+}
+void SwitchInputSource::ResolvePadBindings(SettingsInterface& output,SettingsInterface& legacy,u32 pad)
+{
+  const int player=PlayerForPad(pad);
+  if(player<0) return;
+  const auto layout=PlayerLayout(player);
+  const std::string section=Controller::GetSettingsSection(pad), profile=ProfileSection(player,layout);
+  // Do not mutate saved settings during connection, replacement, or default selection.
+  output.SetKeyValueList(section.c_str(),legacy.GetKeyValueList(section.c_str()));
+  const auto* info=Controller::GetControllerInfo(g_settings.controller_types[pad]);
+  auto* game=Host::Internal::GetGameSettingsLayer();
+  auto* global=Host::Internal::GetBaseSettingsLayer();
+  const bool game_legacy=game&&game->GetBoolValue("ControllerPorts","UseGameSettingsForController",
+                                              game->GetBoolValue("Pad","UseGameSettingsForController",false));
+  for(const auto& binding:info->bindings) {
+    SettingsInterface* source=nullptr;
+    const char* source_section=profile.c_str();
+    if(game&&game->ContainsValue(profile.c_str(),binding.name)) source=game;
+    else if(layout==Layout::Full&&game_legacy&&game->ContainsValue(section.c_str(),binding.name)) {
+      source=game; source_section=section.c_str();
+    }
+    else if(global->ContainsValue(profile.c_str(),binding.name)) source=global;
+    else if(layout==Layout::Full&&legacy.ContainsValue(section.c_str(),binding.name)) {
+      // Legacy custom full-controller bindings keep their original semantics.
+      const auto old=legacy.GetStringList(section.c_str(),binding.name);
+      if(old.empty()||std::any_of(old.begin(),old.end(),[](const std::string& v){return v.starts_with("P");})) {
+        source=&legacy; source_section=section.c_str();
+      }
+    }
+    if(source) output.SetStringList(section.c_str(),binding.name,source->GetStringList(source_section,binding.name));
+    else output.SetStringValue(section.c_str(),binding.name,DefaultBinding(binding.generic_mapping,player,layout).c_str());
+  }
+  // Legacy macro chords cannot safely cross into a single Joy-Con layout.
+  if(layout!=Layout::Full) for(u32 i=1;i<=InputManager::NUM_MACRO_BUTTONS_PER_CONTROLLER;i++)
+    output.DeleteValue(section.c_str(),fmt::format("Macro{}",i).c_str());
 }
 
 std::vector<std::pair<std::string, std::string>> SwitchInputSource::EnumerateDevices()
@@ -124,7 +308,7 @@ std::vector<std::pair<std::string, std::string>> SwitchInputSource::EnumerateDev
   std::vector<std::pair<std::string, std::string>> result;
   for (u32 i = 0; i < NUM_CONTROLLERS; i++)
   {
-    if (padIsConnected(&m_controllers[i].pad_state))
+    if (m_controllers[i].connected)
     {
       std::string ident(StringUtil::StdStringFromFormat("P%u", i));
       result.emplace_back(ident, ident);
@@ -140,7 +324,7 @@ std::vector<InputBindingKey> SwitchInputSource::EnumerateMotors()
   InputBindingKey key = {};
   key.source_type = InputSourceType::Switch;
 
-  for (u32 i = 0; i < 4; i++)
+  for (u32 i = 0; i < NUM_CONTROLLERS; i++)
   {
     key.source_index = i;
     key.source_subtype = InputSubclass::ControllerMotor;
@@ -155,6 +339,7 @@ std::vector<InputBindingKey> SwitchInputSource::EnumerateMotors()
 
 bool SwitchInputSource::GetGenericBindingMapping(const std::string_view& device, GenericInputBindingMapping* mapping)
 {
+  if(device.size()!=2||device[0]!='P'||device[1]<'0'||device[1]>='0'+NUM_CONTROLLERS) return false;
   for (u32 i = 0; i < NUM_AXIS; i++)
   {
     mapping->emplace_back(s_switch_generic_axis[i][0],
@@ -174,18 +359,21 @@ bool SwitchInputSource::GetGenericBindingMapping(const std::string_view& device,
   return true;
 }
 
-void SwitchInputSource::UpdateMotorState(InputBindingKey key, float intensity) {}
+void SwitchInputSource::UpdateMotorState(InputBindingKey key, float intensity)
+{
+  UpdateMotorState(key,key,intensity,intensity);
+}
 void SwitchInputSource::UpdateMotorState(InputBindingKey large_key, InputBindingKey small_key, float large_intensity,
                                          float small_intensity)
 {
-  if (large_key.source_index != small_key.source_index)
+  if (large_key.source_index >= NUM_CONTROLLERS || large_key.source_index != small_key.source_index)
     return;
 
   ControllerData& data = m_controllers[large_key.source_index];
 
   if (data.connected)
   {
-    for (u32 i = 0; i < 2; i++)
+    for (u32 i = 0; i < data.vibration_count; i++)
     {
       HidVibrationValue value = {0};
       float intensity = i == 0 ? small_intensity : large_intensity;
@@ -212,8 +400,7 @@ void SwitchInputSource::UpdateMotorState(InputBindingKey large_key, InputBinding
       }
 
       hidSendVibrationValue(data.vibration_handles[i], &value);
-      if (large_key.source_index == 0)
-        hidSendVibrationValue(data.vibration_handles[i + 2], &value);
+
     }
   }
 }
@@ -221,7 +408,7 @@ void SwitchInputSource::UpdateMotorState(InputBindingKey large_key, InputBinding
 std::optional<InputBindingKey> SwitchInputSource::ParseKeyString(const std::string_view& device,
                                                                  const std::string_view& binding)
 {
-  if (device.size() != 2 || device[0] != 'P' || !isdigit(device[1]))
+  if (device.size() != 2 || device[0] != 'P' || (device[1] < '0' || device[1] >= '0' + NUM_CONTROLLERS))
     return std::nullopt;
   if (binding.empty())
     return std::nullopt;
@@ -280,14 +467,14 @@ TinyString SwitchInputSource::ConvertKeyToString(InputBindingKey key)
 {
   TinyString ret;
 
-  if (key.source_type == InputSourceType::Switch)
+  if (key.source_type == InputSourceType::Switch && key.source_index < NUM_CONTROLLERS)
   {
     if (key.source_subtype == InputSubclass::ControllerAxis && key.data < NUM_AXIS)
     {
-      ret.format("P{}/{}{}", static_cast<u32>(key.source_index), key.invert ? '-' : '+',
+      ret.format("P{}/{}{}", static_cast<u32>(key.source_index), key.modifier == InputModifier::Negate ? '-' : '+',
         s_switch_axis_names[key.data]);
     }
-    else if (key.source_subtype == InputSubclass::ControllerButton && key.data < NUM_BUTTONS)
+    else if (key.source_subtype == InputSubclass::ControllerButton && key.data < NUM_BUTTONS && s_switch_button_names[key.data])
     {
       ret.format("P{}/{}", static_cast<u32>(key.source_index),
         s_switch_button_names[key.data]);

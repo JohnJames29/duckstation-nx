@@ -9,7 +9,7 @@
 #include <utility>
 
 #include <switch.h>
-#include <uam.h>
+
 
 Log_SetChannel(Deko3D_Device);
 
@@ -162,7 +162,7 @@ bool Deko3DDevice::CreateDevice(const std::string_view& adapter, bool threaded_p
                                 std::optional<bool> exclusive_fullscreen_control, FeatureMask disabled_features,
                                 Error* error)
 {
-  uam_init();
+  // Pinned UAM bridge initializes its frontend on first shader compile.
 
   m_features.dual_source_blend = true;
   m_features.per_sample_shading = true;
@@ -230,7 +230,7 @@ void Deko3DDevice::DestroyDevice()
   m_queue.destroy();
   m_device.destroy();
 
-  uam_deinit();
+
 }
 
 bool Deko3DDevice::CreateBuffers()

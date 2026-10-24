@@ -3,6 +3,9 @@
 #include "core/host.h"
 
 #include "util/switch_exception_frame.h"
+#include "util/switch_input_source.h"
+#include "core/system.h"
+#include "core/fullscreen_ui.h"
 
 #include <switch.h>
 
@@ -69,10 +72,11 @@ SwitchNoGUIPlatform::SwitchNoGUIPlatform()
   m_message_loop_running.store(true, std::memory_order_release);
 }
 
-SwitchNoGUIPlatform::~SwitchNoGUIPlatform() = default;
+SwitchNoGUIPlatform::~SwitchNoGUIPlatform() { appletUnhook(&m_applet_cookie); }
 
 void SwitchNoGUIPlatform::AppletModeChange(AppletHookType type)
 {
+  SwitchInputSource::RequestInputReset();
   switch (type)
   {
     case AppletHookType_OnOperationMode:
@@ -81,6 +85,12 @@ void SwitchNoGUIPlatform::AppletModeChange(AppletHookType type)
       NoGUIHost::ProcessPlatformWindowResize(wi->surface_width, wi->surface_height, wi->surface_scale);
       break;
     }
+    case AppletHookType_OnFocusState:
+      if (appletGetFocusState() != AppletFocusState_InFocus && !SwitchInputSource::IsPairing())
+        Host::RunOnCPUThread([]() {
+          if (System::IsValid()) FullscreenUI::OpenPauseMenu();
+        });
+      break;
     default:
       break;
   }

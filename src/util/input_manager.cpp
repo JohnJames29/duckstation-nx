@@ -13,6 +13,10 @@
 #include "core/system.h"
 #include "imgui_manager.h"
 #include "input_source.h"
+#ifdef __SWITCH__
+#include "switch_input_source.h"
+#include "common/memory_settings_interface.h"
+#endif
 
 #include "IconsPromptFont.h"
 
@@ -1082,7 +1086,7 @@ bool InputManager::ProcessEvent(InputBindingKey key, float value, bool skip_butt
   return true;
 }
 
-void InputManager::ClearBindStateFromSource(InputBindingKey key)
+void InputManager::ClearBindStateFromSource(InputBindingKey key, bool cancel_hotkeys)
 {
   // Why are we doing it this way? Because any of the bindings could cause a reload and invalidate our iterators :(.
   // Axis handlers should be fine, so we'll do those as a first pass.
@@ -1134,7 +1138,7 @@ void InputManager::ClearBindStateFromSource(InputBindingKey key)
 
         if (current_mask == binding->full_mask)
         {
-          std::get<InputButtonEventHandler>(binding->handler)(0);
+          std::get<InputButtonEventHandler>(binding->handler)(cancel_hotkeys ? -1 : 0);
           matched = true;
           break;
         }
@@ -1748,7 +1752,13 @@ void InputManager::ReloadBindings(SettingsInterface& si, SettingsInterface& bind
       continue;
 
     const std::string section(Controller::GetSettingsSection(pad));
+#ifdef __SWITCH__
+    MemorySettingsInterface resolved;
+    SwitchInputSource::ResolvePadBindings(resolved, binding_si, pad);
+    AddPadBindings(resolved, section, pad, cinfo);
+#else
     AddPadBindings(binding_si, section, pad, cinfo);
+#endif
     LoadMacroButtonConfig(binding_si, section, pad, cinfo);
   }
 

@@ -15,18 +15,19 @@ if(NINTENDO_SWITCH)
   target_sources(duckstation-nogui PRIVATE
     switch_nogui_platform.cpp
     switch_nogui_platform.h
-    switch_asm.S
+    switch_asm.s
   )
   target_link_libraries(duckstation-nogui PUBLIC "${NX_LIBRARIES}")
 
   nx_generate_nacp (duckstation.nacp
     NAME    "duckstation"
     AUTHOR  "Stenzek, RSDuck (port)"
-    VERSION "pre-release 1"
+    VERSION "Switch candidate 1"
   )
 
   # Create folder early otherwise the CMake script complains
   file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/romfs)
+  add_dependencies(duckstation-nogui switch_forwarder_assets)
 
   if (CMAKE_BUILD_TYPE STREQUAL Debug)
     nx_create_nro(duckstation-nogui

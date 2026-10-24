@@ -987,10 +987,10 @@ bool ImGuiManager::ProcessGenericInputEvent(GenericInputBinding key, float value
     ImGuiKey_GamepadDpadRight, // DPadRight
     ImGuiKey_GamepadDpadLeft,  // DPadLeft
     ImGuiKey_GamepadDpadDown,  // DPadDown
-    ImGuiKey_None,             // LeftStickUp
-    ImGuiKey_None,             // LeftStickRight
-    ImGuiKey_None,             // LeftStickDown
-    ImGuiKey_None,             // LeftStickLeft
+    ImGuiKey_GamepadLStickUp,   // LeftStickUp
+    ImGuiKey_GamepadLStickRight,// LeftStickRight
+    ImGuiKey_GamepadLStickDown, // LeftStickDown
+    ImGuiKey_GamepadLStickLeft, // LeftStickLeft
     ImGuiKey_GamepadL3,        // L3
     ImGuiKey_None,             // RightStickUp
     ImGuiKey_None,             // RightStickRight
@@ -1007,7 +1007,7 @@ bool ImGuiManager::ProcessGenericInputEvent(GenericInputBinding key, float value
     ImGuiKey_GamepadL1,        // L1
     ImGuiKey_GamepadL2,        // L2
     ImGuiKey_GamepadR1,        // R1
-    ImGuiKey_GamepadL2,        // R2
+    ImGuiKey_GamepadR2,        // R2
   };
 
   if (!ImGui::GetCurrentContext())

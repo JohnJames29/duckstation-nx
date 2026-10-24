@@ -1,5 +1,7 @@
 #pragma once
 #include "input_source.h"
+#include "switch_input_policy.h"
+#include <atomic>
 #include <array>
 #include <functional>
 #include <mutex>
@@ -32,25 +34,56 @@ public:
   TinyString ConvertKeyToString(InputBindingKey key) override;
   TinyString ConvertKeyToIcon(InputBindingKey key) override;
 
+  // Call on the CPU thread, except RequestInputReset (applet hook safe).
+  static bool ConnectControllers(bool force);
+  static bool PrepareForGame();
+  static void RequestInputReset();
+  static bool IsPairing();
+  static void ApplyPlayerConfiguration(SettingsInterface& si);
+  static int PlayerForPad(u32 pad);
+  static SwitchInputPolicy::Layout PlayerLayout(u32 player);
+  static std::string ProfileSection(u32 player, SwitchInputPolicy::Layout layout);
+  static std::string DefaultBinding(GenericInputBinding binding, u32 player,
+                                    SwitchInputPolicy::Layout layout);
+  static void ResolvePadBindings(SettingsInterface& output, SettingsInterface& legacy, u32 pad);
+
   enum : u32
   {
-    NUM_CONTROLLERS = 4,
+    NUM_CONTROLLERS = 8,
     NUM_BUTTONS = 28,
     NUM_AXIS = 4,
   };
 private:
   struct ControllerData
   {
-    HidVibrationDeviceHandle vibration_handles[4];
+    HidVibrationDeviceHandle vibration_handles[2]{};
+    unsigned vibration_count = 0;
 
-    PadState pad_state;
+    PadState pad_state{};
     bool connected = false;
     u64 buttons = 0;
+    u32 style = 0;
+    HidNpadIdType id = HidNpadIdType_No1;
+    std::array<float,4> axes{};
+    SwitchInputPolicy::Layout layout = SwitchInputPolicy::Layout::Full;
+    SwitchInputPolicy::ReleaseBarrier barrier;
+    SwitchInputPolicy::MenuGesture menu;
+    Event style_event{};
+    bool has_style_event = false;
   };
 
   using ControllerDataArray = std::array<ControllerData, NUM_CONTROLLERS>;
 
-  ControllerDataArray m_controllers;
+  ControllerDataArray m_controllers{};
+  PadState m_handheld{};
+  unsigned m_player_limit = 8;
+  static std::atomic<bool> s_reset_requested;
+  static std::atomic<bool> s_pairing;
+  static SwitchInputSource* s_instance;
 
   void UpdateState(u32 controller);
+  void ReleaseState(u32 controller);
+  void ResetAll();
+  bool RefreshTopology();
+  void ReloadBindings();
 };
