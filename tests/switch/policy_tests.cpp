@@ -16,8 +16,10 @@ void orientation()
 {
   // Physical bottom, right, left, top; rail shoulders; corner shoulders; select/start.
   const std::array<uint64_t,10> outputs={B,A,Y,X,L,R,ZL,ZR,Minus,Plus};
-  const std::array<uint64_t,10> left={Right,Up,Down,Left,LSL,LSR,L,ZL,LS,Minus};
-  const std::array<uint64_t,10> right={Y,B,X,A,RSL,RSR,R,ZR,RS,Plus};
+  // Independent reference: devkitPro/SDL 0738d3c9, SDL_sysjoystick.c,
+  // switch_buttons_joystick_{left,right}; normalized B is physical bottom.
+  const std::array<uint64_t,10> left={Left,Down,Up,Right,LSL,LSR,L,ZL,LS,Minus};
+  const std::array<uint64_t,10> right={A,X,B,Y,RSL,RSR,R,ZR,RS,Plus};
   for(auto layout:{Layout::Left,Layout::Right}) {
     const auto& physical=layout==Layout::Left?left:right;
     // All simultaneous combinations must preserve independent game actions.
@@ -29,14 +31,23 @@ void orientation()
   }
   for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) {
     // Native sticks are up-positive. Left rotates CCW, right rotates CW.
-    const auto l=Normalize(Layout::Left,0,{float(y),float(x),0,0});
-    const auto r=Normalize(Layout::Right,0,{0,0,float(-y),float(-x)});
+    const auto l=Normalize(Layout::Left,0,{float(-y),float(-x),0,0});
+    const auto r=Normalize(Layout::Right,0,{0,0,float(y),float(x)});
     CHECK(l.axes==r.axes);
     CHECK(l.axes[0]==x&&l.axes[1]==y);
     CHECK(bool(l.buttons&Left)==(x<0)); CHECK(bool(l.buttons&Right)==(x>0));
     CHECK(bool(l.buttons&Up)==(y<0)); CHECK(bool(l.buttons&Down)==(y>0));
     CHECK(l.buttons==r.buttons);
     CHECK(l.axes[2]==0&&l.axes[3]==0);
+  }
+  // SDL's independent cardinal table: sideways left/up/right/down correspond
+  // to native left-stick up/right/down/left, or right-stick down/left/up/right.
+  const std::array<std::array<float,4>,4> native_left={{{0,1,0,0},{1,0,0,0},{0,-1,0,0},{-1,0,0,0}}};
+  const std::array<std::array<float,4>,4> native_right={{{0,0,0,-1},{0,0,-1,0},{0,0,0,1},{0,0,1,0}}};
+  const std::array<uint64_t,4> cardinal={Left,Up,Right,Down};
+  for(unsigned i=0;i<4;i++) {
+    CHECK(Normalize(Layout::Left,0,native_left[i]).buttons==cardinal[i]);
+    CHECK(Normalize(Layout::Right,0,native_right[i]).buttons==cardinal[i]);
   }
   const auto f=Normalize(Layout::Full,A|B|X|Y|LS|RS|L|R|ZL|ZR|Plus|Minus,{.2f,.4f,-.6f,-.8f});
   CHECK(f.buttons==(A|B|X|Y|LS|RS|L|R|ZL|ZR|Plus|Minus));
@@ -98,8 +109,8 @@ void presets_and_ports()
     for(auto preset:{Preset::Standard,Preset::CrashBash,Preset::HouseTrap,Preset::PinkPanther})
       for(uint64_t b:{uint64_t(L),uint64_t(R),uint64_t(ZL),uint64_t(ZR)}) CHECK(PresetShoulder(preset,layout,b)==b);
     // Time Busters aim + shoot + movement: no call/switch leakage.
-    const uint64_t raw=layout==Layout::Left?(LSL|LSR|Right):(RSL|RSR|Y);
-    const auto sample=Normalize(layout,raw,layout==Layout::Left?std::array<float,4>{0,1,0,0}:std::array<float,4>{0,0,0,-1});
+    const uint64_t raw=layout==Layout::Left?(LSL|LSR|Left):(RSL|RSR|A);
+    const auto sample=Normalize(layout,raw,layout==Layout::Left?std::array<float,4>{0,-1,0,0}:std::array<float,4>{0,0,0,1});
     CHECK((sample.buttons&(L|R|B|Right))==(L|R|B|Right)); CHECK(!(sample.buttons&(ZL|ZR)));
   }
   CHECK(PresetShoulder(Preset::TimeBusters,Layout::Full,L)==L);

@@ -67,14 +67,17 @@ inline Sample Normalize(Layout layout, uint64_t raw, std::array<float,4> axes)
     return out;
   }
   const auto map = [&](uint64_t from, uint64_t to) { if(raw & from) out.buttons |= to; };
+  // Rail shoulders up, stick on the left: left Joy-Con rotates CCW, right CW.
+  // Native axes are up-positive; normalized axes are down-positive.
+  // Cross-checked against devkitPro SDL Switch's horizontal Joy-Con mapping.
   if (layout == Layout::Left) {
-    map(Right,B); map(Up,A); map(Down,Y); map(Left,X);
+    map(Left,B); map(Down,A); map(Up,Y); map(Right,X);
     map(LSL,L); map(LSR,R); map(L,ZL); map(ZL,ZR); map(LS,Minus); map(Minus,Plus);
-    out.axes[0]=axes[1]; out.axes[1]=axes[0];
+    out.axes[0]=-axes[1]; out.axes[1]=-axes[0];
   } else {
-    map(Y,B); map(B,A); map(X,Y); map(A,X);
+    map(A,B); map(X,A); map(B,Y); map(Y,X);
     map(RSL,L); map(RSR,R); map(R,ZL); map(ZR,ZR); map(RS,Minus); map(Plus,Plus);
-    out.axes[0]=-axes[3]; out.axes[1]=-axes[2];
+    out.axes[0]=axes[3]; out.axes[1]=axes[2];
   }
   // One stick is directional movement by default, including digital-only games.
   if(out.axes[0]<-0.5f) out.buttons|=Left;
