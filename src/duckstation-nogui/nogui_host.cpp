@@ -242,12 +242,17 @@ bool NoGUIHost::InitializeConfig(std::string settings_filename)
   s_base_settings_interface = std::make_unique<INISettingsInterface>(std::move(settings_filename));
   Host::Internal::SetBaseSettingsLayer(s_base_settings_interface.get());
 
-  u32 settings_version;
+  u32 settings_version = 0;
 #ifdef __SWITCH__
   const bool existing_settings = FileSystem::FileExists(s_base_settings_interface->GetFileName().c_str());
-  if (existing_settings && (!s_base_settings_interface->Load() ||
-      !s_base_settings_interface->GetUIntValue("Main", "SettingsVersion", &settings_version) ||
-      settings_version != SETTINGS_VERSION))
+#endif
+  // Read once: a second SD read failure must not turn a validated existing file
+  // into the new-install path that writes defaults over the user's settings.
+  const bool valid_settings = s_base_settings_interface->Load() &&
+    s_base_settings_interface->GetUIntValue("Main", "SettingsVersion", &settings_version) &&
+    settings_version == SETTINGS_VERSION;
+#ifdef __SWITCH__
+  if (existing_settings && !valid_settings)
   {
     g_nogui_window->ReportError("Settings preserved", "The existing settings.ini could not be read or uses a different version. It has not been overwritten. Restore a backup or move it aside to create new settings.");
     return false;
@@ -263,9 +268,7 @@ bool NoGUIHost::InitializeConfig(std::string settings_filename)
     }
   }
 #endif
-  if (!s_base_settings_interface->Load() ||
-      !s_base_settings_interface->GetUIntValue("Main", "SettingsVersion", &settings_version) ||
-      settings_version != SETTINGS_VERSION)
+  if (!valid_settings)
   {
     if (s_base_settings_interface->ContainsValue("Main", "SettingsVersion"))
     {
