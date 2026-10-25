@@ -702,7 +702,13 @@ bool WriteOptionalToStream(ByteStream* stream, const std::optional<T>& src)
 
 static std::string GetCacheFile()
 {
+#ifdef __SWITCH__
+  // RomFS timestamps may be zero across NRO updates. Do not reuse the old
+  // port's cache with its incorrect multiplayer counts; preserve it for rollback.
+  return Path::Combine(EmuFolders::Cache, "gamedb-switch-candidate1.cache");
+#else
   return Path::Combine(EmuFolders::Cache, "gamedb.cache");
+#endif
 }
 
 bool GameDatabase::LoadFromCache()

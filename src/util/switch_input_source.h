@@ -44,7 +44,7 @@ public:
   static SwitchInputPolicy::Layout PlayerLayout(u32 player);
   static std::string ProfileSection(u32 player, SwitchInputPolicy::Layout layout);
   static std::string DefaultBinding(GenericInputBinding binding, u32 player,
-                                    SwitchInputPolicy::Layout layout);
+                                    SwitchInputPolicy::Layout layout, std::string_view serial = {});
   static void ResolvePadBindings(SettingsInterface& output, SettingsInterface& legacy, u32 pad);
 
   enum : u32
@@ -77,6 +77,8 @@ private:
   ControllerDataArray m_controllers{};
   PadState m_handheld{};
   unsigned m_player_limit = 8;
+  bool m_prefer_handheld = true;
+  HidNpadIdType m_single_player_id = HidNpadIdType_No1;
   static std::atomic<bool> s_reset_requested;
   static std::atomic<bool> s_pairing;
   static SwitchInputSource* s_instance;

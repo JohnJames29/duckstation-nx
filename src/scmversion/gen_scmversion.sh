@@ -2,6 +2,14 @@
 
 VERSION_FILE="scmversion.cpp"
 
+# Source distributions carry the exact metadata of the packaged binary.
+if [ -n "${SCM_VERSION_FILE:-}" ] && [ -f "$SCM_VERSION_FILE" ]; then
+  if ! cmp -s "$SCM_VERSION_FILE" "$VERSION_FILE"; then
+    cp "$SCM_VERSION_FILE" "$VERSION_FILE"
+  fi
+  exit 0
+fi
+
 CURDIR=$(pwd)
 if [ "$(uname -s)" = "Darwin" ]; then
   cd "$(dirname $(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$0"))"

@@ -2,8 +2,9 @@
 // Derived from nx-hbloader; see LICENSE.md.
 #include <switch.h>
 #include <string.h>
+#include "launch_config.h"
 
-#define EXIT_DETECTION_STR "__NETHERSX2_FORWARDER_EXIT__"
+#define EXIT_DETECTION_STR "__DUCKSTATION_FORWARDER_EXIT__"
 #ifndef FWD_CFG_DIR
 #define FWD_CFG_DIR "/switch/duckstation/forwarders/"
 #endif
@@ -15,7 +16,7 @@ static char g_nextNroPath[FS_MAX_PATH] = {0};
 static char g_defaultArgv[2048] = {0};
 static char g_defaultNroPath[FS_MAX_PATH] = {0};
 
-static const char g_noticeText[] = { "NetherSX2 " VERSION };
+static const char g_noticeText[] = { "DuckStation HOME loader " VERSION };
 
 static u64 g_nroSize = 0;
 static NroHeader g_nroHeader = {0};
@@ -303,20 +304,12 @@ void NX_NORETURN loadNro(void) {
         }
 
         if (ok) {
-            size_t path_len = strnlen(cfg, br);
-            size_t arg_space = path_len < br ? (size_t)br - path_len - 1 : 0;
-            const char* args = cfg + path_len + 1;
-            size_t arg_len = arg_space ? strnlen(args, arg_space) : 0;
-            ok = path_len > 0 && path_len < br && path_len < sizeof(g_nextNroPath) &&
-                 arg_space > 0 && arg_len < arg_space && arg_len < sizeof(g_nextArgv);
-            if (ok) {
-                memcpy(g_nextNroPath, cfg, path_len + 1);
-                memcpy(g_nextArgv, args, arg_len + 1);
-            }
+            ok=fwdParseLaunchConfig(cfg,(size_t)br,g_nextNroPath,sizeof(g_nextNroPath),g_nextArgv,sizeof(g_nextArgv));
         }
         if (!ok) {
-            strcpy(g_nextNroPath, "sdmc:/hbmenu.nro");
-            strcpy(g_nextArgv, "sdmc:/hbmenu.nro");
+            // Let the shared emulator explain recovery and open its library.
+            strcpy(g_nextNroPath, "sdmc:/switch/duckstation/duckstation.nro");
+            strcpy(g_nextArgv, "sdmc:/switch/duckstation/duckstation.nro --game-key invalid");
         }
 
         strcpy(g_defaultNroPath, g_nextNroPath);

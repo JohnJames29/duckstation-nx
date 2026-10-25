@@ -104,10 +104,15 @@ bool SwitchInputSource::RefreshTopology()
   const u32 attached=HidNpadAttribute_IsLeftWired|HidNpadAttribute_IsRightWired;
   const bool handheld=appletGetOperationMode()==AppletOperationMode_Handheld &&
     padIsConnected(&m_handheld) && (padGetAttributes(&m_handheld)&attached)==attached;
+  const HidNpadIdType primary=m_player_limit==1?m_single_player_id:HidNpadIdType_No1;
+  PadState external;
+  padInitialize(&external,primary);
+  padUpdate(&external);
+  const bool use_handheld=handheld&&(m_prefer_handheld||!padIsConnected(&external));
   bool changed=false;
   for(u32 i=0;i<NUM_CONTROLLERS;i++) {
     auto& data=m_controllers[i];
-    const HidNpadIdType id=(i==0&&handheld)?HidNpadIdType_Handheld:static_cast<HidNpadIdType>(i);
+    const HidNpadIdType id=static_cast<HidNpadIdType>(NativeIdForPlayer(i,use_handheld,primary));
     const bool id_changed=data.id!=id;
     if(id_changed) { ReleaseState(i); data.id=id; padInitialize(&data.pad_state,id); }
     padUpdate(&data.pad_state);
@@ -115,6 +120,7 @@ bool SwitchInputSource::RefreshTopology()
     const u32 style=connected?padGetStyleSet(&data.pad_state):0;
     const bool style_event=data.has_style_event&&R_SUCCEEDED(eventWait(&data.style_event,0));
     if(id_changed || style_event || connected!=data.connected || style!=data.style) {
+      const bool lost_primary=i==0&&data.connected&&!connected;
       ReleaseState(i);
       data.connected=connected; data.style=style;
       data.layout=(style&HidNpadStyleTag_NpadJoyLeft)?Layout::Left:
@@ -126,6 +132,7 @@ bool SwitchInputSource::RefreshTopology()
           data.vibration_count=count;
         Host::OnInputDeviceConnected(fmt::format("P{}",i),fmt::format("Player {} ({})",i+1,LayoutName(data.layout)));
       } else Host::OnInputDeviceDisconnected(fmt::format("P{}",i));
+      if(lost_primary&&System::IsValid()) FullscreenUI::OpenPauseMenu();
       changed=true;
     }
   }
@@ -139,6 +146,7 @@ void SwitchInputSource::ReloadBindings()
 }
 void SwitchInputSource::PollEvents()
 {
+  if(!System::IsValidOrInitializing()) m_player_limit=8;
   if(s_reset_requested.exchange(false)) ResetAll();
   if(RefreshTopology()) ReloadBindings();
   // No controller events are delivered while HOME/applet/sleep owns focus.
@@ -169,7 +177,7 @@ void SwitchInputSource::UpdateState(u32 player)
   for(u32 axis=0;axis<4;axis++) {
     const float value=std::clamp(sample.axes[axis],-1.f,1.f);
     // UI is owned by player one to prevent duplicate navigation from multiple pads.
-    if(player==0) {
+    if(player==0&&data.layout==Layout::Full) {
       ImGuiManager::ProcessGenericInputEvent(s_switch_generic_axis[axis][0],std::max(-value,0.f));
       ImGuiManager::ProcessGenericInputEvent(s_switch_generic_axis[axis][1],std::max(value,0.f));
     }
@@ -207,6 +215,11 @@ bool SwitchInputSource::ConnectControllers(bool force)
   s_pairing=true;
   const Result rc=force?hidLaShowControllerSupportForSystem(&result,&arg,true):hidLaShowControllerSupport(&result,&arg);
   s_pairing=false;
+  if(R_SUCCEEDED(rc)) {
+    self.m_prefer_handheld=result.selected_id==HidNpadIdType_Handheld;
+    self.m_single_player_id=result.selected_id<=HidNpadIdType_No8?
+      static_cast<HidNpadIdType>(result.selected_id):HidNpadIdType_No1;
+  }
   self.RefreshTopology(); self.ReloadBindings();
   const bool valid=R_SUCCEEDED(rc)&&self.m_controllers[0].connected;
   if(System::IsValid()&&!paused&&valid) System::PauseSystem(false);
@@ -252,7 +265,7 @@ int SwitchInputSource::PlayerForPad(u32 pad)
   return PlayerForSlot(pad,g_settings.IsMultitapPortEnabled(0),g_settings.IsMultitapPortEnabled(1),
                        s_instance?s_instance->m_player_limit:8);
 }
-std::string SwitchInputSource::DefaultBinding(GenericInputBinding binding,u32 player,Layout layout)
+std::string SwitchInputSource::DefaultBinding(GenericInputBinding binding,u32 player,Layout layout,std::string_view serial)
 {
   // Singles synthesize D-pad from their rotated stick. Avoid also driving analog
   // axes by default; a game may deliberately choose an analog-only override.
@@ -264,7 +277,7 @@ std::string SwitchInputSource::DefaultBinding(GenericInputBinding binding,u32 pl
   if(layout!=Layout::Full&&(binding==GenericInputBinding::L3||binding==GenericInputBinding::R3)) return {};
   for(u32 b=0;b<NUM_BUTTONS;b++)
     if(binding!=GenericInputBinding::Unknown&&s_switch_generic_binding_button_mapping[b]==binding)
-      return fmt::format("P{}/{}",player,s_switch_button_names[b]);
+      return fmt::format("P{}/{}",player,s_switch_button_names[CountTrailingZeros(PresetShoulder(GamePreset(serial),layout,1ULL<<b))]);
   return {};
 }
 void SwitchInputSource::ResolvePadBindings(SettingsInterface& output,SettingsInterface& legacy,u32 pad)
@@ -283,21 +296,27 @@ void SwitchInputSource::ResolvePadBindings(SettingsInterface& output,SettingsInt
   for(const auto& binding:info->bindings) {
     SettingsInterface* source=nullptr;
     const char* source_section=profile.c_str();
-    if(game&&game->ContainsValue(profile.c_str(),binding.name)) source=game;
-    else if(layout==Layout::Full&&game_legacy&&game->ContainsValue(section.c_str(),binding.name)) {
-      source=game; source_section=section.c_str();
-    }
-    else if(global->ContainsValue(profile.c_str(),binding.name)) source=global;
-    else if(layout==Layout::Full&&legacy.ContainsValue(section.c_str(),binding.name)) {
-      // Legacy custom full-controller bindings keep their original semantics.
-      const auto old=legacy.GetStringList(section.c_str(),binding.name);
-      if(old.empty()||std::any_of(old.begin(),old.end(),[](const std::string& v){return v.starts_with("P");})) {
-        source=&legacy; source_section=section.c_str();
-      }
+    // A selected legacy input profile remains applicable to full controllers.
+    // If a game profile has no value, fall back to the saved global preference.
+    SettingsInterface* inherited=legacy.ContainsValue(section.c_str(),binding.name)?&legacy:global;
+    const auto old=inherited->GetStringList(section.c_str(),binding.name);
+    const bool old_valid=inherited->ContainsValue(section.c_str(),binding.name)&&
+      (old.empty()||std::any_of(old.begin(),old.end(),[](const std::string& v){return v.empty()||v.starts_with("P");}));
+    switch(SelectPreference(layout,game&&game->ContainsValue(profile.c_str(),binding.name),
+      game_legacy&&game->ContainsValue(section.c_str(),binding.name),
+      global->ContainsValue(profile.c_str(),binding.name),old_valid)) {
+      case Preference::Game: source=game; break;
+      case Preference::GameLegacy: source=game; source_section=section.c_str(); break;
+      case Preference::Global: source=global; break;
+      case Preference::GlobalLegacy: source=inherited; source_section=section.c_str(); break;
+      case Preference::Automatic: break;
     }
     if(source) output.SetStringList(section.c_str(),binding.name,source->GetStringList(source_section,binding.name));
-    else output.SetStringValue(section.c_str(),binding.name,DefaultBinding(binding.generic_mapping,player,layout).c_str());
+    else output.SetStringValue(section.c_str(),binding.name,DefaultBinding(binding.generic_mapping,player,layout,System::GetGameSerial()).c_str());
   }
+  for(const char* motor:{"SmallMotor","LargeMotor"})
+    if(layout!=Layout::Full||!output.ContainsValue(section.c_str(),motor))
+      output.SetStringValue(section.c_str(),motor,fmt::format("P{}/{}",player,motor).c_str());
   // Legacy macro chords cannot safely cross into a single Joy-Con layout.
   if(layout!=Layout::Full) for(u32 i=1;i<=InputManager::NUM_MACRO_BUTTONS_PER_CONTROLLER;i++)
     output.DeleteValue(section.c_str(),fmt::format("Macro{}",i).c_str());
@@ -376,7 +395,8 @@ void SwitchInputSource::UpdateMotorState(InputBindingKey large_key, InputBinding
     for (u32 i = 0; i < data.vibration_count; i++)
     {
       HidVibrationValue value = {0};
-      float intensity = i == 0 ? small_intensity : large_intensity;
+      float intensity = data.vibration_count==1?std::max(small_intensity,large_intensity):
+                                               (i == 0 ? small_intensity : large_intensity);
       if (intensity != 0.f)
       {
         if (i == 0)

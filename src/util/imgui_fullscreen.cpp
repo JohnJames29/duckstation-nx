@@ -1921,13 +1921,16 @@ bool ImGuiFullscreen::NavTab(const char* title, bool is_active, bool enabled /* 
   return pressed;
 }
 
+static float s_horizontal_item_width;
 bool ImGuiFullscreen::BeginHorizontalMenu(const char* name, const ImVec2& position, const ImVec2& size, u32 num_items)
 {
   s_menu_button_index = 0;
 
   const float item_padding = LayoutScale(LAYOUT_HORIZONTAL_MENU_PADDING);
-  const float item_width = LayoutScale(LAYOUT_HORIZONTAL_MENU_ITEM_WIDTH);
   const float item_spacing = LayoutScale(30.0f);
+  const float item_width = std::min(LayoutScale(LAYOUT_HORIZONTAL_MENU_ITEM_WIDTH),
+    (size.x-LayoutScale(40.0f)-item_spacing*static_cast<float>(num_items-1))/static_cast<float>(num_items));
+  s_horizontal_item_width=item_width;
   const float menu_width = static_cast<float>(num_items) * (item_width + item_spacing) - item_spacing;
   const float menu_height = LayoutScale(LAYOUT_HORIZONTAL_MENU_HEIGHT);
 
@@ -1958,7 +1961,7 @@ bool ImGuiFullscreen::HorizontalMenuItem(GPUTexture* icon, const char* title, co
     return false;
 
   const ImVec2 pos = window->DC.CursorPos;
-  const ImVec2 size = LayoutScale(LAYOUT_HORIZONTAL_MENU_ITEM_WIDTH, LAYOUT_HORIZONTAL_MENU_HEIGHT);
+  const ImVec2 size(s_horizontal_item_width,LayoutScale(LAYOUT_HORIZONTAL_MENU_HEIGHT));
   ImRect bb = ImRect(pos, pos + size);
 
   const ImGuiID id = window->GetID(title);
@@ -1986,7 +1989,7 @@ bool ImGuiFullscreen::HorizontalMenuItem(GPUTexture* icon, const char* title, co
   bb.Max -= style.FramePadding;
 
   const float avail_width = bb.Max.x - bb.Min.x;
-  const float icon_size = LayoutScale(150.0f);
+  const float icon_size = std::min(LayoutScale(150.0f),avail_width);
   const ImVec2 icon_pos = bb.Min + ImVec2((avail_width - icon_size) * 0.5f, 0.0f);
 
   ImDrawList* dl = ImGui::GetWindowDrawList();

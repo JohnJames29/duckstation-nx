@@ -19,6 +19,7 @@ Log_SetChannel(INISettingsInterface);
 #include <io.h> // _mktemp_s
 #else
 #include <stdlib.h> // mktemp
+#include <unistd.h>
 #endif
 
 // To prevent races between saving and loading settings, particularly with game settings,
@@ -36,8 +37,10 @@ static std::string GetTemporaryFileName(const std::string& original_filename)
   _mktemp_s(temporary_filename.data(), temporary_filename.length() + 1);
 #else
   temporary_filename.append(".XXXXXX");
-#if defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__)
-  mkstemp(temporary_filename.data());
+#if defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(__SWITCH__)
+  const int fd=mkstemp(temporary_filename.data());
+  if(fd<0) return {};
+  close(fd);
 #else
   mktemp(temporary_filename.data());
 #endif
@@ -80,12 +83,20 @@ bool INISettingsInterface::Save(Error* error /* = nullptr */)
 
   std::unique_lock lock(s_ini_load_save_mutex);
   std::string temp_filename(GetTemporaryFileName(m_filename));
+  if(temp_filename.empty()) {
+    Error::SetStringView(error,"Cannot create a temporary settings file; existing settings were preserved.");
+    return false;
+  }
   SI_Error err = SI_FAIL;
   std::FILE* fp = FileSystem::OpenCFile(temp_filename.c_str(), "wb", error);
   if (fp)
   {
     err = m_ini.SaveFile(fp, false);
-    std::fclose(fp);
+    if(std::fflush(fp)!=0) err=SI_FILE;
+#ifdef __SWITCH__
+    if(err==SI_OK&&fsync(fileno(fp))!=0) err=SI_FILE;
+#endif
+    if(std::fclose(fp)!=0) err=SI_FILE;
 
     if (err != SI_OK)
     {

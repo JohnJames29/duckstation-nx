@@ -2,13 +2,15 @@
 # Copyright 2026 PalindromicBreadLoaf (palindromicbreadloaf@tuta.com)
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-include(FetchContent)
-FetchContent_Declare(dolphin_uam
-  GIT_REPOSITORY https://github.com/PalindromicBreadLoaf/uam.git
-  GIT_TAG c0d76aa9107d67edcd35a1b717ace87ee7939c68
-)
-FetchContent_MakeAvailable(dolphin_uam)
-set(UAM_ROOT "${dolphin_uam_SOURCE_DIR}" CACHE PATH "Root of the pinned uam checkout")
+if(NOT UAM_ROOT)
+  include(FetchContent)
+  FetchContent_Declare(dolphin_uam
+    GIT_REPOSITORY https://github.com/PalindromicBreadLoaf/uam.git
+    GIT_TAG c0d76aa9107d67edcd35a1b717ace87ee7939c68
+  )
+  FetchContent_MakeAvailable(dolphin_uam)
+  set(UAM_ROOT "${dolphin_uam_SOURCE_DIR}" CACHE PATH "Root of the pinned uam checkout")
+endif()
 
 if(NOT EXISTS "${UAM_ROOT}/source/compiler_iface.cpp")
   message(FATAL_ERROR

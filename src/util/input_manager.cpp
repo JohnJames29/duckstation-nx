@@ -891,11 +891,11 @@ void InputManager::AddPadBindings(SettingsInterface& si, const std::string& sect
       si.GetStringList(section.c_str(), fmt::format("Macro{}", macro_button_index + 1u).c_str()));
     if (!bindings.empty())
     {
-      AddBindings(bindings, InputButtonEventHandler{[pad_index, macro_button_index](bool state) {
+      AddBindings(bindings, InputButtonEventHandler{[pad_index, macro_button_index](s32 state) {
                     if (!System::IsValid())
                       return;
 
-                    SetMacroButtonState(pad_index, macro_button_index, state);
+                    SetMacroButtonState(pad_index, macro_button_index, state > 0);
                   }});
     }
   }
@@ -1756,10 +1756,11 @@ void InputManager::ReloadBindings(SettingsInterface& si, SettingsInterface& bind
     MemorySettingsInterface resolved;
     SwitchInputSource::ResolvePadBindings(resolved, binding_si, pad);
     AddPadBindings(resolved, section, pad, cinfo);
+    LoadMacroButtonConfig(resolved, section, pad, cinfo);
 #else
     AddPadBindings(binding_si, section, pad, cinfo);
-#endif
     LoadMacroButtonConfig(binding_si, section, pad, cinfo);
+#endif
   }
 
   for (u32 axis = 0; axis < static_cast<u32>(InputPointerAxis::Count); axis++)

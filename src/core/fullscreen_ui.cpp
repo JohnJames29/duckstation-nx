@@ -1379,14 +1379,14 @@ void FullscreenUI::DrawLandingWindow()
     ResetFocusHere();
 
     if (HorizontalMenuItem(GetCachedTexture("fullscreenui/address-book-new.png"), FSUI_CSTR("Game List"),
-                           FSUI_CSTR("Launch a game from images scanned from your game directories.")))
+                           FSUI_CSTR("Browse your games, settings and HOME shortcuts.")))
     {
       SwitchToGameList();
     }
 
     if (HorizontalMenuItem(
           GetCachedTexture("fullscreenui/media-cdrom.png"), FSUI_CSTR("Start Game"),
-          FSUI_CSTR("Launch a game from a file, disc, or starts the console without any disc inserted.")))
+          FSUI_CSTR("Choose a game file or start the PS1 console.")))
     {
       s_current_main_window = MainWindowType::StartGame;
       QueueResetFocus();
@@ -1399,13 +1399,13 @@ void FullscreenUI::DrawLandingWindow()
     }
 
 #ifdef __SWITCH__
-    if (HorizontalMenuItem(GetCachedTexture("fullscreenui/applications-system.png"), "Connect Controllers",
-        "Pair controllers and choose player order using the Switch system screen."))
+    if (HorizontalMenuItem(GetCachedTexture("fullscreenui/applications-system.png"), "Controllers",
+        "Connect Controllers: pair and choose player order."))
       Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
 #endif
 
     if (HorizontalMenuItem(GetCachedTexture("fullscreenui/exit.png"), FSUI_CSTR("Exit"),
-                           FSUI_CSTR("Return to desktop mode, or exit the application.")) ||
+                           FSUI_CSTR("Leave DuckStation.")) ||
         (!AreAnyDialogsOpen() && WantsToCloseMenu()))
     {
       s_current_main_window = MainWindowType::Exit;
@@ -1422,15 +1422,19 @@ void FullscreenUI::DrawLandingWindow()
       OpenAboutWindow();
     else if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadMenu, false) || ImGui::IsKeyPressed(ImGuiKey_F3, false))
       DoResume();
+#ifndef __SWITCH__
     else if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadInput, false) || ImGui::IsKeyPressed(ImGuiKey_F11, false))
       DoToggleFullscreen();
+#endif
   }
 
   if (IsGamepadInputSource())
   {
     SetFullscreenFooterText(std::array{std::make_pair(ICON_START_KEY, FSUI_VSTR("About")),
                                        std::make_pair(ICON_TEXT_KEY, FSUI_VSTR("Resume Last Session")),
+#ifndef __SWITCH__
                                        std::make_pair(ICON_MENU_KEY, FSUI_VSTR("Toggle Fullscreen")),
+#endif
                                        std::make_pair(ICON_PF_XBOX_DPAD_LEFT_RIGHT, FSUI_VSTR("Navigate")),
                                        std::make_pair(ConfirmKeyIcon(), FSUI_VSTR("Select")),
                                        std::make_pair(CancelKeyIcon(), FSUI_VSTR("Exit"))});
@@ -1536,7 +1540,7 @@ void FullscreenUI::DrawExitWindow()
     }
 
     if (HorizontalMenuItem(GetCachedTexture("fullscreenui/exit.png"), FSUI_CSTR("Exit DuckStation"),
-                           FSUI_CSTR("Completely exits the application, returning you to your desktop.")))
+                           FSUI_CSTR("Close DuckStation and return to its launcher.")))
     {
       DoRequestExit();
     }
@@ -3080,10 +3084,12 @@ void FullscreenUI::DrawInterfaceSettingsPage()
 
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_PAUSE, "Pause On Start"),
                     FSUI_CSTR("Pauses the emulator when a game is started."), "Main", "StartPaused", false);
+#ifndef __SWITCH__
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_VIDEO, "Pause On Focus Loss"),
                     FSUI_CSTR("Pauses the emulator when you minimize the window or switch to another "
                               "application, and unpauses when you switch back."),
                     "Main", "PauseOnFocusLoss", false);
+#endif
   DrawToggleSetting(
     bsi, FSUI_ICONSTR(ICON_FA_POWER_OFF, "Confirm Power Off"),
     FSUI_CSTR("Determines whether a prompt will be displayed to confirm shutting down the emulator/game "
@@ -3093,6 +3099,7 @@ void FullscreenUI::DrawInterfaceSettingsPage()
                     FSUI_CSTR("Automatically saves the emulator state when powering down or exiting. You can then "
                               "resume directly from where you left off next time."),
                     "Main", "SaveStateOnExit", true);
+#ifndef __SWITCH__
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_WINDOW_MAXIMIZE, "Start Fullscreen"),
                     FSUI_CSTR("Automatically switches to fullscreen mode when the program is started."), "Main",
                     "StartFullscreen", false);
@@ -3106,6 +3113,7 @@ void FullscreenUI::DrawInterfaceSettingsPage()
     bsi, FSUI_ICONSTR(ICON_FA_MAGIC, "Inhibit Screensaver"),
     FSUI_CSTR("Prevents the screen saver from activating and the host from sleeping while emulation is running."),
     "Main", "InhibitScreensaver", true);
+#endif
   DrawToggleSetting(
     bsi, FSUI_ICONSTR(ICON_FA_COGS, "Apply Per-Game Settings"),
     FSUI_CSTR("When enabled, per-game settings will be applied, and incompatible enhancements will be disabled."),
@@ -3125,6 +3133,7 @@ void FullscreenUI::DrawInterfaceSettingsPage()
       bsi->GetBoolValue("Main", "FullscreenGUISwapConfirmCancel", DEFAULT_SWAP_CONFIRM_CANCEL));
   }
 
+#ifndef __SWITCH__
   {
     // Have to do this the annoying way, because it's host-derived.
     const auto language_list = Host::GetAvailableLanguageList();
@@ -3152,6 +3161,7 @@ void FullscreenUI::DrawInterfaceSettingsPage()
                        });
     }
   }
+#endif
 
 #ifdef ENABLE_DISCORD_PRESENCE
   MenuHeading(FSUI_CSTR("Integration"));
@@ -3656,6 +3666,8 @@ void FullscreenUI::DrawControllerSettingsPage()
   const auto* game=s_game_settings_entry ? GameDatabase::GetEntryForSerial(s_game_settings_entry->serial) :
                       (game_settings ? System::GetGameDatabaseEntry() : nullptr);
   const unsigned max_players=game?std::clamp<unsigned>(game->max_players,1,8):8;
+  const std::string_view preset_serial=game?std::string_view(game->serial):std::string_view{};
+  const auto preset=SwitchInputPolicy::GamePreset(preset_serial);
   edit_player=std::min(edit_player,max_players-1);
   const std::string profile=SwitchInputSource::ProfileSection(edit_player,edit_layout);
   MenuHeading("Native Switch controllers");
@@ -3692,20 +3704,28 @@ void FullscreenUI::DrawControllerSettingsPage()
         } CloseChoiceDialog();
       });
   }
-  if(edit_layout!=Layout::Full)
-    ActiveButton("Sideways: SL/SR = L1/R1; L/ZL or R/ZR = L2/R2. Stick click = Select. Hold +/- for menu.",false,false);
+  if(edit_layout!=Layout::Full) {
+    ActiveButton(SwitchInputPolicy::PresetName(preset),false,false);
+    ActiveButton(preset==SwitchInputPolicy::Preset::TimeBusters?
+      "SL/SR = L2/R2; corner shoulders = L1/R1. One stick cannot control both characters at once.":
+      "SL/SR = L1/R1; L/ZL or R/ZR = L2/R2. The stick moves; face buttons match physical positions.",false,false);
+    ActiveButton("Stick click = Select. Tap +/- for Start; hold 0.65 seconds for the quick menu.",false,false);
+  }
   else
     ActiveButton("Physical face positions match PlayStation. Press both stick clicks for the quick menu.",false,false);
   const auto* info=Controller::GetControllerInfo(ControllerType::AnalogController);
   if(MenuButton("Reset this layout to automatic defaults", "Only this player's selected layout is reset. Other settings are kept.")) {
     for(const auto& binding:info->bindings)
       bsi->SetStringValue(profile.c_str(),binding.name,
-        SwitchInputSource::DefaultBinding(binding.generic_mapping,edit_player,edit_layout).c_str());
+        SwitchInputSource::DefaultBinding(binding.generic_mapping,edit_player,edit_layout,preset_serial).c_str());
     SetSettingsChanged(bsi);
   }
   if(game_settings&&MenuButton("Reset game mapping overrides", "Remove this game's Switch mappings for every player; inherit global preferences.")) {
     for(unsigned player=0;player<8;player++) for(auto layout:{Layout::Full,Layout::Left,Layout::Right})
       bsi->ClearSection(SwitchInputSource::ProfileSection(player,layout).c_str());
+    // Disable legacy per-game bindings without deleting the old configuration.
+    bsi->SetBoolValue("ControllerPorts","UseGameSettingsForController",false);
+    bsi->SetBoolValue("Pad","UseGameSettingsForController",false);
     SetSettingsChanged(bsi);
   }
   MenuHeading(game_settings?"This game's mappings (otherwise inherit global)":"Global mappings (otherwise automatic)");
@@ -4254,6 +4274,7 @@ void FullscreenUI::DrawDisplaySettingsPage()
       .value_or(Settings::DEFAULT_GPU_RENDERER);
   const bool is_hardware = (renderer != GPURenderer::Software);
 
+#ifndef __SWITCH__
   std::optional<SmallString> strvalue =
     bsi->GetOptionalSmallStringValue("GPU", "Adapter", game_settings ? std::nullopt : std::optional<const char*>(""));
 
@@ -4343,6 +4364,7 @@ void FullscreenUI::DrawDisplaySettingsPage()
     OpenChoiceDialog(FSUI_ICONSTR(ICON_FA_TV, "Fullscreen Resolution"), false, std::move(options), std::move(callback));
   }
 
+#endif
   switch (renderer)
   {
 #ifdef _WIN32
@@ -6816,7 +6838,14 @@ void FullscreenUI::DrawGameListSettingsWindow()
                          if (index == 0)
                          {
                            // Open in file browser
+#ifdef __SWITCH__
+                           OpenFileSelector("Choose a game",false,[](const std::string& path){
+                             if(!path.empty()) DoStartPath(path);
+                             QueueResetFocus(); CloseFileSelector();
+                           },GetDiscImageFilters(),dir);
+#else
                            ExitFullscreenAndOpenURL(Path::CreateFileURL(dir));
+#endif
                          }
                          else if (index == 1)
                          {
@@ -7008,6 +7037,10 @@ void FullscreenUI::DrawAboutWindow()
                                  "console, focusing on playability, speed, and long-term maintainability."));
     ImGui::NewLine();
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
+#ifdef __SWITCH__
+    ImGui::TextWrapped("Switch candidate 1 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
+#endif
     ImGui::NewLine();
     ImGui::TextWrapped(
       "%s", FSUI_CSTR("Duck icon by icons8 (https://icons8.com/icon/74847/platforms.undefined.short-title)"));
@@ -7019,6 +7052,7 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::NewLine();
 
     BeginMenuButtons();
+#ifndef __SWITCH__
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_GLOBE, "GitHub Repository"), false))
       ExitFullscreenAndOpenURL("https://github.com/stenzek/duckstation/");
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_COMMENT, "Discord Server"), false))
@@ -7026,6 +7060,7 @@ void FullscreenUI::DrawAboutWindow()
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_PEOPLE_CARRY, "Contributor List"), false))
       ExitFullscreenAndOpenURL("https://github.com/stenzek/duckstation/blob/master/CONTRIBUTORS.md");
 
+#endif
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_WINDOW_CLOSE, "Close"), false) || WantsToCloseMenu())
     {
       ImGui::CloseCurrentPopup();
@@ -7266,7 +7301,7 @@ TRANSLATE_NOOP("FullscreenUI", "Close Game");
 TRANSLATE_NOOP("FullscreenUI", "Close Menu");
 TRANSLATE_NOOP("FullscreenUI", "Compatibility Rating");
 TRANSLATE_NOOP("FullscreenUI", "Compatibility: ");
-TRANSLATE_NOOP("FullscreenUI", "Completely exits the application, returning you to your desktop.");
+TRANSLATE_NOOP("FullscreenUI", "Close DuckStation and return to its launcher.");
 TRANSLATE_NOOP("FullscreenUI", "Configuration");
 TRANSLATE_NOOP("FullscreenUI", "Confirm Power Off");
 TRANSLATE_NOOP("FullscreenUI", "Console Settings");
@@ -7451,8 +7486,8 @@ TRANSLATE_NOOP("FullscreenUI", "Last Played: %s");
 TRANSLATE_NOOP("FullscreenUI", "Latency Control");
 TRANSLATE_NOOP("FullscreenUI", "Launch Options");
 TRANSLATE_NOOP("FullscreenUI", "Launch a game by selecting a file/disc image.");
-TRANSLATE_NOOP("FullscreenUI", "Launch a game from a file, disc, or starts the console without any disc inserted.");
-TRANSLATE_NOOP("FullscreenUI", "Launch a game from images scanned from your game directories.");
+TRANSLATE_NOOP("FullscreenUI", "Choose a game file or start the PS1 console.");
+TRANSLATE_NOOP("FullscreenUI", "Browse your games, settings and HOME shortcuts.");
 TRANSLATE_NOOP("FullscreenUI", "Leaderboard Notifications");
 TRANSLATE_NOOP("FullscreenUI", "Leaderboards");
 TRANSLATE_NOOP("FullscreenUI", "Leaderboards are not enabled.");
@@ -7588,7 +7623,7 @@ TRANSLATE_NOOP("FullscreenUI", "Restores the state of the system prior to the la
 TRANSLATE_NOOP("FullscreenUI", "Resume Game");
 TRANSLATE_NOOP("FullscreenUI", "Resume Last Session");
 TRANSLATE_NOOP("FullscreenUI", "Return To Game");
-TRANSLATE_NOOP("FullscreenUI", "Return to desktop mode, or exit the application.");
+TRANSLATE_NOOP("FullscreenUI", "Leave DuckStation.");
 TRANSLATE_NOOP("FullscreenUI", "Return to the previous menu.");
 TRANSLATE_NOOP("FullscreenUI", "Reverses the game list sort order from the default (usually ascending to descending).");
 TRANSLATE_NOOP("FullscreenUI", "Rewind Save Frequency");

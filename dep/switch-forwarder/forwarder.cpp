@@ -1,6 +1,7 @@
-// Adapted from NaGaa95/DuckStation_nx a78cb5836. MIT license retained in LICENSE.
+// Adapted from NaGaa95/NetherSX2_nx a78cb5836. MIT license retained in LICENSE.
 #include "forwarder.h"
 #include "forwarder_structs.h"
+#include "fwd/launch_config.h"
 
 #include <cstdio>
 #include <cstring>
@@ -753,12 +754,7 @@ bool validateForwarderConfig(const std::string &path)
         read = false;
     if (!read)
         return false;
-    const auto first = std::find(data.begin(), data.end(), '\0');
-    if (first == data.end() || first == data.begin() ||
-        static_cast<size_t>(first - data.begin()) >= FS_MAX_PATH)
-        return false;
-    const auto second = std::find(first + 1, data.end(), '\0');
-    return second != data.end() && second == data.end() - 1 && second != first + 1;
+    return fwdParseLaunchConfig(data.data(),data.size(),nullptr,FS_MAX_PATH,nullptr,2048);
 }
 
 std::string resolveLauncherPath()
@@ -1243,6 +1239,24 @@ Result install_forwarder(const std::string &gameKey, const std::string &name,
         ncaEntries.emplace_back(create_control_nca(tid, headerKey, romfs));
     }
     const auto meta = create_meta_nca(tid, headerKey, storageId, ncaEntries);
+
+    // Never replace an unrelated HOME title on a hash collision. An update
+    // must have the same owned launch record as well as the derived title ID.
+    stage = ForwarderStage::Metadata;
+    NcmContentMetaDatabase existingDatabase{};
+    FWD_TRY(ncmOpenContentMetaDatabase(&existingDatabase,storageId));
+    bool titleExists=false;
+    Result existingResult=ncmContentMetaDatabaseHas(&existingDatabase,&titleExists,&meta.key);
+    ncmContentMetaDatabaseClose(&existingDatabase);
+    FWD_TRY(existingResult);
+    if(titleExists) {
+        std::vector<u8> existingConfig;
+        const std::string expected=nroPath+std::string(1,'\0')+args+std::string(1,'\0');
+        if(!config.hadPrevious||!readFile(config.path,existingConfig)||
+           existingConfig.size()!=expected.size()||
+           memcmp(existingConfig.data(),expected.data(),expected.size())!=0)
+            return kForwarderIoError;
+    }
 
     std::vector<ForwarderWriteItem> writeItems;
     for (const auto &entry : ncaEntries)

@@ -4,9 +4,29 @@
 #include <array>
 #include <cstdint>
 #include <cmath>
+#include <string_view>
 
 namespace SwitchInputPolicy {
 enum class Layout { Full, Left, Right };
+enum class Preset { Standard, CrashBash, HouseTrap, TimeBusters, PinkPanther };
+constexpr Preset GamePreset(std::string_view serial)
+{
+  if(serial=="SCES-02834"||serial=="SCUS-94570"||serial=="SCPS-45511"||serial=="SCPS-10140"||serial=="SCPS-91319") return Preset::CrashBash;
+  if(serial=="SLES-03181"||serial=="SLUS-01191"||serial=="SLPM-87034") return Preset::HouseTrap;
+  if(serial=="SLES-02896"||serial=="SLUS-01144") return Preset::TimeBusters;
+  if(serial=="SLES-03932"||serial=="SLUS-01451"||serial=="SLPM-87215") return Preset::PinkPanther;
+  return Preset::Standard;
+}
+constexpr const char* PresetName(Preset preset)
+{
+  switch(preset) {
+    case Preset::CrashBash: return "Crash Bash: consistent controls across minigames";
+    case Preset::HouseTrap: return "House Trap: direct inventory, drop and tiptoe";
+    case Preset::TimeBusters: return "Time Busters: SL/SR camera and aiming";
+    case Preset::PinkPanther: return "Pinkadelic Pursuit: direct actions and shoulders";
+    default: return "Standard physical-position layout";
+  }
+}
 constexpr const char* LayoutName(Layout layout)
 {
   return layout == Layout::Left ? "Left" : layout == Layout::Right ? "Right" : "Full";
@@ -19,6 +39,25 @@ enum Button : uint64_t {
   LSL=1ULL<<24, LSR=1ULL<<25, RSL=1ULL<<26, RSR=1ULL<<27
 };
 struct Sample { uint64_t buttons=0; std::array<float,4> axes{}; };
+// Time Busters requires L2+R2 with movement and jump. Put these on opposite
+// rail shoulders, keeping L1/R1 available on the two corner shoulders.
+constexpr uint64_t PresetShoulder(Preset preset, Layout layout, uint64_t ps_button)
+{
+  if(preset!=Preset::TimeBusters||layout==Layout::Full) return ps_button;
+  return ps_button==L?ZL:ps_button==R?ZR:ps_button==ZL?L:ps_button==ZR?R:ps_button;
+}
+enum class Preference { Game, GameLegacy, Global, GlobalLegacy, Automatic };
+// Handheld is a separate native ID, not a second sample of player No1.
+// When used as player one, external No1 becomes player two without being lost.
+constexpr unsigned NativeIdForPlayer(unsigned player, bool handheld, unsigned primary=0)
+{
+  return player==0?(handheld?0x20:primary):(handheld?player-1:player);
+}
+constexpr Preference SelectPreference(Layout layout, bool game, bool game_legacy, bool global, bool global_legacy)
+{
+  return game?Preference::Game:layout==Layout::Full&&game_legacy?Preference::GameLegacy:
+    global?Preference::Global:layout==Layout::Full&&global_legacy?Preference::GlobalLegacy:Preference::Automatic;
+}
 inline Sample Normalize(Layout layout, uint64_t raw, std::array<float,4> axes)
 {
   Sample out;

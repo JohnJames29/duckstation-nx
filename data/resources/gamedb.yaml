@@ -19871,7 +19871,7 @@ SLES-02896:
       - Portuguese
       - Spanish
     minPlayers: 1
-    maxPlayers: 1
+    maxPlayers: 2
     minBlocks: 1
     maxBlocks: 1
     vibration: true
@@ -19895,7 +19895,7 @@ SLUS-01144:
       - French
       - Spanish
     minPlayers: 1
-    maxPlayers: 1
+    maxPlayers: 2
     minBlocks: 1
     maxBlocks: 1
     vibration: true
@@ -30267,7 +30267,7 @@ SCPS-45511:
     languages:
       - Japanese
     minPlayers: 1
-    maxPlayers: 2
+    maxPlayers: 4
     minBlocks: 1
     maxBlocks: 1
     vibration: true
@@ -30289,7 +30289,7 @@ SCPS-10140:
     languages:
       - Japanese
     minPlayers: 1
-    maxPlayers: 2
+    maxPlayers: 4
     minBlocks: 1
     maxBlocks: 1
     vibration: true
@@ -30413,7 +30413,7 @@ SCES-02834:
       - Italian
       - Spanish
     minPlayers: 1
-    maxPlayers: 2
+    maxPlayers: 4
     minBlocks: 1
     maxBlocks: 1
     vibration: true
@@ -30435,7 +30435,7 @@ SCUS-94570:
     languages:
       - English
     minPlayers: 1
-    maxPlayers: 2
+    maxPlayers: 4
     minBlocks: 1
     maxBlocks: 1
     vibration: true
@@ -169666,7 +169666,7 @@ SLES-03181:
       - Italian
       - Spanish
     minPlayers: 1
-    maxPlayers: 1
+    maxPlayers: 2
     minBlocks: 1
     maxBlocks: 1
     vibration: true
@@ -169685,7 +169685,7 @@ SLPM-87034:
     languages:
       - Japanese
     minPlayers: 1
-    maxPlayers: 1
+    maxPlayers: 2
     minBlocks: 1
     maxBlocks: 1
     vibration: true
@@ -169704,7 +169704,7 @@ SLUS-01191:
     languages:
       - English
     minPlayers: 1
-    maxPlayers: 1
+    maxPlayers: 2
     minBlocks: 1
     maxBlocks: 1
     vibration: true
