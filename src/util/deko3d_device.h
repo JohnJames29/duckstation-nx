@@ -167,7 +167,7 @@ private:
   void UpdateViewport();
   void UpdateScissor();
 
-  void CreateNullTexture();
+  bool CreateNullTexture();
 
   void PrepareTextures();
 

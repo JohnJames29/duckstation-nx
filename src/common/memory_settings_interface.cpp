@@ -185,7 +185,9 @@ std::vector<std::pair<std::string, std::string>> MemorySettingsInterface::GetKey
 void MemorySettingsInterface::SetKeyValueList(const char* section,
                                               const std::vector<std::pair<std::string, std::string>>& items)
 {
-  auto sit = m_sections.find(section);
+  // A fresh runtime controller profile has no section yet. find() may return
+  // end(); dereferencing it here crashed Switch startup before the first frame.
+  auto sit = m_sections.try_emplace(std::string(section)).first;
   sit->second.clear();
   for (const auto& [key, value] : items)
     sit->second.emplace(key, value);

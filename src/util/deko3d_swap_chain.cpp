@@ -33,10 +33,12 @@ std::unique_ptr<Deko3DSwapChain> Deko3DSwapChain::Create(const WindowInfo& wi)
       wi.surface_width, wi.surface_height, 1, 1, 1, GPUTexture::Type::RenderTarget, GPUTexture::Format::RGBA8,
       DkImageFlags_UsageRender | DkImageFlags_UsagePresent | DkImageFlags_HwCompression);
 
+    if(!images[i]) return {};
     dk_images[i] = &images[i]->GetImage();
   }
 
   dk::Swapchain swapchain = dk::SwapchainMaker{device.GetDevice(), wi.window_handle, dk_images}.create();
+  if(!swapchain) return {};
 
   return std::unique_ptr<Deko3DSwapChain>(new Deko3DSwapChain(wi, swapchain, images));
 }

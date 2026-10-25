@@ -8,6 +8,7 @@
 #include "core/fullscreen_ui.h"
 #include "common/settings_interface.h"
 #include "common/timer.h"
+#include "common/switch_startup.h"
 #include "imgui_manager.h"
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,7 @@ SwitchInputSource::~SwitchInputSource() { if (s_instance==this) s_instance=nullp
 
 bool SwitchInputSource::Initialize(SettingsInterface&, std::unique_lock<std::mutex>&)
 {
+  SwitchStartup::Stage("native-controller-initialize");
   s_instance=this;
   padConfigureInput(NUM_CONTROLLERS, HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadGc | HidNpadStyleTag_NpadSystemExt);
   hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
@@ -65,6 +67,7 @@ bool SwitchInputSource::Initialize(SettingsInterface&, std::unique_lock<std::mut
     m_controllers[i].has_style_event=R_SUCCEEDED(hidAcquireNpadStyleSetUpdateEventHandle(
       static_cast<HidNpadIdType>(i),&m_controllers[i].style_event,true));
   }
+  SwitchStartup::Detail("native controller slots initialized=%u",NUM_CONTROLLERS);
   return true;
 }
 void SwitchInputSource::UpdateSettings(SettingsInterface&, std::unique_lock<std::mutex>&) { s_reset_requested=true; }
@@ -196,6 +199,7 @@ void SwitchInputSource::UpdateState(u32 player)
 
 bool SwitchInputSource::ConnectControllers(bool force)
 {
+  SwitchStartup::Detail("controller check force=%u",force?1:0);
   if(!s_instance || appletGetAppletType()!=AppletType_Application) return false;
   auto& self=*s_instance;
   if(self.RefreshTopology()) self.ReloadBindings();
@@ -214,6 +218,7 @@ bool SwitchInputSource::ConnectControllers(bool force)
   HidLaControllerSupportResultInfo result{};
   s_pairing=true;
   const Result rc=force?hidLaShowControllerSupportForSystem(&result,&arg,true):hidLaShowControllerSupport(&result,&arg);
+  SwitchStartup::Detail("controller applet result=0x%08x selected=%u players=%d",rc,result.selected_id,result.player_count);
   s_pairing=false;
   if(R_SUCCEEDED(rc)) {
     self.m_prefer_handheld=result.selected_id==HidNpadIdType_Handheld;

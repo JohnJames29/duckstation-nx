@@ -241,6 +241,11 @@ static void SignalHandler(int sig, siginfo_t* info, void* ctx)
 
 bool PageFaultHandler(ExceptionFrameA64* frame)
 {
+  // Only data aborts can be PS1 memory protection faults. Decode WnR from ESR
+  // instead of reading an instruction through a possibly invalid fault PC.
+  const u32 exception_class = frame->esr >> 26;
+  if (exception_class != 0x24 && exception_class != 0x25)
+    return false;
   // Executing the handler concurrently from multiple threads wouldn't go down well.
   std::unique_lock lock(s_exception_handler_mutex);
 
@@ -250,7 +255,7 @@ bool PageFaultHandler(ExceptionFrameA64* frame)
 
   void* const exception_pc = reinterpret_cast<void*>(frame->pc);
   void* const exception_address = reinterpret_cast<void*>(frame->far);
-  const bool is_write = IsStoreInstruction(exception_pc);
+  const bool is_write = (frame->esr & (1u << 6)) != 0;
 
   s_in_exception_handler = true;
 

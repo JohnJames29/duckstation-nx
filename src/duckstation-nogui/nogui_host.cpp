@@ -46,6 +46,7 @@
 #ifdef __SWITCH__
 #include <switch.h>
 #include "util/switch_shortcuts.h"
+#include "common/switch_startup.h"
 #endif
 
 Log_SetChannel(NoGUIHost);
@@ -115,7 +116,7 @@ static void SetDataDirectory();
 static bool SetCriticalFolders();
 static void SetDefaultSettings(SettingsInterface& si, bool system, bool controller);
 static std::string GetResourcePath(std::string_view name, bool allow_override);
-static void StartCPUThread();
+static bool StartCPUThread();
 static void StopCPUThread();
 static void ProcessCPUThreadEvents(bool block);
 static void CPUThreadEntryPoint();
@@ -159,6 +160,9 @@ std::string switch_program_path;
 
 bool NoGUIHost::SetCriticalFolders()
 {
+#ifdef __SWITCH__
+  SwitchStartup::Stage("filesystem-paths");
+#endif
   SetAppRoot();
   SetResourcesDirectory();
   SetDataDirectory();
@@ -167,6 +171,10 @@ bool NoGUIHost::SetCriticalFolders()
   Log_DevPrintf("AppRoot Directory: %s", EmuFolders::AppRoot.c_str());
   Log_DevPrintf("DataRoot Directory: %s", EmuFolders::DataRoot.c_str());
   Log_DevPrintf("Resources Directory: %s", EmuFolders::Resources.c_str());
+#ifdef __SWITCH__
+  SwitchStartup::Detail("app=%s data=%s resources=%s",EmuFolders::AppRoot.c_str(),
+                        EmuFolders::DataRoot.c_str(),EmuFolders::Resources.c_str());
+#endif
 
   // Write crash dumps to the data directory, since that'll be accessible for certain.
   CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
@@ -239,6 +247,9 @@ bool NoGUIHost::InitializeConfig(std::string settings_filename)
     settings_filename = Path::Combine(EmuFolders::DataRoot, "settings.ini");
 
   Log_InfoPrintf("Loading config from %s.", settings_filename.c_str());
+#ifdef __SWITCH__
+  SwitchStartup::Stage("settings-read");
+#endif
   s_base_settings_interface = std::make_unique<INISettingsInterface>(std::move(settings_filename));
   Host::Internal::SetBaseSettingsLayer(s_base_settings_interface.get());
 
@@ -284,6 +295,9 @@ bool NoGUIHost::InitializeConfig(std::string settings_filename)
 
   EmuFolders::LoadConfig(*s_base_settings_interface.get());
   EmuFolders::EnsureFoldersExist();
+#ifdef __SWITCH__
+  SwitchStartup::Stage("settings-ready");
+#endif
 
   // We need to create the console window early, otherwise it appears behind the main window.
   if (!Log::IsConsoleOutputEnabled() &&
@@ -317,6 +331,10 @@ void NoGUIHost::SetDefaultSettings(SettingsInterface& si, bool system, bool cont
 void Host::ReportFatalError(const std::string_view& title, const std::string_view& message)
 {
   Log_ErrorPrintf("ReportFatalError: %.*s", static_cast<int>(message.size()), message.data());
+#ifdef __SWITCH__
+  SwitchStartup::Detail("fatal error: %.*s",static_cast<int>(message.size()),message.data());
+  if(g_nogui_window) g_nogui_window->ReportError(title,message);
+#endif
   abort();
 }
 
@@ -493,6 +511,8 @@ void NoGUIHost::StartSystem(SystemBootParameters params)
 void NoGUIHost::ProcessPlatformWindowResize(s32 width, s32 height, float scale)
 {
   Host::RunOnCPUThread([width, height, scale]() {
+    if (!g_gpu_device || !ImGui::GetCurrentContext())
+      return;
     g_gpu_device->ResizeWindow(width, height, scale);
     ImGuiManager::WindowResized();
     System::HostDisplayResized();
@@ -604,10 +624,15 @@ std::string NoGUIHost::GetAppConfigSuffix()
 #endif
 }
 
-void NoGUIHost::StartCPUThread()
+bool NoGUIHost::StartCPUThread()
 {
   s_running.store(true, std::memory_order_release);
-  s_cpu_thread.Start(CPUThreadEntryPoint);
+  if (!s_cpu_thread.Start(CPUThreadEntryPoint)) {
+    s_running.store(false, std::memory_order_release);
+    g_nogui_window->ReportError("Startup failed", "The emulator thread could not be created. Close DuckStation and restart through title override with full application resources.");
+    return false;
+  }
+  return true;
 }
 
 void NoGUIHost::StopCPUThread()
@@ -662,32 +687,49 @@ void NoGUIHost::ProcessCPUThreadEvents(bool block)
 void NoGUIHost::CPUThreadEntryPoint()
 {
   Threading::SetNameOfCurrentThread("CPU Thread");
+#ifdef __SWITCH__
+  SwitchStartup::Stage("cpu-thread-entered");
+  SwitchStartup::Detail("cpu_thread_stack=%zu",threadGetSelf()->stack_sz);
+#endif
 
   // input source setup must happen on emu thread
   if (!System::Internal::ProcessStartup())
   {
+    s_running.store(false,std::memory_order_release);
+    g_nogui_window->ReportError("Startup failed", "Emulator runtime initialization failed. See the startup log for the failing stage.");
     g_nogui_window->QuitMessageLoop();
     return;
   }
 
   // start the fullscreen UI and get it going
+#ifdef __SWITCH__
+  SwitchStartup::Stage("graphics-and-ui-create");
+#endif
   if (Host::CreateGPUDevice(Settings::GetRenderAPIForRenderer(g_settings.gpu_renderer)) && FullscreenUI::Initialize())
   {
+#ifdef __SWITCH__
+    SwitchStartup::Stage("ui-ready-before-first-frame");
+    if(SwitchStartup::IsFrontendTest())
+      ImGuiFullscreen::ShowToast("Frontend startup test", "No game or library scan will start. Check navigation and exit; remove frontend-test.flag for normal play.",30.0f);
+#endif
     // kick a game list refresh if we're not in batch mode
-    if (!InBatchMode())
+    if (!InBatchMode()
+#ifdef __SWITCH__
+        && !SwitchStartup::IsFrontendTest()
+#endif
+       )
       Host::RefreshGameListAsync(false);
 
     CPUThreadMainLoop();
 
     Host::CancelGameListRefresh();
+    // Only drain queued boot/shutdown events after a successfully created UI.
+    ProcessCPUThreadEvents(false);
   }
   else
   {
     g_nogui_window->ReportError("Error", "Failed to open host display.");
   }
-
-  // finish any events off (e.g. shutdown system with save)
-  ProcessCPUThreadEvents(false);
 
   if (System::IsValid())
     System::ShutdownSystem(false);
@@ -710,7 +752,10 @@ void NoGUIHost::CPUThreadMainLoop()
 
     Host::PumpMessagesOnCPUThread();
     System::Internal::IdlePollUpdate();
-    System::PresentDisplay(false, false);
+    const bool presented=System::PresentDisplay(false, false);
+#ifdef __SWITCH__
+    if(presented) SwitchStartup::FirstFrame();
+#endif
     if (!g_gpu_device->IsVSyncEnabled())
       g_gpu_device->ThrottlePresentation();
   }
@@ -1101,6 +1146,11 @@ bool NoGUIHost::ParseCommandLineParametersAndInitializeConfig(int argc, char* ar
         shortcut_key = argv[++i];
         continue;
       }
+      else if (CHECK_ARG("--frontend-test"))
+      {
+        SwitchStartup::SetFrontendTest(true);
+        continue;
+      }
 #endif
       else if (CHECK_ARG("-version"))
       {
@@ -1391,31 +1441,44 @@ void NoGUIHost::AsyncOpProgressCallback::SetCancelled()
 
 #ifdef __SWITCH__
 
-static int s_nxlink_stdio_handle;
+static int s_nxlink_stdio_handle=-1;
+static Result s_romfs_result;
+static bool s_socket_initialized;
 
 extern "C" void userAppInit()
 {
-  socketInitializeDefault();
-  s_nxlink_stdio_handle = nxlinkStdio();
-
-  romfsInit();
+  SwitchStartup::Begin();
+  SwitchStartup::Stage("user-app-init");
+  // Optional network logging must not stop a local SD launch.
+  const Result socket_result=socketInitializeDefault();
+  s_socket_initialized=R_SUCCEEDED(socket_result);
+  if(s_socket_initialized) s_nxlink_stdio_handle=nxlinkStdio();
+  SwitchStartup::Detail("socket_result=0x%08x nxlink=%d",socket_result,s_nxlink_stdio_handle);
+  s_romfs_result=romfsInit();
+  SwitchStartup::Detail("romfs_result=0x%08x",s_romfs_result);
+  SwitchStartup::Stage("constructors-pending");
 }
 
 extern "C" void userAppExit()
 {
-  romfsExit();
-
-  socketExit();
+  SwitchStartup::End();
+  if(R_SUCCEEDED(s_romfs_result)) romfsExit();
+  if(s_socket_initialized) socketExit();
 }
 #endif
 
 int main(int argc, char* argv[])
 {
 #ifdef __SWITCH__
+  // Close the C++ log callback before global objects are destroyed on return.
+  struct DiagnosticsScope { ~DiagnosticsScope() { SwitchStartup::End(); } } diagnostics_scope;
+  SwitchStartup::Stage("main-entered");
+  SwitchStartup::InstallLogSink();
   // the earlier we do this the lesser the chance
   // things crash and burn due to applet mode
   if (appletGetAppletType() != AppletType_Application)
   {
+    SwitchStartup::Stage("restricted-applet-rejected");
     ErrorApplicationConfig errcfg;
     errorApplicationCreate(
       &errcfg,
@@ -1430,7 +1493,15 @@ int main(int argc, char* argv[])
     return 0;
   }
 
+  if(argc<1 || !argv || !argv[0] || !argv[0][0]) {
+    ErrorApplicationConfig errcfg;
+    errorApplicationCreate(&errcfg,"DuckStation launch path is missing.",
+      "Launch the shared NRO through title override or recreate its DuckStation HOME shortcut. No settings were changed.");
+    errorApplicationShow(&errcfg);
+    return EXIT_FAILURE;
+  }
   switch_program_path = argv[0];
+  SwitchStartup::Detail("program_path=%s argc=%d",argv[0],argc);
 
   // slight hack, but passing arguments with a dash does
   // not seem to work via nxlink so we cannot enable
@@ -1444,14 +1515,30 @@ int main(int argc, char* argv[])
   g_nogui_window = NoGUIHost::CreatePlatform();
   if (!g_nogui_window)
     return EXIT_FAILURE;
+#ifdef __SWITCH__
+  if(R_FAILED(s_romfs_result)) {
+    g_nogui_window->ReportError("Bundled resources unavailable",
+      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 2 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
+    return EXIT_FAILURE;
+  }
+#endif
 
   std::optional<SystemBootParameters> autoboot;
   if (!NoGUIHost::ParseCommandLineParametersAndInitializeConfig(argc, argv, autoboot))
     return EXIT_FAILURE;
+#ifdef __SWITCH__
+  if(FileSystem::FileExists(Path::Combine(EmuFolders::AppRoot,"frontend-test.flag").c_str()))
+    SwitchStartup::SetFrontendTest(true);
+  if(SwitchStartup::IsFrontendTest()) {
+    autoboot.reset();
+    SwitchStartup::Detail("frontend-test: automatic boot and library scan suppressed");
+  }
+  SwitchStartup::Stage("cpu-thread-start");
+#endif
 
   // the rest of initialization happens on the CPU thread.
   NoGUIHost::HookSignals();
-  NoGUIHost::StartCPUThread();
+  if(!NoGUIHost::StartCPUThread()) return EXIT_FAILURE;
 
   if (autoboot)
     NoGUIHost::StartSystem(std::move(autoboot.value()));

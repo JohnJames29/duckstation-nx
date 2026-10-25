@@ -5,6 +5,7 @@
 #include "common/error.h"
 #include "common/log.h"
 #include "common/string_util.h"
+#include "common/switch_startup.h"
 
 #include <utility>
 
@@ -163,6 +164,7 @@ bool Deko3DDevice::CreateDevice(const std::string_view& adapter, bool threaded_p
                                 Error* error)
 {
   // Pinned UAM bridge initializes its frontend on first shader compile.
+  SwitchStartup::Stage("graphics-device");
 
   m_features.dual_source_blend = true;
   m_features.per_sample_shading = true;
@@ -184,14 +186,19 @@ bool Deko3DDevice::CreateDevice(const std::string_view& adapter, bool threaded_p
                .setCbDebug(deko3D_DebugOut)
                .create();
 
+  if(!m_device) { Error::SetString(error,"Cannot create the Switch graphics device."); return false; }
   m_queue = dk::QueueMaker{m_device}.setFlags(DkQueueFlags_Graphics).create();
+  if(!m_queue) { Error::SetString(error,"Cannot create the Switch graphics queue."); return false; }
 
+  SwitchStartup::Stage("graphics-buffers");
   if (!CreateBuffers() || !CreateCommandBuffers())
     return false;
 
+  SwitchStartup::Stage("graphics-swapchain");
   m_swap_chain = Deko3DSwapChain::Create(m_window_info);
+  if(!m_swap_chain) { Error::SetString(error,"Cannot create the Switch display buffers."); return false; }
 
-  CreateNullTexture();
+  if(!CreateNullTexture()) { Error::SetString(error,"Cannot create the initial display texture."); return false; }
 
   MoveToNextCommandBuffer();
 
@@ -210,9 +217,9 @@ bool Deko3DDevice::CreateDevice(const std::string_view& adapter, bool threaded_p
 
 void Deko3DDevice::DestroyDevice()
 {
-  WaitForGPUIdle();
+  if(m_queue) WaitForGPUIdle();
 
-  m_null_texture->Destroy(false);
+  if(m_null_texture) m_null_texture->Destroy(false);
 
   m_swap_chain.reset();
 
@@ -227,8 +234,8 @@ void Deko3DDevice::DestroyDevice()
   m_texture_heap.Destroy();
   m_shader_heap.Destroy();
 
-  m_queue.destroy();
-  m_device.destroy();
+  if(m_queue) {m_queue.destroy();m_queue={};}
+  if(m_device) {m_device.destroy();m_device={};}
 
 
 }
@@ -670,12 +677,13 @@ void Deko3DDevice::SetTextureBuffer(u32 slot, GPUTextureBuffer* buffer)
   m_textures_dirty |= 1;
 }
 
-void Deko3DDevice::CreateNullTexture()
+bool Deko3DDevice::CreateNullTexture()
 {
   m_null_texture = Deko3DTexture::Create(1, 1, 1, 1, 1, GPUTexture::Type::RenderTarget, GPUTexture::Format::RGBA8, 0);
+  if(!m_null_texture) return false;
 
   u32 data = 0xFFFFFFFF;
-  m_null_texture->Update(0, 0, 1, 1, &data, 4);
+  return m_null_texture->Update(0, 0, 1, 1, &data, 4);
 }
 
 void Deko3DDevice::SetViewport(s32 x, s32 y, s32 width, s32 height)

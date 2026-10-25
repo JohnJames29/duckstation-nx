@@ -60,6 +60,8 @@ if (NOT NINTENDO_SWITCH)
     dynamic_library.cpp
     dynamic_library.h
   )
+else()
+  target_sources(common PRIVATE switch_startup.cpp switch_startup.h)
 endif()
 
 target_include_directories(common PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")

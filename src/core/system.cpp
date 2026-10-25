@@ -4,6 +4,7 @@
 #include "system.h"
 #ifdef __SWITCH__
 #include "util/switch_input_source.h"
+#include "common/switch_startup.h"
 #endif
 #include "IconsFontAwesome5.h"
 #include "achievements.h"
@@ -258,13 +259,22 @@ static TinyString GetTimestampStringForFileName()
 
 bool System::Internal::ProcessStartup()
 {
+#ifdef __SWITCH__
+  SwitchStartup::Stage("core-memory");
+#endif
   if (!Bus::AllocateMemory())
     return false;
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("core-code-cache");
+#endif
   if (!CPU::CodeCache::ProcessStartup())
     return false;
 
   // This will call back to Host::LoadSettings() -> ReloadSources().
+#ifdef __SWITCH__
+  SwitchStartup::Stage("core-settings-and-input");
+#endif
   LoadSettings(false);
 
 #ifdef ENABLE_RAINTEGRATION
@@ -957,9 +967,14 @@ void System::LoadSettings(bool display_osd_messages)
   Host::LoadSettings(si, lock);
   InputManager::ReloadSources(si, lock);
 #ifdef __SWITCH__
+  SwitchStartup::Stage("controller-player-configuration");
   SwitchInputSource::ApplyPlayerConfiguration(si);
+  SwitchStartup::Stage("controller-bindings-copy");
 #endif
   InputManager::ReloadBindings(si, *Host::GetSettingsInterfaceForBindings());
+#ifdef __SWITCH__
+  SwitchStartup::Stage("controller-bindings-ready");
+#endif
 
   // apply compatibility settings
   if (g_settings.apply_compatibility_settings)
@@ -1298,6 +1313,13 @@ bool System::SaveResumeState(Error* error)
 
 bool System::BootSystem(SystemBootParameters parameters, Error* error)
 {
+#ifdef __SWITCH__
+  if(SwitchStartup::IsFrontendTest()) {
+    Error::SetString(error,"Frontend startup test is active. Remove frontend-test.flag (or --frontend-test) and restart for normal game launching.");
+    return false;
+  }
+  SwitchStartup::Stage("game-boot");
+#endif
   if (!parameters.save_state.empty())
   {
     // loading a state, so pull the media path from the save state to avoid a double change

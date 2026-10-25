@@ -6,6 +6,7 @@
 #include "util/switch_input_source.h"
 #include "core/system.h"
 #include "core/fullscreen_ui.h"
+#include "common/switch_startup.h"
 
 #include <switch.h>
 
@@ -20,30 +21,8 @@ extern char __rodata_start;
 
 void HandleFault(uint64_t pc, uint64_t lr, uint64_t fp, uint64_t fault_addr, Result desc)
 {
-  if (pc >= (uint64_t)&__start__ && pc < (uint64_t)&__rodata_start)
-  {
-    printf("Unintentional fault in .text at %p (type %d) (trying to access %p?)\n", (void*)(pc - (uint64_t)&__start__),
-           desc, (void*)fault_addr);
-
-    int frame_num = 0;
-    while (true)
-    {
-      printf("Stack frame %d %p\n", frame_num, (void*)(lr - (uint64_t)&__start__));
-      lr = *(uint64_t*)(fp + 8);
-      fp = *(uint64_t*)fp;
-
-      frame_num++;
-      if (frame_num > 16 || fp == 0 || (fp & 0x7) != 0)
-        break;
-    }
-  }
-  else
-  {
-    printf("Unintentional fault somewhere in deep (address) space at %p (type %d)\n", (void*)pc, desc);
-    if (lr >= (uint64_t)&__start__ && lr < (uint64_t)&__rodata_start)
-      printf("LR in range: %p\n", (void*)(lr - (uint64_t)&__start__));
-  }
-
+  // The original context has already been persisted by switch_exception_handler.
+  // Do not dereference arbitrary frame pointers or use stdio locks here.
   svcBreak(BreakReason_Panic, 0, 0);
 }
 
@@ -55,6 +34,7 @@ void switch_exception_handler(Result reason, ExceptionFrameA64* frame, u64 fp)
 {
   if (Common::PageFaultHandler::PageFaultHandler(frame))
     return;
+  SwitchStartup::RecordFault(reason,frame->pc,frame->lr,frame->sp,fp,frame->far,frame->esr);
   HandleFault(frame->pc, frame->lr, fp, frame->far, reason);
 }
 }
@@ -110,6 +90,8 @@ bool SwitchNoGUIPlatform::Initialize()
 
 void SwitchNoGUIPlatform::ReportError(const std::string_view& title, const std::string_view& message)
 {
+  SwitchStartup::Detail("visible error: %.*s: %.*s",static_cast<int>(title.size()),title.data(),
+                        static_cast<int>(message.size()),message.data());
   // The title is usually just error which is not that informative
   // so we append the first line of the message
   std::string shortError(title);
@@ -119,6 +101,8 @@ void SwitchNoGUIPlatform::ReportError(const std::string_view& title, const std::
   if (shortError[shortError.size() - 1] == ':')
     shortError[shortError.size() - 1] = '.';
   std::string longError(message);
+  longError += "\n\nStartup diagnostics: ";
+  longError += SwitchStartup::LogPath();
 
   ErrorApplicationConfig errapp;
   errorApplicationCreate(&errapp, shortError.c_str(), longError.c_str());

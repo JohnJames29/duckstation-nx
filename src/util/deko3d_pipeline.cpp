@@ -1,6 +1,7 @@
 #include "deko3d_pipeline.h"
 
 #include "common/log.h"
+#include "common/switch_startup.h"
 
 #include <cstring>
 
@@ -79,6 +80,8 @@ std::unique_ptr<GPUShader> Deko3DDevice::CreateShaderFromSource(GPUShaderStage s
   std::string sourceNullTerminated(source);
 
   size_t shader_size=0;
+  if(!SwitchStartup::HasPresentedFirstFrame())
+    SwitchStartup::Detail("shader compile stage=%u source_bytes=%zu",static_cast<unsigned>(stage),source.size());
   char* log=nullptr;
   u8* shader_out=static_cast<u8*>(UamCompileGlsl(sourceNullTerminated.c_str(),to_uam_stage[static_cast<u32>(stage)],&shader_size,&log));
   if(log) { if(!shader_out) Log_ErrorPrintf("UAM: %s",log); std::free(log); }
