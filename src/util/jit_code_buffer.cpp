@@ -15,10 +15,9 @@ Log_SetChannel(JitCodeBuffer);
 #if defined(_WIN32)
 #include "windows_headers.h"
 #elif defined(__SWITCH__)
+#include "common/switch_runtime.h"
 #include <switch.h>
 #include <stdlib.h>
-
-extern "C" char __start__;
 #else
 #include <errno.h>
 #include <sys/mman.h>
@@ -90,7 +89,7 @@ bool JitCodeBuffer::Allocate(u32 size /* = 64 * 1024 * 1024 */, u32 far_code_siz
     return false;
   }
 
-  m_code_ptr = reinterpret_cast<u8*>(&__start__) - m_total_size - 0x1000;
+  m_code_ptr = reinterpret_cast<u8*>(SwitchRuntime::GetImageBase() - m_total_size - 0x1000);
   virtmemLock();
   MemoryInfo info = {0};
   u32 pageInfo = {0};

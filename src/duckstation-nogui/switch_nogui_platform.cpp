@@ -16,9 +16,6 @@ bool PageFaultHandler(ExceptionFrameA64* ctx);
 
 extern "C" {
 
-extern char __start__;
-extern char __rodata_start;
-
 void HandleFault(uint64_t pc, uint64_t lr, uint64_t fp, uint64_t fault_addr, Result desc)
 {
   // The original context has already been persisted by switch_exception_handler.

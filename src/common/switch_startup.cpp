@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "switch_startup.h"
+#include "switch_runtime.h"
 #include "log.h"
 #include "scmversion/scmversion.h"
 #include <switch.h>
@@ -8,7 +9,6 @@
 #include <cstdio>
 #include <cstring>
 
-extern "C" unsigned char __start__[];
 namespace SwitchStartup {
 namespace {
 FsFile s_log{}, s_fault{};
@@ -42,7 +42,7 @@ bool ReadableFrame(uint64_t fp)
 void Begin()
 {
   s_started=armGetSystemTick();
-  const auto* image=__start__;
+  const auto* image=reinterpret_cast<const unsigned char*>(SwitchRuntime::GetImageBase());
   if(std::memcmp(image+0x10,"NRO0",4)==0) {
     constexpr char digits[]="0123456789abcdef";
     for(unsigned i=0;i<32;i++) {
@@ -65,7 +65,7 @@ void Begin()
                 static_cast<unsigned long long>(s_started));
   if(R_SUCCEEDED(fsFsCreateFile(fs,path,0,0)))
     s_fault_open=R_SUCCEEDED(fsFsOpenFile(fs,path,FsOpenMode_Write|FsOpenMode_Append,&s_fault));
-  Detail("DuckStation Switch candidate 2 revision=%s base=%p",g_scm_hash_str,static_cast<void*>(__start__));
+  Detail("DuckStation Switch candidate 3 revision=%s base=%p",g_scm_hash_str,static_cast<const void*>(image));
   Detail("build_id=%s",s_build_id);
   Detail("default libnx services completed; applet_type=%u operation_mode=%u hos=0x%08x own_process=0x%x heap_override=%llu",
     static_cast<unsigned>(appletGetAppletType()),static_cast<unsigned>(appletGetOperationMode()),
@@ -111,7 +111,7 @@ void RecordFault(uint32_t reason,uint64_t pc,uint64_t lr,uint64_t sp,uint64_t fp
   // Separate pre-opened handle: no normal logger mutex, heap allocation, or
   // unchecked stack dereferences while preserving the ORIGINAL exception PC.
   char buffer[4096];
-  const uint64_t base=reinterpret_cast<uint64_t>(__start__);
+  const uint64_t base=SwitchRuntime::GetImageBase();
   size_t len=std::snprintf(buffer,sizeof(buffer),
     "revision=%s\nbuild_id=%s\nstage=%s\nbase=%016llx\nreason=0x%x\nPC=%016llx offset=%016llx\nLR=%016llx offset=%016llx\nSP=%016llx FP=%016llx FAR=%016llx ESR=%08x\n",
     g_scm_hash_str,s_build_id,s_stage,static_cast<unsigned long long>(base),reason,
