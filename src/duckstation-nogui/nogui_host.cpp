@@ -965,7 +965,15 @@ void NoGUIHost::AsyncOpThreadEntryPoint(std::function<void(ProgressCallback*)> c
 void Host::RefreshGameListAsync(bool invalidate_cache)
 {
   NoGUIHost::StartAsyncOp(
-    [invalidate_cache](ProgressCallback* progress) { GameList::Refresh(invalidate_cache, false, progress); });
+    [invalidate_cache](ProgressCallback* progress) {
+      GameList::Refresh(invalidate_cache, false, progress);
+#ifdef __SWITCH__
+      if (!progress->IsCancelled() && !GameList::GetScanIssues().empty())
+        Host::RunOnCPUThread([]() {
+          ImGuiFullscreen::ShowToast("Some games could not be added", "Open Game List Settings > Scan Issues for the filenames and reasons.");
+        });
+#endif
+    });
 }
 
 void Host::CancelGameListRefresh()

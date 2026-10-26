@@ -13,6 +13,7 @@
 
 #include "common/assert.h"
 #include "common/byte_stream.h"
+#include "common/error.h"
 #include "common/file_system.h"
 #include "common/heterogeneous_containers.h"
 #include "common/log.h"
@@ -65,7 +66,7 @@ static_assert(std::is_same_v<decltype(Entry::hash), System::GameHash>);
 
 static bool GetExeListEntry(const std::string& path, Entry* entry);
 static bool GetPsfListEntry(const std::string& path, Entry* entry);
-static bool GetDiscListEntry(const std::string& path, Entry* entry);
+static bool GetDiscListEntry(const std::string& path, Entry* entry, Error* error);
 
 static bool GetGameListEntryFromCache(const std::string& path, Entry* entry);
 static void ScanDirectory(const char* path, bool recursive, bool only_cache,
@@ -93,6 +94,22 @@ static PlayedTimeEntry UpdatePlayedTimeFile(const std::string& path, const std::
 
 static std::vector<GameList::Entry> s_entries;
 static std::recursive_mutex s_mutex;
+static std::vector<std::string> s_scan_issues;
+
+static void RecordScanIssue(const std::string& path, const std::string& reason)
+{
+  const std::string message = fmt::format("{}\n{}", path, reason);
+  Log_ErrorPrintf("Game library: %s", message.c_str());
+  auto lock = GameList::GetLock();
+  if (s_scan_issues.size() < 16)
+    s_scan_issues.push_back(message);
+}
+
+std::vector<std::string> GameList::GetScanIssues()
+{
+  auto lock = GetLock();
+  return s_scan_issues;
+}
 static GameList::CacheMap s_cache_map;
 static std::unique_ptr<ByteStream> s_cache_write_stream;
 
@@ -203,9 +220,9 @@ bool GameList::GetPsfListEntry(const std::string& path, Entry* entry)
   return true;
 }
 
-bool GameList::GetDiscListEntry(const std::string& path, Entry* entry)
+bool GameList::GetDiscListEntry(const std::string& path, Entry* entry, Error* error)
 {
-  std::unique_ptr<CDImage> cdi = CDImage::Open(path.c_str(), false, nullptr);
+  std::unique_ptr<CDImage> cdi = CDImage::Open(path.c_str(), false, error);
   if (!cdi)
     return false;
 
@@ -293,13 +310,13 @@ bool GameList::GetDiscListEntry(const std::string& path, Entry* entry)
   return true;
 }
 
-bool GameList::PopulateEntryFromPath(const std::string& path, Entry* entry)
+bool GameList::PopulateEntryFromPath(const std::string& path, Entry* entry, Error* error)
 {
   if (System::IsExeFileName(path))
     return GetExeListEntry(path, entry);
   if (System::IsPsfFileName(path.c_str()))
     return GetPsfListEntry(path, entry);
-  return GetDiscListEntry(path, entry);
+  return GetDiscListEntry(path, entry, error);
 }
 
 bool GameList::GetGameListEntryFromCache(const std::string& path, Entry* entry)
@@ -488,6 +505,12 @@ void GameList::ScanDirectory(const char* path, bool recursive, bool only_cache,
 {
   Log_InfoPrintf("Scanning %s%s", path, recursive ? " (recursively)" : "");
 
+  if (!only_cache && !FileSystem::DirectoryExists(path))
+  {
+    RecordScanIssue(path, "Search directory is missing or unreadable. Update it in Game List Settings.");
+    return;
+  }
+
   progress->SetFormattedStatusText("Scanning directory '%s'%s...", path, recursive ? " (recursively)" : "");
 
   FileSystem::FindResultsArray files;
@@ -555,8 +578,12 @@ bool GameList::ScanFile(std::string path, std::time_t timestamp, std::unique_loc
   Log_DevPrintf("Scanning '%s'...", path.c_str());
 
   Entry entry;
-  if (!PopulateEntryFromPath(path, &entry))
+  Error error;
+  if (!PopulateEntryFromPath(path, &entry, &error))
+  {
+    RecordScanIssue(path, error.GetDescription().empty() ? "Could not read this game file." : error.GetDescription());
     return false;
+  }
 
   entry.path = std::move(path);
   entry.last_modified_time = timestamp;
@@ -661,11 +688,13 @@ void GameList::Refresh(bool invalidate_cache, bool only_cache, ProgressCallback*
   {
     std::unique_lock lock(s_mutex);
     old_entries.swap(s_entries);
+    s_scan_issues.clear();
   }
 
   const std::vector<std::string> excluded_paths(Host::GetBaseStringListSetting("GameList", "ExcludedPaths"));
   const std::vector<std::string> dirs(Host::GetBaseStringListSetting("GameList", "Paths"));
   std::vector<std::string> recursive_dirs(Host::GetBaseStringListSetting("GameList", "RecursivePaths"));
+  const std::vector<std::string> explicit_files(Host::GetBaseStringListSetting("GameList", "Files"));
   const PlayedTimeMap played_time(LoadPlayedTimeMap(GetPlayedTimeFile()));
 
 #ifdef __ANDROID__
@@ -695,6 +724,29 @@ void GameList::Refresh(bool invalidate_cache, bool only_cache, ProgressCallback*
       ScanDirectory(dir.c_str(), true, only_cache, excluded_paths, played_time, progress);
       progress->SetProgressValue(++directory_counter);
     }
+  }
+
+  // Explicitly imported CUE/playlist/disc files remain in the library even
+  // outside a configured search directory. BIN tracks remain components of a CUE.
+  for (const std::string& path : explicit_files)
+  {
+    if (progress->IsCancelled())
+      break;
+    if (!IsScannableFilename(path) || IsPathExcluded(excluded_paths, path))
+      continue;
+    std::unique_lock lock(s_mutex);
+    if (GetEntryForPath(path.c_str()))
+      continue;
+    FILESYSTEM_STAT_DATA stat{};
+    if (!FileSystem::StatFile(path.c_str(), &stat))
+    {
+      if (!only_cache)
+        RecordScanIssue(path, "Imported game is missing or unreadable. Re-add its CUE or playlist from the new location.");
+      continue;
+    }
+    if (AddFileFromCache(path, stat.ModificationTime, played_time) || only_cache)
+      continue;
+    ScanFile(path, stat.ModificationTime, lock, played_time);
   }
 
   // don't need unused cache entries

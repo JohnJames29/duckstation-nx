@@ -72,7 +72,10 @@ bool IsScannableFilename(const std::string_view& path);
 
 /// Populates a game list entry struct with information from the iso/elf.
 /// Do *not* call while the system is running, it will mess with CDVD state.
-bool PopulateEntryFromPath(const std::string& path, Entry* entry);
+bool PopulateEntryFromPath(const std::string& path, Entry* entry, Error* error = nullptr);
+
+/// Bounded, actionable errors from the latest scan. Returns a locked snapshot.
+std::vector<std::string> GetScanIssues();
 
 // Game list access. It's the caller's responsibility to hold the lock while manipulating the entry in any way.
 std::unique_lock<std::recursive_mutex> GetLock();

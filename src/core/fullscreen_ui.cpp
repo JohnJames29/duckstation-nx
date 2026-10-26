@@ -1399,7 +1399,7 @@ void FullscreenUI::DrawLandingWindow()
     }
 
 #ifdef __SWITCH__
-    if (HorizontalMenuItem(GetCachedTexture("fullscreenui/applications-system.png"), "Controllers",
+    if (HorizontalMenuItem(GetCachedTexture("fullscreenui/controller.png"), "Controllers",
         "Connect Controllers: Change Grip / Order."))
       Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
 #endif
@@ -6796,6 +6796,60 @@ void FullscreenUI::DrawGameListSettingsWindow()
   BeginMenuButtons();
 
   MenuHeading(FSUI_CSTR("Search Directories"));
+#ifdef __SWITCH__
+  if (MenuButton(ICON_FA_FOLDER_PLUS " Add Game / CUE File",
+                 "Add one game directly. For a set of BIN tracks, select its CUE file."))
+  {
+    OpenFileSelector("Add Game / CUE File", false, [](const std::string& path) {
+      CloseFileSelector();
+      if (path.empty()) return;
+      if (!GameList::IsScannableFilename(path)) {
+        OpenInfoMessageDialog("Choose the CUE file", "BIN files are individual disc tracks. Select the matching CUE file and keep all its BIN tracks together.");
+        return;
+      }
+      Host::RunOnCPUThread([path]() {
+        GameList::Entry entry;
+        Error error;
+        if (!GameList::PopulateEntryFromPath(path, &entry, &error)) {
+          OpenInfoMessageDialog("Game could not be added", fmt::format("{}\n\n{}", path,
+            error.GetDescription().empty() ? "The selected file could not be read as a game." : error.GetDescription()));
+          return;
+        }
+        {
+          auto settings_lock = Host::GetSettingsLock();
+          SettingsInterface* base = Host::Internal::GetBaseSettingsLayer();
+          base->AddToStringList("GameList", "Files", path.c_str());
+          base->RemoveFromStringList("GameList", "ExcludedPaths", path.c_str());
+          SetSettingsChanged(base);
+        }
+        Host::RefreshGameListAsync(false);
+        ShowToast("Game added to library", entry.title);
+      });
+    }, GetDiscImageFilters());
+  }
+  for (const std::string& file : bsi->GetStringList("GameList", "Files")) {
+    if (MenuButton(SmallString::from_format(ICON_FA_FILE " {}", Path::GetFileName(file)),
+                   "Imported game. Select to remove this library reference; game files are kept.")) {
+      OpenConfirmMessageDialog("Remove imported reference?", file, [file](bool confirmed) {
+        if (!confirmed) return;
+        {
+          auto settings_lock = Host::GetSettingsLock();
+          SettingsInterface* base = Host::Internal::GetBaseSettingsLayer();
+          base->RemoveFromStringList("GameList", "Files", file.c_str());
+          SetSettingsChanged(base);
+        }
+        Host::RefreshGameListAsync(false);
+      });
+    }
+  }
+  const auto scan_issues = GameList::GetScanIssues();
+  if (!scan_issues.empty() && MenuButton(ICON_FA_EXCLAMATION_TRIANGLE " Scan Issues",
+      "Show why games could not be added. The first 16 issues are retained.")) {
+    std::string message;
+    for (const std::string& issue : scan_issues) { if (!message.empty()) message += "\n\n"; message += issue; }
+    OpenInfoMessageDialog("Game library scan issues", message);
+  }
+#endif
   if (MenuButton(FSUI_ICONSTR(ICON_FA_FOLDER_PLUS, "Add Search Directory"),
                  FSUI_CSTR("Adds a new directory to the game search list.")))
   {
