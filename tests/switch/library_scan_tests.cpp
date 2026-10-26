@@ -2,6 +2,7 @@
 // Real GameList scanning/cache and CUE/ISO I/O. The core/database/host bridges
 // are constrained to the supplied CUE fixture; this does not execute a game.
 #include "core/game_list.h"
+#include "core/bios.h"
 #include "core/host.h"
 #include "core/settings.h"
 #include "core/system.h"
@@ -36,6 +37,8 @@ bool System::GetGameDetailsFromImage(CDImage* image,std::string* id,GameHash* ha
 }
 DiscRegion System::GetRegionForImage(CDImage*) { return DiscRegion::PAL; }
 const GameDatabase::Entry* GameDatabase::GetEntryForGameDetails(const std::string&,u64) { return nullptr; }
+bool BIOS::IsValidPSExeHeader(const BIOS::PSEXEHeader&,u32) { throw std::runtime_error("unexpected EXE"); }
+DiscRegion BIOS::GetPSExeDiscRegion(const BIOS::PSEXEHeader&) { throw std::runtime_error("unexpected EXE"); }
 
 // Only the CUE factory is real here. Other format factories cannot be called
 // by this fixture but are present so the production dispatcher links unchanged.

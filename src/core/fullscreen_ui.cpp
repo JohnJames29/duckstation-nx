@@ -6804,14 +6804,14 @@ void FullscreenUI::DrawGameListSettingsWindow()
       CloseFileSelector();
       if (path.empty()) return;
       if (!GameList::IsScannableFilename(path)) {
-        OpenInfoMessageDialog("Choose the CUE file", "BIN files are individual disc tracks. Select the matching CUE file and keep all its BIN tracks together.");
+        ImGuiFullscreen::OpenInfoMessageDialog("Choose the CUE file", "BIN files are individual disc tracks. Select the matching CUE file and keep all its BIN tracks together.");
         return;
       }
       Host::RunOnCPUThread([path]() {
         GameList::Entry entry;
         Error error;
         if (!GameList::PopulateEntryFromPath(path, &entry, &error)) {
-          OpenInfoMessageDialog("Game could not be added", fmt::format("{}\n\n{}", path,
+          ImGuiFullscreen::OpenInfoMessageDialog("Game could not be added", fmt::format("{}\n\n{}", path,
             error.GetDescription().empty() ? "The selected file could not be read as a game." : error.GetDescription()));
           return;
         }
@@ -6847,7 +6847,7 @@ void FullscreenUI::DrawGameListSettingsWindow()
       "Show why games could not be added. The first 16 issues are retained.")) {
     std::string message;
     for (const std::string& issue : scan_issues) { if (!message.empty()) message += "\n\n"; message += issue; }
-    OpenInfoMessageDialog("Game library scan issues", message);
+    ImGuiFullscreen::OpenInfoMessageDialog("Game library scan issues", message);
   }
 #endif
   if (MenuButton(FSUI_ICONSTR(ICON_FA_FOLDER_PLUS, "Add Search Directory"),
