@@ -15,7 +15,7 @@ public:
 
   void Reset();
 
-  void SetEnable(bool enable, u32 base_index);
+  void SetEnable(bool enable, u32 port_index);
   ALWAYS_INLINE bool IsEnabled() const { return m_enabled; };
 
   bool DoState(StateWrapper& sw);
@@ -51,6 +51,6 @@ private:
 
   std::array<u8, 32> m_transfer_buffer{};
 
-  u32 m_base_index;
+  u32 m_port_index = 0;
   bool m_enabled = false;
 };

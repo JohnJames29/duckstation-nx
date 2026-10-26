@@ -104,14 +104,21 @@ void SwitchInputSource::ResetAll() { for(u32 i=0;i<NUM_CONTROLLERS;i++) ReleaseS
 bool SwitchInputSource::RefreshTopology()
 {
   padUpdate(&m_handheld);
-  const u32 attached=HidNpadAttribute_IsLeftWired|HidNpadAttribute_IsRightWired;
+  // libnx marks this source active only after a connected Handheld sample.
+  // Per-half wired flags are not required by that contract (and can be absent).
   const bool handheld=appletGetOperationMode()==AppletOperationMode_Handheld &&
-    padIsConnected(&m_handheld) && (padGetAttributes(&m_handheld)&attached)==attached;
+    padIsConnected(&m_handheld) && padIsHandheld(&m_handheld);
   const HidNpadIdType primary=m_player_limit==1?m_single_player_id:HidNpadIdType_No1;
   PadState external;
   padInitialize(&external,primary);
   padUpdate(&external);
   const bool use_handheld=handheld&&(m_prefer_handheld||!padIsConnected(&external));
+  const u32 handheld_attributes=padGetAttributes(&m_handheld);
+  if(handheld_attributes!=m_last_handheld_attributes || use_handheld!=m_last_use_handheld) {
+    SwitchStartup::Detail("handheld active=%u attributes=0x%x selected=%u player_limit=%u",
+      padIsHandheld(&m_handheld)?1:0,handheld_attributes,use_handheld?1:0,m_player_limit);
+    m_last_handheld_attributes=handheld_attributes; m_last_use_handheld=use_handheld;
+  }
   bool changed=false;
   for(u32 i=0;i<NUM_CONTROLLERS;i++) {
     auto& data=m_controllers[i];
@@ -123,6 +130,9 @@ bool SwitchInputSource::RefreshTopology()
     const u32 style=connected?padGetStyleSet(&data.pad_state):0;
     const bool style_event=data.has_style_event&&R_SUCCEEDED(eventWait(&data.style_event,0));
     if(id_changed || style_event || connected!=data.connected || style!=data.style) {
+      if(id_changed || connected!=data.connected || style!=data.style)
+        SwitchStartup::Detail("controller player=%u native_id=%u connected=%u style=0x%x",
+          i+1,static_cast<unsigned>(id),connected?1:0,style);
       const bool lost_primary=i==0&&data.connected&&!connected;
       ReleaseState(i);
       data.connected=connected; data.style=style;
@@ -217,7 +227,9 @@ bool SwitchInputSource::ConnectControllers(bool force)
   arg.hdr.enable_single_mode=self.m_player_limit==1;
   HidLaControllerSupportResultInfo result{};
   s_pairing=true;
-  const Result rc=force?hidLaShowControllerSupportForSystem(&result,&arg,true):hidLaShowControllerSupport(&result,&arg);
+  // false selects Change Grip / Order directly; true opens qlaunch's Controllers menu.
+  SwitchStartup::Detail("controller applet system_route=%u qlaunch_menu=0 max_players=%u",force?1:0,self.m_player_limit);
+  const Result rc=force?hidLaShowControllerSupportForSystem(&result,&arg,false):hidLaShowControllerSupport(&result,&arg);
   SwitchStartup::Detail("controller applet result=0x%08x selected=%u players=%d",rc,result.selected_id,result.player_count);
   s_pairing=false;
   if(R_SUCCEEDED(rc)) {
@@ -264,6 +276,12 @@ void SwitchInputSource::ApplyPlayerConfiguration(SettingsInterface& si)
     if(const auto parsed=Settings::ParseControllerTypeName(type.c_str());parsed)
       g_settings.controller_types[pad]=*parsed;
   }
+  SwitchStartup::Detail("game controllers serial=%s database=%u auto=%u max_players=%u multitap=%s",
+    System::GetGameSerial().c_str(),game?1:0,automatic?1:0,limit,Settings::GetMultitapModeName(g_settings.multitap_mode));
+  for(u32 pad=0;pad<NUM_CONTROLLER_AND_CARD_PORTS;pad++)
+    if(g_settings.controller_types[pad]!=ControllerType::None)
+      SwitchStartup::Detail("game pad=%u player=%d type=%s",pad+1,PlayerForPad(pad)+1,
+        Settings::GetControllerTypeName(g_settings.controller_types[pad]));
 }
 int SwitchInputSource::PlayerForPad(u32 pad)
 {

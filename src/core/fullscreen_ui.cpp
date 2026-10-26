@@ -1400,7 +1400,7 @@ void FullscreenUI::DrawLandingWindow()
 
 #ifdef __SWITCH__
     if (HorizontalMenuItem(GetCachedTexture("fullscreenui/applications-system.png"), "Controllers",
-        "Connect Controllers: pair and choose player order."))
+        "Connect Controllers: Change Grip / Order."))
       Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
 #endif
 
@@ -3671,7 +3671,7 @@ void FullscreenUI::DrawControllerSettingsPage()
   edit_player=std::min(edit_player,max_players-1);
   const std::string profile=SwitchInputSource::ProfileSection(edit_player,edit_layout);
   MenuHeading("Native Switch controllers");
-  if(MenuButton(ICON_FA_GAMEPAD " Connect Controllers", "Open the Switch pairing and player-order screen."))
+  if(MenuButton(ICON_FA_GAMEPAD " Connect Controllers", "Open Change Grip / Order on the Switch."))
     Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
   DrawToggleSetting(bsi,"Automatic player ports and multitap",
     "Use the identified game's player limit. Keeps controller type choices and saved mappings.",
@@ -7038,7 +7038,7 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::NewLine();
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #ifdef __SWITCH__
-    ImGui::TextWrapped("Switch candidate 3 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("Switch candidate 4 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
 #endif
     ImGui::NewLine();

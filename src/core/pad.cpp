@@ -769,7 +769,8 @@ void Pad::DoTransfer(TickCount ticks_late)
 {
   Log_DebugPrintf("Transferring slot %d", s_JOY_CTRL.SLOT.GetValue());
 
-  const u8 device_index = s_multitaps[0].IsEnabled() ? 4u : s_JOY_CTRL.SLOT;
+  // Ordinary port A remains pad 0/1 even when the other port has a multitap.
+  const u8 device_index = s_JOY_CTRL.SLOT;
   Controller* const controller = s_controllers[device_index].get();
   MemoryCard* const memory_card = s_memory_cards[device_index].get();
 

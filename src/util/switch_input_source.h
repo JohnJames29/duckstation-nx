@@ -79,6 +79,8 @@ private:
   unsigned m_player_limit = 8;
   bool m_prefer_handheld = true;
   HidNpadIdType m_single_player_id = HidNpadIdType_No1;
+  u32 m_last_handheld_attributes = ~0u;
+  bool m_last_use_handheld = false;
   static std::atomic<bool> s_reset_requested;
   static std::atomic<bool> s_pairing;
   static SwitchInputSource* s_instance;

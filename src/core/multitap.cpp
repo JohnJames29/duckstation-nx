@@ -26,12 +26,12 @@ void Multitap::Reset()
   m_transfer_buffer.fill(0xFF);
 }
 
-void Multitap::SetEnable(bool enable, u32 base_index)
+void Multitap::SetEnable(bool enable, u32 port_index)
 {
-  if (m_enabled != enable || m_base_index != base_index)
+  if (m_enabled != enable || m_port_index != port_index)
   {
     m_enabled = enable;
-    m_base_index = base_index;
+    m_port_index = port_index;
     Reset();
   }
 }
@@ -62,7 +62,8 @@ void Multitap::ResetTransferState()
 
 bool Multitap::TransferController(u32 slot, const u8 data_in, u8* data_out) const
 {
-  Controller* const selected_controller = Pad::GetController(m_base_index + slot);
+  // Saved pad indices keep the two ordinary ports first, then extra tap slots.
+  Controller* const selected_controller = Pad::GetController(Controller::ConvertPortAndSlotToPad(m_port_index, slot));
   if (!selected_controller)
   {
     *data_out = 0xFF;
@@ -74,7 +75,7 @@ bool Multitap::TransferController(u32 slot, const u8 data_in, u8* data_out) cons
 
 bool Multitap::TransferMemoryCard(u32 slot, const u8 data_in, u8* data_out) const
 {
-  MemoryCard* const selected_memcard = Pad::GetMemoryCard(m_base_index + slot);
+  MemoryCard* const selected_memcard = Pad::GetMemoryCard(Controller::ConvertPortAndSlotToPad(m_port_index, slot));
   if (!selected_memcard)
   {
     *data_out = 0xFF;
