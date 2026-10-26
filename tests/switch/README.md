@@ -1,4 +1,8 @@
-# Switch policy tests
+# Switch regression tests
+
+Candidate 2 adds `bash tools/test-startup-settings.sh`. This links the production memory settings container and exercises the fresh-container binding copy that crashed Candidate 1 before the first frame. It covers absent and empty sections, duplicate bindings, explicit unbound controls, section replacement, eight players and repeated starts without mutating the input settings. The original Candidate 1 implementation segfaults under this test; Candidate 2 passes 1,088 checks. These host tests do not initialize the Switch runtime.
+
+For the actual Switch runtime frontend test, create an empty `frontend-test.flag` beside the NRO, or launch with `--frontend-test`. This initializes the normal runtime, settings, native input and graphics/UI, while suppressing automatic game boot and library scanning. Remove the flag and restart for normal use. It requires full application mode. Native execution is pending hardware validation; successful compilation is not evidence of a visible UI.
 
 From the complete distribution root, run `bash tools/test-switch-policy.sh`.
 
