@@ -100,6 +100,13 @@ void presets_and_ports()
   }
   CHECK(NativeIdForPlayer(0,true)==0x20); CHECK(NativeIdForPlayer(1,true)==0);
   CHECK(NativeIdForPlayer(0,false,5)==5); // native single-player selection
+  for(unsigned primary=0;primary<8;primary++) {
+    std::array<bool,8> seen{};
+    for(unsigned player=0;player<8;player++) {
+      const auto id=NativeIdForPlayer(player,false,primary);
+      CHECK(id<8); CHECK(!seen[id]); seen[id]=true;
+    }
+  }
   const std::vector<std::pair<const char*,Preset>> titles={
     {"SCES-02834",Preset::CrashBash},{"SCUS-94570",Preset::CrashBash},{"SCPS-45511",Preset::CrashBash},
     {"SCPS-10140",Preset::CrashBash},{"SCPS-91319",Preset::CrashBash},

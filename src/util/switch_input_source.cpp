@@ -136,7 +136,7 @@ bool SwitchInputSource::RefreshTopology()
   // Per-half wired flags are not required by that contract (and can be absent).
   const bool handheld=appletGetOperationMode()==AppletOperationMode_Handheld &&
     padIsConnected(&m_handheld) && padIsHandheld(&m_handheld);
-  const HidNpadIdType primary=m_player_limit==1?m_single_player_id:HidNpadIdType_No1;
+  const HidNpadIdType primary=m_single_player_id;
   PadState external;
   padInitialize(&external,primary);
   UpdateNativePad(&external, primary);
@@ -235,7 +235,7 @@ void SwitchInputSource::UpdateState(u32 player)
   }
 }
 
-bool SwitchInputSource::ConnectControllers(bool force)
+bool SwitchInputSource::ConnectControllers(bool force, bool allow_handheld)
 {
   SwitchStartup::Detail("controller check force=%u",force?1:0);
   if(!s_instance || appletGetAppletType()!=AppletType_Application) return false;
@@ -252,17 +252,24 @@ bool SwitchInputSource::ConnectControllers(bool force)
   arg.hdr.enable_take_over_connection=1;
   arg.hdr.enable_left_justify=1;
   arg.hdr.enable_permit_joy_dual=1;
-  arg.hdr.enable_single_mode=self.m_player_limit==1;
+  // libnx's multiplayer applet explicitly forbids Handheld. At game launch,
+  // attached Joy-Cons need the single-player selection UI even for a game
+  // whose maximum is four/eight. This changes the applet, not emulated ports.
+  // Manual Change Grip / Order keeps the multiplayer assignment UI.
+  const bool handheld_available=appletGetOperationMode()==AppletOperationMode_Handheld &&
+    padIsConnected(&self.m_handheld) && padIsHandheld(&self.m_handheld);
+  arg.hdr.enable_single_mode=self.m_player_limit==1 || (allow_handheld && handheld_available);
   HidLaControllerSupportResultInfo result{};
   s_pairing=true;
   // false selects Change Grip / Order directly; true opens qlaunch's Controllers menu.
-  SwitchStartup::Detail("controller applet system_route=%u qlaunch_menu=0 max_players=%u",force?1:0,self.m_player_limit);
+  SwitchStartup::Detail("controller applet system_route=%u qlaunch_menu=0 max_players=%u single_mode=%u handheld=%u",
+    force?1:0,self.m_player_limit,arg.hdr.enable_single_mode,handheld_available?1:0);
   const Result rc=force?hidLaShowControllerSupportForSystem(&result,&arg,false):hidLaShowControllerSupport(&result,&arg);
   SwitchStartup::Detail("controller applet result=0x%08x selected=%u players=%d",rc,result.selected_id,result.player_count);
   s_pairing=false;
   if(R_SUCCEEDED(rc)) {
     self.m_prefer_handheld=result.selected_id==HidNpadIdType_Handheld;
-    self.m_single_player_id=result.selected_id<=HidNpadIdType_No8?
+    self.m_single_player_id=arg.hdr.enable_single_mode && result.selected_id<=HidNpadIdType_No8?
       static_cast<HidNpadIdType>(result.selected_id):HidNpadIdType_No1;
   }
   self.RefreshTopology(); self.ReloadBindings();
@@ -271,7 +278,7 @@ bool SwitchInputSource::ConnectControllers(bool force)
   if(!valid&&System::IsValid()) FullscreenUI::OpenPauseMenu();
   return valid;
 }
-bool SwitchInputSource::PrepareForGame(bool show_pairing) { return ConnectControllers(show_pairing); }
+bool SwitchInputSource::PrepareForGame(bool show_pairing) { return ConnectControllers(show_pairing, true); }
 Layout SwitchInputSource::PlayerLayout(u32 player)
 {
   return s_instance&&player<NUM_CONTROLLERS?s_instance->m_controllers[player].layout:Layout::Full;

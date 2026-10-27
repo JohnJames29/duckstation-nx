@@ -7097,7 +7097,7 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::NewLine();
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #ifdef __SWITCH__
-    ImGui::TextWrapped("Switch candidate 5 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("Switch candidate 6 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
 #endif
     ImGui::NewLine();

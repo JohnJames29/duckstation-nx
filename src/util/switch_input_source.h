@@ -35,7 +35,7 @@ public:
   TinyString ConvertKeyToIcon(InputBindingKey key) override;
 
   // Call on the CPU thread, except RequestInputReset (applet hook safe).
-  static bool ConnectControllers(bool force);
+  static bool ConnectControllers(bool force, bool allow_handheld = false);
   static bool PrepareForGame(bool show_pairing = false);
   static void RequestInputReset();
   static bool IsPairing();

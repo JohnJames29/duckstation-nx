@@ -65,7 +65,7 @@ void Begin()
                 static_cast<unsigned long long>(s_started));
   if(R_SUCCEEDED(fsFsCreateFile(fs,path,0,0)))
     s_fault_open=R_SUCCEEDED(fsFsOpenFile(fs,path,FsOpenMode_Write|FsOpenMode_Append,&s_fault));
-  Detail("DuckStation Switch candidate 5 revision=%s base=%p",g_scm_hash_str,static_cast<const void*>(image));
+  Detail("DuckStation Switch candidate 6 revision=%s base=%p",g_scm_hash_str,static_cast<const void*>(image));
   Detail("build_id=%s",s_build_id);
   Detail("default libnx services completed; applet_type=%u operation_mode=%u hos=0x%08x own_process=0x%x heap_override=%llu",
     static_cast<unsigned>(appletGetAppletType()),static_cast<unsigned>(appletGetOperationMode()),
