@@ -100,6 +100,8 @@ void presets_and_ports()
   }
   CHECK(NativeIdForPlayer(0,true)==0x20); CHECK(NativeIdForPlayer(1,true)==0);
   CHECK(NativeIdForPlayer(0,false,5)==5); // native single-player selection
+  CHECK(NativeIdForPlayer(1,false,5)==0); // Existing No1 must remain player two, not be pushed past a game's limit.
+  CHECK(NativeIdForPlayer(2,false,5)==1);
   for(unsigned primary=0;primary<8;primary++) {
     std::array<bool,8> seen{};
     for(unsigned player=0;player<8;player++) {

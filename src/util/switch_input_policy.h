@@ -53,8 +53,9 @@ constexpr unsigned NativeIdForPlayer(unsigned player, bool handheld, unsigned pr
 {
   if (handheld) return player==0?0x20:player-1;
   // A handheld-capable applet can select an external ID other than No1 even
-  // for a multiplayer game. Swap it with No1 instead of assigning it twice.
-  return player==0?primary:player==primary?0:player;
+  // for a multiplayer game. Put it first and keep the others in native order,
+  // so No1 stays usable even when the game only permits two players.
+  return player==0?primary:player<=primary?player-1:player;
 }
 constexpr Preference SelectPreference(Layout layout, bool game, bool game_legacy, bool global, bool global_legacy)
 {
