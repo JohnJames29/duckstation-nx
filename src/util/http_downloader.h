@@ -69,6 +69,8 @@ public:
 
   void SetTimeout(float timeout);
   void SetMaxActiveRequests(u32 max_active_requests);
+  void SetMaxResponseSize(size_t bytes) { m_max_response_size = bytes; }
+  size_t GetMaxResponseSize() const { return m_max_response_size; }
 
   void CreateRequest(std::string url, Request::Callback callback, ProgressCallback* progress = nullptr);
   void CreatePostRequest(std::string url, std::string post_data, Request::Callback callback,
@@ -92,6 +94,7 @@ protected:
 
   float m_timeout;
   u32 m_max_active_requests;
+  size_t m_max_response_size = 0; // Zero retains the caller's previous unlimited policy.
 
   std::mutex m_pending_http_request_lock;
   std::vector<Request*> m_pending_http_requests;

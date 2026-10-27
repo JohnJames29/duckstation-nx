@@ -38,6 +38,11 @@ void HTTPDownloader::SetMaxActiveRequests(u32 max_active_requests)
 void HTTPDownloader::CreateRequest(std::string url, Request::Callback callback, ProgressCallback* progress)
 {
   Request* req = InternalCreateRequest();
+  if (!req)
+  {
+    callback(HTTP_STATUS_ERROR, {}, {});
+    return;
+  }
   req->parent = this;
   req->type = Request::Type::Get;
   req->url = std::move(url);
@@ -59,6 +64,11 @@ void HTTPDownloader::CreatePostRequest(std::string url, std::string post_data, R
                                        ProgressCallback* progress)
 {
   Request* req = InternalCreateRequest();
+  if (!req)
+  {
+    callback(HTTP_STATUS_ERROR, {}, {});
+    return;
+  }
   req->parent = this;
   req->type = Request::Type::Post;
   req->url = std::move(url);

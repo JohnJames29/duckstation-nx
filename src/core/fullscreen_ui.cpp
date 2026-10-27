@@ -3708,7 +3708,8 @@ void FullscreenUI::DrawControllerSettingsPage()
     ActiveButton(SwitchInputPolicy::PresetName(preset),false,false);
     ActiveButton(preset==SwitchInputPolicy::Preset::TimeBusters?
       "SL/SR = L2/R2; corner shoulders = L1/R1. One stick cannot control both characters at once.":
-      "SL/SR = L1/R1; L/ZL or R/ZR = L2/R2. The stick moves; face buttons match physical positions.",false,false);
+      "SL/SR = L1/R1; L/ZL or R/ZR = L2/R2. Face buttons match physical positions.",false,false);
+    ActiveButton("The sideways stick drives the left analog stick and D-pad. Right analog stick is unavailable.",false,false);
     ActiveButton("Stick click = Select. Tap +/- for Start; hold 0.65 seconds for the quick menu.",false,false);
   }
   else
@@ -6964,7 +6965,11 @@ void FullscreenUI::DrawGameListSettingsWindow()
   {
     DrawFolderSetting(bsi, FSUI_ICONSTR(ICON_FA_FOLDER, "Covers Directory"), "Folders", "Covers", EmuFolders::Covers);
     if (MenuButton(FSUI_ICONSTR(ICON_FA_DOWNLOAD, "Download Covers"),
+#ifdef __SWITCH__
+                   "Download missing flat or 3D covers. Select again while downloading to stop."))
+#else
                    FSUI_CSTR("Downloads covers from a user-specified URL template.")))
+#endif
     {
       Host::OnCoverDownloaderOpenRequested();
     }
@@ -7092,7 +7097,7 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::NewLine();
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #ifdef __SWITCH__
-    ImGui::TextWrapped("Switch candidate 4 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("Switch candidate 5 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
 #endif
     ImGui::NewLine();

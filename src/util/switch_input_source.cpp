@@ -58,7 +58,7 @@ bool SwitchInputSource::Initialize(SettingsInterface&, std::unique_lock<std::mut
 {
   SwitchStartup::Stage("native-controller-initialize");
   s_instance=this;
-  padConfigureInput(NUM_CONTROLLERS, HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadGc | HidNpadStyleTag_NpadSystemExt);
+  padConfigureInput(NUM_CONTROLLERS, HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadGc);
   hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
   padInitialize(&m_handheld, HidNpadIdType_Handheld);
   for (u32 i=0;i<NUM_CONTROLLERS;i++) {
@@ -101,6 +101,34 @@ void SwitchInputSource::ReleaseState(u32 player)
 }
 void SwitchInputSource::ResetAll() { for(u32 i=0;i<NUM_CONTROLLERS;i++) ReleaseState(i); }
 
+// libnx padUpdate prefers SystemExt when it coexists with a physical style.
+// Single Joy-Con normalization needs the physical feed (rail buttons, native
+// stick side/orientation), not the system menu's unified controller feed.
+static void UpdateNativePad(PadState* pad, HidNpadIdType id)
+{
+  const u32 style = id <= HidNpadIdType_No8 ? hidGetNpadStyleSet(id) : 0;
+  const bool left = (style & HidNpadStyleTag_NpadJoyLeft) != 0;
+  const bool right = (style & HidNpadStyleTag_NpadJoyRight) != 0;
+  if ((!left && !right) || (style & (HidNpadStyleTag_NpadFullKey | HidNpadStyleTag_NpadJoyDual |
+                                    HidNpadStyleTag_NpadHandheld | HidNpadStyleTag_NpadGc)))
+  {
+    padUpdate(pad);
+    return;
+  }
+  HidNpadCommonState state{};
+  const size_t count = left ? hidGetNpadStatesJoyLeft(id, &state, 1) : hidGetNpadStatesJoyRight(id, &state, 1);
+  const bool connected = count && (state.attributes & HidNpadAttribute_IsConnected);
+  pad->buttons_old = pad->buttons_cur;
+  pad->active_handheld = false;
+  pad->style_set = connected ? (left ? HidNpadStyleTag_NpadJoyLeft : HidNpadStyleTag_NpadJoyRight) : 0;
+  pad->attributes = connected ? state.attributes : 0;
+  pad->active_id_mask = connected ? (1U << static_cast<unsigned>(id)) : 0;
+  pad->buttons_cur = connected ? state.buttons : 0;
+  pad->sticks[0] = connected ? state.analog_stick_l : HidAnalogStickState{};
+  pad->sticks[1] = connected ? state.analog_stick_r : HidAnalogStickState{};
+  pad->gc_triggers[0] = pad->gc_triggers[1] = 0;
+}
+
 bool SwitchInputSource::RefreshTopology()
 {
   padUpdate(&m_handheld);
@@ -111,7 +139,7 @@ bool SwitchInputSource::RefreshTopology()
   const HidNpadIdType primary=m_player_limit==1?m_single_player_id:HidNpadIdType_No1;
   PadState external;
   padInitialize(&external,primary);
-  padUpdate(&external);
+  UpdateNativePad(&external, primary);
   const bool use_handheld=handheld&&(m_prefer_handheld||!padIsConnected(&external));
   const u32 handheld_attributes=padGetAttributes(&m_handheld);
   if(handheld_attributes!=m_last_handheld_attributes || use_handheld!=m_last_use_handheld) {
@@ -125,7 +153,7 @@ bool SwitchInputSource::RefreshTopology()
     const HidNpadIdType id=static_cast<HidNpadIdType>(NativeIdForPlayer(i,use_handheld,primary));
     const bool id_changed=data.id!=id;
     if(id_changed) { ReleaseState(i); data.id=id; padInitialize(&data.pad_state,id); }
-    padUpdate(&data.pad_state);
+    UpdateNativePad(&data.pad_state, id);
     const bool connected=padIsConnected(&data.pad_state) && i<m_player_limit;
     const u32 style=connected?padGetStyleSet(&data.pad_state):0;
     const bool style_event=data.has_style_event&&R_SUCCEEDED(eventWait(&data.style_event,0));
@@ -243,7 +271,7 @@ bool SwitchInputSource::ConnectControllers(bool force)
   if(!valid&&System::IsValid()) FullscreenUI::OpenPauseMenu();
   return valid;
 }
-bool SwitchInputSource::PrepareForGame() { return ConnectControllers(false); }
+bool SwitchInputSource::PrepareForGame(bool show_pairing) { return ConnectControllers(show_pairing); }
 Layout SwitchInputSource::PlayerLayout(u32 player)
 {
   return s_instance&&player<NUM_CONTROLLERS?s_instance->m_controllers[player].layout:Layout::Full;
@@ -290,10 +318,10 @@ int SwitchInputSource::PlayerForPad(u32 pad)
 }
 std::string SwitchInputSource::DefaultBinding(GenericInputBinding binding,u32 player,Layout layout,std::string_view serial)
 {
-  // Singles synthesize D-pad from their rotated stick. Avoid also driving analog
-  // axes by default; a game may deliberately choose an analog-only override.
-  if(layout==Layout::Full) {
-    for(u32 axis=0;axis<4;axis++) for(u32 dir=0;dir<2;dir++)
+  // Singles expose proportional left-stick movement AND a thresholded D-pad.
+  // A single stick cannot supply two independent PlayStation analog sticks.
+  {
+    for(u32 axis=0;axis<(layout==Layout::Full?4u:2u);axis++) for(u32 dir=0;dir<2;dir++)
       if(s_switch_generic_axis[axis][dir]==binding)
         return fmt::format("P{}/{}{}",player,dir?'+':'-',s_switch_axis_names[axis]);
   }

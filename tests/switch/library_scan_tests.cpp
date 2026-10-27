@@ -87,4 +87,5 @@ int main(int argc,char** argv)
   GameList::Refresh(true);check(GameList::GetEntryCount()==0);
   lists["ExcludedPaths"].clear();GameList::Refresh(true);valid();check(GameList::GetScanIssues().empty());
   std::cout<<"PASS "<<checks<<" production CUE library/import/cache/error checks; core identity/database bridges stubbed, actual CUE/ISO/file/cache I/O\n";
+  return 0;
 }

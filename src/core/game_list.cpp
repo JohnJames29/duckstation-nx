@@ -10,6 +10,7 @@
 
 #include "util/cd_image.h"
 #include "util/http_downloader.h"
+#include "util/image.h"
 
 #include "common/assert.h"
 #include "common/byte_stream.h"
@@ -1169,10 +1170,20 @@ GameList::GetMatchingEntriesForSerial(const std::span<const std::string> serials
 }
 
 bool GameList::DownloadCovers(const std::vector<std::string>& url_templates, bool use_serial,
-                              ProgressCallback* progress, std::function<void(const Entry*, std::string)> save_callback)
+                              ProgressCallback* progress, std::function<void(const Entry*, std::string)> save_callback,
+                              CoverDownloadResult* result)
 {
   if (!progress)
     progress = ProgressCallback::NullProgressCallback;
+  CoverDownloadResult local_result;
+  CoverDownloadResult& summary = result ? *result : local_result;
+  summary = {};
+  const auto issue = [&](std::string message) {
+    Log_ErrorPrint(message.c_str());
+    if (summary.issues.size() == 16)
+      summary.issues.erase(summary.issues.begin());
+    summary.issues.push_back(std::move(message));
+  };
 
   bool has_title = false;
   bool has_file_title = false;
@@ -1188,7 +1199,9 @@ bool GameList::DownloadCovers(const std::vector<std::string>& url_templates, boo
   }
   if (!has_title && !has_file_title && !has_serial)
   {
-    progress->DisplayError("URL template must contain at least one of ${title}, ${filetitle}, or ${serial}.");
+    summary.failed++;
+    issue("URL template must contain at least one of ${title}, ${filetitle}, or ${serial}.");
+    if (!result) progress->DisplayError(summary.issues.back().c_str());
     return false;
   }
 
@@ -1199,7 +1212,15 @@ bool GameList::DownloadCovers(const std::vector<std::string>& url_templates, boo
     {
       const std::string existing_path(GetCoverImagePathForEntry(&entry));
       if (!existing_path.empty())
+      {
+        summary.existing++;
         continue;
+      }
+      if (has_serial && !has_title && !has_file_title && entry.serial.empty())
+      {
+        summary.unidentified++;
+        continue;
+      }
 
       for (const std::string& url_template : url_templates)
       {
@@ -1219,21 +1240,32 @@ bool GameList::DownloadCovers(const std::vector<std::string>& url_templates, boo
     }
   }
   if (download_urls.empty())
+    return true;
+
+  Error directory_error;
+  if (!FileSystem::EnsureDirectoryExists(EmuFolders::Covers.c_str(), true, &directory_error))
   {
-    progress->DisplayError("No URLs to download enumerated.");
+    summary.failed++;
+    issue(fmt::format("Cannot create covers folder '{}': {}", EmuFolders::Covers, directory_error.GetDescription()));
+    if (!result) progress->DisplayError(summary.issues.back().c_str());
     return false;
   }
 
   std::unique_ptr<HTTPDownloader> downloader(HTTPDownloader::Create(Host::GetHTTPUserAgent()));
   if (!downloader)
   {
-    progress->DisplayError("Failed to create HTTP downloader.");
+    summary.failed++;
+    issue("Could not initialize the network downloader. Check the network connection and restart DuckStation.");
+    if (!result) progress->DisplayError(summary.issues.back().c_str());
     return false;
   }
+  downloader->SetMaxResponseSize(8 * 1024 * 1024);
+  downloader->SetTimeout(20);
 
   progress->SetCancellable(true);
   progress->SetProgressRange(static_cast<u32>(download_urls.size()));
 
+  u32 completed = 0;
   for (auto& [entry_path, url] : download_urls)
   {
     if (progress->IsCancelled())
@@ -1245,7 +1277,7 @@ bool GameList::DownloadCovers(const std::vector<std::string>& url_templates, boo
       const GameList::Entry* entry = GetEntryForPath(entry_path.c_str());
       if (!entry || !GetCoverImagePathForEntry(entry).empty())
       {
-        progress->IncrementProgressValue();
+        progress->SetProgressValue(++completed);
         continue;
       }
 
@@ -1255,10 +1287,25 @@ bool GameList::DownloadCovers(const std::vector<std::string>& url_templates, boo
     // we could actually do a few in parallel here...
     std::string filename = Path::URLDecode(url);
     downloader->CreateRequest(
-      std::move(url), [use_serial, &save_callback, entry_path = std::move(entry_path), filename = std::move(filename)](
+      std::move(url), [use_serial, &save_callback, &summary, &issue, entry_path = std::move(entry_path), filename = std::move(filename)](
                         s32 status_code, const std::string& content_type, HTTPDownloader::Request::Data data) {
-        if (status_code != HTTPDownloader::HTTP_STATUS_OK || data.empty())
+        if (status_code == HTTPDownloader::HTTP_STATUS_CANCELLED)
+        {
+          summary.cancelled = true;
           return;
+        }
+        if (status_code == 404)
+        {
+          summary.unavailable++;
+          return;
+        }
+        if (status_code != HTTPDownloader::HTTP_STATUS_OK || data.empty())
+        {
+          summary.failed++;
+          issue(fmt::format("{}: {} (status {}). Check Wi-Fi, system date/time and access to the cover server.",
+            Path::GetFileName(entry_path), status_code == HTTPDownloader::HTTP_STATUS_TIMEOUT ? "Download timed out" : "Download failed", status_code));
+          return;
+        }
 
         std::unique_lock lock(s_mutex);
         const GameList::Entry* entry = GetEntryForPath(entry_path.c_str());
@@ -1280,16 +1327,44 @@ bool GameList::DownloadCovers(const std::vector<std::string>& url_templates, boo
         else
           template_filename = "cover.jpg";
 
+        RGBA8Image image;
+        if (!image.LoadFromBuffer(template_filename.c_str(), data.data(), data.size()))
+        {
+          summary.failed++;
+          issue(fmt::format("{}: The server returned an unreadable cover image.", entry->title));
+          return;
+        }
         std::string write_path(GetNewCoverImagePathForEntry(entry, template_filename.c_str(), use_serial));
         if (write_path.empty())
+        {
+          summary.failed++;
+          issue(fmt::format("{}: Could not select a cover filename.", entry->title));
           return;
+        }
 
-        if (FileSystem::WriteBinaryFile(write_path.c_str(), data.data(), data.size()) && save_callback)
-          save_callback(entry, std::move(write_path));
-      });
+        Error write_error;
+        auto stream = ByteStream::OpenFile(write_path.c_str(), BYTESTREAM_OPEN_WRITE | BYTESTREAM_OPEN_CREATE |
+          BYTESTREAM_OPEN_TRUNCATE | BYTESTREAM_OPEN_ATOMIC_UPDATE, &write_error);
+        if (!stream || !stream->Write2(data.data(), static_cast<u32>(data.size())) || !stream->Commit())
+        {
+          if (stream) stream->Discard();
+          summary.failed++;
+          issue(fmt::format("Cannot save cover '{}': {}. Check free space and SD card access.", write_path, write_error.GetDescription()));
+          return;
+        }
+        summary.saved++;
+        if (save_callback) save_callback(entry, std::move(write_path));
+      }, progress);
     downloader->WaitForAllRequests();
-    progress->IncrementProgressValue();
+    progress->SetProgressRange(static_cast<u32>(download_urls.size()));
+    progress->SetProgressValue(++completed);
+    // Offline/failing services should not cost a full timeout for every game.
+    if (summary.failed && !summary.saved)
+      break;
   }
 
-  return true;
+  summary.cancelled |= progress->IsCancelled();
+  if (!result && summary.failed && !summary.issues.empty())
+    progress->DisplayError(summary.issues.back().c_str());
+  return summary.failed == 0 && !summary.cancelled;
 }

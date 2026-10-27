@@ -7,6 +7,7 @@
 #include "common/log.h"
 #include "common/string_util.h"
 #include "common/timer.h"
+#include "common/progress_callback.h"
 
 #include <algorithm>
 #include <functional>
@@ -72,8 +73,13 @@ bool HTTPDownloaderCurl::Initialize(std::string user_agent)
 size_t HTTPDownloaderCurl::WriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
 {
   Request* req = static_cast<Request*>(userdata);
+  if (size && nmemb > SIZE_MAX / size)
+    return 0;
   const size_t current_size = req->data.size();
   const size_t transfer_size = size * nmemb;
+  const size_t limit = req->parent->GetMaxResponseSize();
+  if (transfer_size > SIZE_MAX - current_size || (limit && (current_size > limit || transfer_size > limit - current_size)))
+    return 0;
   const size_t new_size = current_size + transfer_size;
   req->data.resize(new_size);
   req->start_time = Common::Timer::GetCurrentValue();
@@ -86,7 +92,7 @@ size_t HTTPDownloaderCurl::WriteCallback(char* ptr, size_t size, size_t nmemb, v
       req->content_length = static_cast<u32>(length);
   }
 
-  return nmemb;
+  return transfer_size;
 }
 
 HTTPDownloader::Request* HTTPDownloaderCurl::InternalCreateRequest()
@@ -153,7 +159,10 @@ void HTTPDownloaderCurl::InternalPollRequests()
     }
     else
     {
-      Log_ErrorFmt("Request for '{}' returned error {}", req->url, static_cast<int>(msg->data.result));
+      req->status_code = msg->data.result == CURLE_OPERATION_TIMEDOUT ? HTTP_STATUS_TIMEOUT :
+        (req->progress && req->progress->IsCancelled() ? HTTP_STATUS_CANCELLED : HTTP_STATUS_ERROR);
+      Log_ErrorFmt("Request for '{}' returned error {}: {}", req->url, static_cast<int>(msg->data.result),
+                   curl_easy_strerror(msg->data.result));
     }
 
     req->state.store(Request::State::Complete, std::memory_order_release);
@@ -175,6 +184,22 @@ bool HTTPDownloaderCurl::StartRequest(HTTPDownloader::Request* request)
   curl_easy_setopt(req->handle, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(req->handle, CURLOPT_PRIVATE, req);
   curl_easy_setopt(req->handle, CURLOPT_FOLLOWLOCATION, 1L);
+  curl_easy_setopt(req->handle, CURLOPT_MAXREDIRS, 5L);
+  curl_easy_setopt(req->handle, CURLOPT_CONNECTTIMEOUT, 10L);
+  curl_easy_setopt(req->handle, CURLOPT_TIMEOUT, 30L);
+  curl_easy_setopt(req->handle, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+  curl_easy_setopt(req->handle, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+  curl_easy_setopt(req->handle, CURLOPT_SSL_VERIFYPEER, 1L);
+  curl_easy_setopt(req->handle, CURLOPT_SSL_VERIFYHOST, 2L);
+  if (request->progress)
+  {
+    curl_easy_setopt(req->handle, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(req->handle, CURLOPT_XFERINFODATA, request->progress);
+    curl_easy_setopt(req->handle, CURLOPT_XFERINFOFUNCTION,
+      +[](void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
+        return static_cast<ProgressCallback*>(data)->IsCancelled() ? 1 : 0;
+      });
+  }
 
   if (request->type == Request::Type::Post)
   {

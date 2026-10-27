@@ -104,12 +104,12 @@ struct ReleaseBarrier {
     return false;
   }
 };
-// On singles, short Start is emitted for one poll on release; a long hold is
+// On singles, short Start is latched for 120 ms on release; a long hold is
 // consumed exclusively by the menu. Full pads retain immediate Start.
 struct MenuGesture {
   bool held=false, fired=false;
-  double began=0;
-  void Reset() { held=false; fired=false; began=0; }
+  double began=0, start_until=0;
+  void Reset() { held=false; fired=false; began=0; start_until=0; }
   bool Update(Layout layout, Sample& sample, double now) {
     if (layout==Layout::Full) {
       const bool chord=(sample.buttons&(LS|RS))==(LS|RS);
@@ -120,10 +120,11 @@ struct MenuGesture {
     }
     const bool start=(sample.buttons&Plus)!=0;
     sample.buttons &= ~Plus;
-    if (start&&!held) { began=now; fired=false; }
+    if (start&&!held) { began=now; fired=false; start_until=0; }
     bool open=false;
-    if (start&&!fired&&now-began>=0.65) { fired=true; open=true; }
-    if (!start&&held&&!fired) sample.buttons|=Plus;
+    if (start&&!fired&&now-began>=0.65) { fired=true; open=true; start_until=0; }
+    if (!start&&held&&!fired) start_until=now+0.12;
+    if (!start&&now<start_until) sample.buttons|=Plus;
     held=start;
     return open;
   }

@@ -90,12 +90,14 @@ public:
   void ModalInformation(const char* message) override;
 
   void SetCancelled();
+  bool IsCancelled() const override { return m_cancel_requested.load(std::memory_order_relaxed); }
 
 private:
   void Redraw(bool force);
 
   std::string m_name;
   int m_last_progress_percent = -1;
+  std::atomic_bool m_cancel_requested{false};
 };
 } // namespace
 
@@ -148,6 +150,7 @@ static u32 s_blocking_cpu_events_pending = 0; // TODO: Token system would work b
 static std::mutex s_async_op_mutex;
 static std::thread s_async_op_thread;
 static AsyncOpProgressCallback* s_async_op_progress = nullptr;
+static std::atomic_bool s_cover_download_running{false};
 } // namespace NoGUIHost
 
 #ifdef __SWITCH__
@@ -884,7 +887,48 @@ void Host::OnAchievementsHardcoreModeChanged(bool enabled)
 
 void Host::OnCoverDownloaderOpenRequested()
 {
-  // noop
+  if (NoGUIHost::s_cover_download_running.load())
+  {
+    // Request cancellation without joining a network worker on the UI thread.
+    std::unique_lock lock(NoGUIHost::s_async_op_mutex);
+    if (NoGUIHost::s_async_op_progress)
+      NoGUIHost::s_async_op_progress->SetCancelled();
+    ImGuiFullscreen::ShowToast("Cover download", "Stopping the download...");
+    return;
+  }
+  ImGuiFullscreen::OpenChoiceDialog("Download missing covers - xlenore/psx-covers", false,
+    {{"Download flat covers", false}, {"Download 3D covers", false}, {"Cancel", false}},
+    [](s32 choice, const std::string&, bool) {
+      ImGuiFullscreen::CloseChoiceDialog();
+      if (choice < 0 || choice > 1)
+        return;
+      Host::RunOnCPUThread([choice]() {
+        if (NoGUIHost::s_cover_download_running.exchange(true))
+          return;
+        NoGUIHost::StartAsyncOp([choice](ProgressCallback* progress) {
+          const std::string url = choice == 0 ?
+            "https://raw.githubusercontent.com/xlenore/psx-covers/main/covers/default/${serial}.jpg" :
+            "https://raw.githubusercontent.com/xlenore/psx-covers/main/covers/3d/${serial}.png";
+          GameList::CoverDownloadResult result;
+          GameList::DownloadCovers({url}, true, progress,
+            [](const GameList::Entry*, std::string path) {
+              Host::RunOnCPUThread([path = std::move(path)]() { ImGuiFullscreen::InvalidateCachedTexture(path); });
+              FullscreenUI::InvalidateCoverCache();
+            }, &result);
+          const std::string title = result.cancelled ? "Cover download stopped" : "Cover download results";
+          std::string message = fmt::format("Saved: {}\nAlready have covers: {}\nArtwork unavailable: {}\nUnidentified games: {}\nFailed: {}",
+            result.saved, result.existing, result.unavailable, result.unidentified, result.failed);
+          for (const std::string& issue : result.issues)
+            message += "\n\n" + issue;
+          message += "\n\nExisting covers were kept. Artwork: xlenore/psx-covers (credits: psxdatacenter.com and duckstation.org).";
+          NoGUIHost::s_cover_download_running.store(false);
+          Host::RunOnCPUThread([title, message = std::move(message)]() {
+            ImGuiFullscreen::OpenInfoMessageDialog(title, message);
+          });
+        });
+        ImGuiFullscreen::ShowToast("Downloading missing covers", "Select Download Covers again to stop. Existing covers are kept.");
+      });
+    });
 }
 
 void Host::SetMouseMode(bool relative, bool hide_cursor)
@@ -1291,6 +1335,7 @@ bool NoGUIHost::ParseCommandLineParametersAndInitializeConfig(int argc, char* ar
       return true; // Keep the library available for recovery.
     }
     AutoBoot(autoboot)->filename = std::move(path);
+    autoboot->switch_pair_controllers = true;
   }
 #endif
 
@@ -1396,7 +1441,7 @@ void NoGUIHost::AsyncOpProgressCallback::SetProgressValue(u32 value)
 void NoGUIHost::AsyncOpProgressCallback::Redraw(bool force)
 {
   const int percent =
-    static_cast<int>((static_cast<float>(m_progress_value) / static_cast<float>(m_progress_range)) * 100.0f);
+    m_progress_range ? static_cast<int>((static_cast<float>(m_progress_value) / static_cast<float>(m_progress_range)) * 100.0f) : 0;
   if (percent == m_last_progress_percent && !force)
     return;
 
@@ -1443,8 +1488,7 @@ void NoGUIHost::AsyncOpProgressCallback::ModalInformation(const char* message)
 
 void NoGUIHost::AsyncOpProgressCallback::SetCancelled()
 {
-  if (m_cancellable)
-    m_cancelled = true;
+  m_cancel_requested.store(true, std::memory_order_relaxed);
 }
 
 #ifdef __SWITCH__
@@ -1526,7 +1570,7 @@ int main(int argc, char* argv[])
 #ifdef __SWITCH__
   if(R_FAILED(s_romfs_result)) {
     g_nogui_window->ReportError("Bundled resources unavailable",
-      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 4 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
+      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 5 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
     return EXIT_FAILURE;
   }
 #endif

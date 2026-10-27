@@ -1419,7 +1419,7 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
   UpdateRunningGame(disc ? disc->GetFileName().c_str() : parameters.filename.c_str(), disc.get(), true);
 
 #ifdef __SWITCH__
-  if (!SwitchInputSource::PrepareForGame())
+  if (!SwitchInputSource::PrepareForGame(std::exchange(parameters.switch_pair_controllers, false)))
   {
     Error::SetString(error, "Controller setup was cancelled or no player-one controller is connected. Connect Controllers from the launcher and try again.");
     s_state = State::Shutdown;

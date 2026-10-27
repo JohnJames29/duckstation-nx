@@ -68,7 +68,15 @@ void transitions()
     CHECK(!menu.Update(layout,start,1.0)); CHECK(start.buttons==B);
     Sample release{};
     CHECK(!menu.Update(layout,release,1.1)); CHECK(release.buttons==Plus);
-    release={}; CHECK(!menu.Update(layout,release,1.2)); CHECK(release.buttons==0);
+    release={}; CHECK(!menu.Update(layout,release,1.2)); CHECK(release.buttons==Plus);
+    release={}; CHECK(!menu.Update(layout,release,1.23)); CHECK(release.buttons==0);
+    // A fast input polling loop cannot erase Start before a 30/50/60 Hz game reads it.
+    for (unsigned frame=0;frame<5;frame++) {
+      menu.Reset(); start={Plus,{}}; CHECK(!menu.Update(layout,start,10));
+      release={}; CHECK(!menu.Update(layout,release,10.01));
+      release={}; CHECK(!menu.Update(layout,release,10.01+frame/60.0)); CHECK(release.buttons==Plus);
+    }
+    menu.Reset();
     start={Plus,{}}; CHECK(!menu.Update(layout,start,2.0));
     start={Plus|A,{}}; CHECK(!menu.Update(layout,start,2.64)); CHECK(start.buttons==A);
     start={Plus,{}}; CHECK(menu.Update(layout,start,2.66)); CHECK(start.buttons==0);

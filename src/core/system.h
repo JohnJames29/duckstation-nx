@@ -56,6 +56,10 @@ struct SystemBootParameters
   bool force_software_renderer = false;
   bool fast_forward_to_first_frame = false;
   bool disable_achievements_hardcore_mode = false;
+#ifdef __SWITCH__
+  // Per-launch intent from a HOME shortcut, never persisted in game settings.
+  bool switch_pair_controllers = false;
+#endif
 };
 
 struct SaveStateInfo

@@ -117,9 +117,16 @@ GetMatchingEntriesForSerial(const std::span<const std::string> serials);
 
 /// Downloads covers using the specified URL templates. By default, covers are saved by title, but this can be changed
 /// with the use_serial parameter. save_callback optionall takes the entry and the path the new cover is saved to.
+struct CoverDownloadResult
+{
+  u32 saved = 0, existing = 0, unidentified = 0, unavailable = 0, failed = 0;
+  bool cancelled = false;
+  std::vector<std::string> issues; // Latest 16 concrete failures, not one modal per game.
+};
 bool DownloadCovers(const std::vector<std::string>& url_templates, bool use_serial = false,
                     ProgressCallback* progress = nullptr,
-                    std::function<void(const Entry*, std::string)> save_callback = {});
+                    std::function<void(const Entry*, std::string)> save_callback = {},
+                    CoverDownloadResult* result = nullptr);
 }; // namespace GameList
 
 namespace Host {

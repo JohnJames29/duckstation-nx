@@ -36,7 +36,7 @@ public:
 
   // Call on the CPU thread, except RequestInputReset (applet hook safe).
   static bool ConnectControllers(bool force);
-  static bool PrepareForGame();
+  static bool PrepareForGame(bool show_pairing = false);
   static void RequestInputReset();
   static bool IsPairing();
   static void ApplyPlayerConfiguration(SettingsInterface& si);
