@@ -91,6 +91,9 @@ bool ChangeLanguage(const char* new_language);
 /// such as compiling shaders when starting up.
 void DisplayLoadingScreen(const char* message, int progress_min = -1, int progress_max = -1, int progress_value = -1);
 
+/// Starts/cancels the launcher-only library achievement download.
+void DownloadLibraryAchievementsAsync();
+
 /// Safely executes a function on the VM thread.
 void RunOnCPUThread(std::function<void()> function, bool block = false);
 

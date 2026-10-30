@@ -200,6 +200,7 @@ struct Settings
 
   // achievements
   bool achievements_enabled : 1 = false;
+  bool achievements_local_offline : 1 = false;
   bool achievements_hardcore_mode : 1 = false;
   bool achievements_notifications : 1 = true;
   bool achievements_leaderboard_notifications : 1 = true;

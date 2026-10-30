@@ -375,6 +375,7 @@ void Settings::Load(SettingsInterface& si)
   memory_card_use_playlist_title = si.GetBoolValue("MemoryCards", "UsePlaylistTitle", true);
 
   achievements_enabled = si.GetBoolValue("Cheevos", "Enabled", false);
+  achievements_local_offline = si.GetBoolValue("Cheevos", "LocalOffline", false);
   achievements_hardcore_mode = si.GetBoolValue("Cheevos", "ChallengeMode", false);
   achievements_notifications = si.GetBoolValue("Cheevos", "Notifications", true);
   achievements_leaderboard_notifications = si.GetBoolValue("Cheevos", "LeaderboardNotifications", true);
@@ -612,6 +613,7 @@ void Settings::Save(SettingsInterface& si, bool ignore_base) const
   si.SetStringValue("ControllerPorts", "MultitapMode", GetMultitapModeName(multitap_mode));
 
   si.SetBoolValue("Cheevos", "Enabled", achievements_enabled);
+  si.SetBoolValue("Cheevos", "LocalOffline", achievements_local_offline);
   si.SetBoolValue("Cheevos", "ChallengeMode", achievements_hardcore_mode);
   si.SetBoolValue("Cheevos", "Notifications", achievements_notifications);
   si.SetBoolValue("Cheevos", "LeaderboardNotifications", achievements_leaderboard_notifications);

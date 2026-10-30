@@ -8,6 +8,7 @@
 
 #include "achievements.h"
 #include "achievements_private.h"
+#include "offline_achievements.h"
 #include "bios.h"
 #include "bus.h"
 #include "cpu_core.h"
@@ -126,7 +127,6 @@ static void ReportRCError(int err, fmt::format_string<T...> fmt, T&&... args);
 static void EnsureCacheDirectoriesExist();
 static void ClearGameInfo();
 static void ClearGameHash();
-static std::string GetGameHash(CDImage* image);
 static void SetHardcoreMode(bool enabled, bool force_display_message);
 static bool IsLoggedInOrLoggingIn();
 static bool CanEnableHardcoreMode();
@@ -186,6 +186,7 @@ static void DrawLeaderboardEntry(const rc_client_leaderboard_entry_t& entry, boo
 #endif
 
 static bool s_hardcore_mode = false;
+static std::unique_ptr<OfflineAchievements::Store> s_offline_store;
 
 #ifdef ENABLE_RAINTEGRATION
 static bool s_using_raintegration = false;
@@ -307,6 +308,7 @@ std::string Achievements::GetGameHash(CDImage* image)
 
 void Achievements::DownloadImage(std::string url, std::string cache_filename)
 {
+  if (s_offline_store) return; // Offline gameplay never initiates image requests.
   auto callback = [cache_filename](s32 status_code, const std::string& content_type,
                                    HTTPDownloader::Request::Data data) {
     if (status_code != HTTPDownloader::HTTP_STATUS_OK)
@@ -402,15 +404,18 @@ bool Achievements::Initialize()
   if (!CreateClient(&s_client, &s_http_downloader))
     return false;
 
+  if (g_settings.achievements_local_offline)
+    s_offline_store = std::make_unique<OfflineAchievements::Store>(Path::Combine(EmuFolders::DataRoot, "offline-achievements"));
+
   // Hardcore starts off. We enable it on first boot.
   s_hardcore_mode = false;
 
   rc_client_set_event_handler(s_client, ClientEventHandler);
 
   rc_client_set_hardcore_enabled(s_client, s_hardcore_mode);
-  rc_client_set_encore_mode_enabled(s_client, g_settings.achievements_encore_mode);
+  rc_client_set_encore_mode_enabled(s_client, !s_offline_store && g_settings.achievements_encore_mode);
   rc_client_set_unofficial_enabled(s_client, g_settings.achievements_unofficial_test_mode);
-  rc_client_set_spectator_mode_enabled(s_client, g_settings.achievements_spectator_mode);
+  rc_client_set_spectator_mode_enabled(s_client, !s_offline_store && g_settings.achievements_spectator_mode);
 
   // Begin disc identification early, before the login finishes.
   if (System::IsValid())
@@ -418,6 +423,7 @@ bool Achievements::Initialize()
 
   std::string username = Host::GetBaseStringSettingValue("Cheevos", "Username");
   std::string api_token = Host::GetBaseStringSettingValue("Cheevos", "Token");
+  if (s_offline_store) { username="LocalOffline"; api_token="local-only"; }
   if (!username.empty() && !api_token.empty())
   {
     Log_InfoPrintf("Attempting login with user '%s'...", username.c_str());
@@ -493,6 +499,10 @@ void Achievements::UpdateSettings(const Settings& old_config)
     return;
   }
 
+  if (g_settings.achievements_local_offline != old_config.achievements_local_offline) {
+    Shutdown(false); Initialize(); return;
+  }
+
   if (g_settings.achievements_hardcore_mode != old_config.achievements_hardcore_mode)
   {
     // Hardcore mode can only be enabled through reset (ResetChallengeMode()).
@@ -521,9 +531,9 @@ void Achievements::UpdateSettings(const Settings& old_config)
   }
   else
   {
-    if (g_settings.achievements_encore_mode != old_config.achievements_encore_mode)
+    if (!s_offline_store && g_settings.achievements_encore_mode != old_config.achievements_encore_mode)
       rc_client_set_encore_mode_enabled(s_client, g_settings.achievements_encore_mode);
-    if (g_settings.achievements_spectator_mode != old_config.achievements_spectator_mode)
+    if (!s_offline_store && g_settings.achievements_spectator_mode != old_config.achievements_spectator_mode)
       rc_client_set_spectator_mode_enabled(s_client, g_settings.achievements_spectator_mode);
     if (g_settings.achievements_unofficial_test_mode != old_config.achievements_unofficial_test_mode)
       rc_client_set_unofficial_enabled(s_client, g_settings.achievements_unofficial_test_mode);
@@ -570,6 +580,7 @@ bool Achievements::Shutdown(bool allow_cancel)
 
   s_hardcore_mode = false;
   DestroyClient(&s_client, &s_http_downloader);
+  s_offline_store.reset();
 
   Host::OnAchievementsRefreshed();
   return true;
@@ -618,6 +629,12 @@ uint32_t Achievements::ClientReadMemory(uint32_t address, uint8_t* buffer, uint3
 void Achievements::ClientServerCall(const rc_api_request_t* request, rc_client_server_callback_t callback,
                                     void* callback_data, rc_client_t* client)
 {
+  if (client == s_client && s_offline_store) {
+    const std::string response = s_offline_store->Serve(request->post_data ? request->post_data : "");
+    const rc_api_server_response_t rr{response.data(), response.size(), 200};
+    callback(&rr, callback_data);
+    return;
+  }
   HTTPDownloader::Request::Callback hd_callback =
     [callback, callback_data](s32 status_code, const std::string& content_type, HTTPDownloader::Request::Data data) {
       rc_api_server_response_t rr;
@@ -902,6 +919,10 @@ void Achievements::ClientLoadGameCallback(int result, const char* error_message,
 
   if (result == RC_NO_GAME_LOADED)
   {
+    if (s_offline_store)
+      Host::AddKeyedOSDMessage("offline-achievements-missing",
+        "No offline achievement set for this disc. Download library achievements first; some games or regional versions have no set.",
+        Host::OSD_INFO_DURATION);
     // Unknown game.
     Log_InfoPrintf("Unknown game '%s', disabling achievements.", s_game_hash.c_str());
     DisableHardcoreMode();
@@ -942,7 +963,7 @@ void Achievements::ClientLoadGameCallback(int result, const char* error_message,
   s_game_id = info->id;
   s_game_title = info->title;
   s_has_achievements = has_achievements;
-  s_has_leaderboards = has_leaderboards;
+  s_has_leaderboards = !s_offline_store && has_leaderboards;
   s_has_rich_presence = rc_client_has_rich_presence(client);
   s_game_icon = {};
 
@@ -1013,6 +1034,7 @@ void Achievements::DisplayAchievementSummary()
       title = fmt::format(TRANSLATE_FS("Achievements", "{} (Hardcore Mode)"), s_game_title);
     else
       title = s_game_title;
+    if (s_offline_store) title += " (Local offline; not synced)";
 
     std::string summary;
     if (s_game_summary.num_core_achievements > 0)
@@ -1064,6 +1086,12 @@ void Achievements::HandleUnlockEvent(const rc_client_event_t* event)
   Log_InfoPrintf("Achievement %s (%u) for game %u unlocked", cheevo->title, cheevo->id, s_game_id);
   UpdateGameSummary();
 
+  if (s_offline_store) {
+    Error error;
+    if (!s_offline_store->Unlock(s_game_id, cheevo->id, static_cast<u32>(std::time(nullptr)), &error))
+      Host::AddKeyedOSDMessage("offline-achievements-save", error.GetDescription(), Host::OSD_ERROR_DURATION);
+  }
+
   if (g_settings.achievements_notifications && FullscreenUI::Initialize())
   {
     std::string title;
@@ -1071,6 +1099,7 @@ void Achievements::HandleUnlockEvent(const rc_client_event_t* event)
       title = fmt::format(TRANSLATE_FS("Achievements", "{} (Unofficial)"), cheevo->title);
     else
       title = cheevo->title;
+    if (s_offline_store) title += " (Local offline)";
 
     std::string badge_path = GetAchievementBadgePath(cheevo, cheevo->state);
 
@@ -1392,7 +1421,7 @@ bool Achievements::ResetHardcoreMode(bool is_booting)
   // If we're not logged in, don't apply hardcore mode restrictions.
   // If we later log in, we'll start with it off anyway.
   const bool wanted_hardcore_mode =
-    (IsLoggedInOrLoggingIn() || s_load_game_request) && g_settings.achievements_hardcore_mode;
+    !s_offline_store && (IsLoggedInOrLoggingIn() || s_load_game_request) && g_settings.achievements_hardcore_mode;
   if (s_hardcore_mode == wanted_hardcore_mode)
     return false;
 
@@ -1560,6 +1589,8 @@ std::string Achievements::GetAchievementBadgePath(const rc_client_achievement_t*
   if (achievement->badge_name[0] == 0)
     return path;
 
+  if (s_offline_store && state != RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED)
+    state = RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE;
   path = Path::Combine(s_image_directory, TinyString::from_format("achievement_{}_{}_{}.png", s_game_id,
                                                                   achievement->id, s_achievement_state_strings[state]));
 
@@ -1621,7 +1652,7 @@ bool Achievements::Login(const char* username, const char* password, Error* erro
   // We need to use a temporary client if achievements aren't currently active.
   rc_client_t* client = s_client;
   HTTPDownloader* http = s_http_downloader.get();
-  const bool is_temporary_client = (client == nullptr);
+  const bool is_temporary_client = (client == nullptr || s_offline_store);
   std::unique_ptr<HTTPDownloader> temporary_downloader;
   ScopedGuard temporary_client_guard = [&client, is_temporary_client, &temporary_downloader]() {
     if (is_temporary_client)
@@ -1712,7 +1743,7 @@ void Achievements::ClientLoginWithTokenCallback(int result, const char* error_me
     return;
   }
 
-  ShowLoginSuccess(client);
+  if (!s_offline_store) ShowLoginSuccess(client);
 
   if (System::IsValid())
     BeginLoadGame();
@@ -1787,7 +1818,7 @@ std::string Achievements::GetLoggedInUserBadgePath()
 
 void Achievements::Logout()
 {
-  if (IsActive())
+  if (IsActive() && !s_offline_store)
   {
     const auto lock = GetLock();
 

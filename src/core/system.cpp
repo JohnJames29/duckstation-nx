@@ -1509,13 +1509,22 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
     return false;
   }
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-core-ready");
+#endif
   // Insert disc.
   if (disc)
     CDROM::InsertMedia(std::move(disc), disc_region);
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-controllers-cards");
+#endif
   UpdateControllers();
   UpdateMemoryCardTypes();
   UpdateMultitaps();
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-reset");
+#endif
   InternalReset();
 
   // Load EXE late after BIOS.
@@ -1548,10 +1557,16 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
     }
   }
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-textures");
+#endif
   // Texture replacement preloading.
   // TODO: Move this and everything else below OnSystemStarted().
   g_texture_replacements.SetGameID(s_running_game_serial);
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-core-running");
+#endif
   // Good to go.
   s_state = State::Running;
   SPU::GetOutputStream()->SetPaused(false);
@@ -1564,6 +1579,9 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
   Host::OnSystemStarted();
   Host::OnIdleStateChanged();
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-resume-state");
+#endif
   // try to load the state, if it fails, bail out
   if (!parameters.save_state.empty())
   {
@@ -1584,9 +1602,15 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
     }
   }
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-disc-precache");
+#endif
   if (parameters.load_image_to_ram || g_settings.cdrom_load_image_to_ram)
     CDROM::PrecacheMedia();
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-start-execution");
+#endif
   if (parameters.fast_forward_to_first_frame)
     FastForwardToFirstFrame();
 
@@ -1600,6 +1624,9 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
   if (IsRunning())
     UpdateSpeedLimiterState();
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-host-ready");
+#endif
   return true;
 }
 
@@ -1688,14 +1715,26 @@ bool System::Initialize(bool force_software_renderer)
     return false;
   }
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-devices-init");
+#endif
   DMA::Initialize();
   CDROM::Initialize();
   Pad::Initialize();
   Timers::Initialize();
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-audio-init");
+#endif
   SPU::Initialize();
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-audio-ready");
+#endif
   MDEC::Initialize();
   SIO::Initialize();
   PCDrv::Initialize();
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-postprocessing");
+#endif
   PostProcessing::Initialize();
 
   s_cpu_thread_handle = Threading::ThreadHandle::GetForCallingThread();
@@ -1846,6 +1885,9 @@ void System::Execute()
 
 void System::FrameDone()
 {
+#ifdef __SWITCH__
+  if (s_frame_number == 1) SwitchStartup::Stage("boot-first-emulated-frame");
+#endif
   s_frame_number++;
 
   // Vertex buffer is shared, need to flush what we have.

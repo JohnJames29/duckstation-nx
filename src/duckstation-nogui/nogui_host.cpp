@@ -47,6 +47,7 @@
 #include <switch.h>
 #include "util/switch_shortcuts.h"
 #include "common/switch_startup.h"
+#include "util/switch_input_source.h"
 #endif
 
 Log_SetChannel(NoGUIHost);
@@ -867,7 +868,35 @@ void Host::OnGameChanged(const std::string& disc_path, const std::string& game_s
 
 void Host::OnAchievementsLoginRequested(Achievements::LoginRequestReason reason)
 {
-  // noop
+#ifdef __SWITCH__
+  Host::RunOnCPUThread([]() {
+    auto prompt=[](const char* header, bool password, std::string* text) {
+      SwkbdConfig keyboard{};
+      if (R_FAILED(swkbdCreate(&keyboard,0))) return false;
+      swkbdConfigMakePresetDefault(&keyboard);
+      swkbdConfigSetHeaderText(&keyboard,header);
+      swkbdConfigSetStringLenMin(&keyboard,1);
+      swkbdConfigSetStringLenMax(&keyboard,127);
+      swkbdConfigSetReturnButtonFlag(&keyboard,0);
+      if (password) swkbdConfigSetPasswordFlag(&keyboard,true);
+      char result[512]{};
+      SwitchInputSource::RequestInputReset();
+      const Result rc=swkbdShow(&keyboard,result,sizeof(result));
+      swkbdClose(&keyboard);
+      SwitchInputSource::RequestInputReset();
+      if (R_FAILED(rc)) return false;
+      *text=result; return true;
+    };
+    std::string username,password;
+    if (!prompt("RetroAchievements username",false,&username) ||
+        !prompt("RetroAchievements password",true,&password)) return;
+    Host::DisplayLoadingScreen("Signing in to RetroAchievements...");
+    Error error;
+    const bool ok=Achievements::Login(username.c_str(),password.c_str(),&error);
+    std::fill(password.begin(),password.end(),'\0');
+    ImGuiFullscreen::OpenInfoMessageDialog("RetroAchievements",ok ? "Signed in. You can now download library achievement sets." : error.GetDescription());
+  });
+#endif
 }
 
 void Host::OnAchievementsLoginSuccess(const char* username, u32 points, u32 sc_points, u32 unread_messages)
@@ -1004,6 +1033,20 @@ void NoGUIHost::AsyncOpThreadEntryPoint(std::function<void(ProgressCallback*)> c
   lock.lock();
 
   s_async_op_progress = nullptr;
+}
+
+void Host::DownloadLibraryAchievementsAsync()
+{
+  static std::atomic<bool> running{false};
+  if (running.load()) { NoGUIHost::CancelAsyncOp(); return; }
+  if (System::IsValid()) return;
+  running.store(true);
+  NoGUIHost::StartAsyncOp([](ProgressCallback* progress) {
+    const std::string summary = Achievements::DownloadLibrary(progress);
+    running.store(false);
+    Host::RunOnCPUThread([summary]() { ImGuiFullscreen::OpenInfoMessageDialog("Library achievements", summary); });
+  });
+  ImGuiFullscreen::ShowToast("Downloading library achievements", "Select the download action again to cancel. Completed sets are kept.");
 }
 
 void Host::RefreshGameListAsync(bool invalidate_cache)
@@ -1578,7 +1621,7 @@ int main(int argc, char* argv[])
 #ifdef __SWITCH__
   if(R_FAILED(s_romfs_result)) {
     g_nogui_window->ReportError("Bundled resources unavailable",
-      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 6 Restored 1 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
+      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 6 Offline 1 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
     return EXIT_FAILURE;
   }
 #endif

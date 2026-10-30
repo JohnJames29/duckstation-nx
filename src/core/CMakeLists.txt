@@ -2,6 +2,9 @@ add_library(core
   achievements.cpp
   achievements.h
   achievements_private.h
+  achievements_offline_download.cpp
+  offline_achievements.cpp
+  offline_achievements.h
   analog_controller.cpp
   analog_controller.h
   analog_joystick.cpp

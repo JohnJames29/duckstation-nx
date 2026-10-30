@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: (GPL-3.0 OR CC-BY-NC-ND-4.0)
 
 #include "gpu_hw.h"
+#ifdef __SWITCH__
+#include "common/switch_startup.h"
+#endif
 #include "cpu_core.h"
 #include "cpu_pgxp.h"
 #include "gpu_hw_shadergen.h"
@@ -220,12 +223,18 @@ bool GPU_HW::Initialize()
     return false;
   }
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-pipelines-complete");
+#endif
   if (!CreateBuffers())
   {
     Log_ErrorPrint("Failed to create framebuffer");
     return false;
   }
 
+#ifdef __SWITCH__
+  SwitchStartup::Stage("boot-framebuffers-ready");
+#endif
   RestoreDeviceContext();
   return true;
 }

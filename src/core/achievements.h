@@ -17,6 +17,7 @@ struct rc_client_t;
 class Error;
 class StateWrapper;
 class CDImage;
+class ProgressCallback;
 
 struct Settings;
 
@@ -36,6 +37,12 @@ rc_client_t* GetClient();
 
 /// Initializes the RetroAchievments client.
 bool Initialize();
+
+/// Use the exact same executable hash for gameplay and library predownloads.
+std::string GetGameHash(CDImage* image);
+
+/// Download missing PS1 achievement definitions and artwork without loading a game.
+std::string DownloadLibrary(ProgressCallback* progress);
 
 /// Updates achievements settings.
 void UpdateSettings(const Settings& old_config);

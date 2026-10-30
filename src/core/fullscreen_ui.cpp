@@ -5052,11 +5052,22 @@ void FullscreenUI::DrawAchievementsSettingsPage()
 
   const bool enabled = bsi->GetBoolValue("Cheevos", "Enabled", false);
 
+  const bool local_offline = GetEffectiveBoolSetting(bsi, "Cheevos", "LocalOffline", false);
+  DrawToggleSetting(bsi, ICON_FA_DOWNLOAD " Local Offline Achievements",
+    "Use downloaded sets and persistent local unlocks. No account sync, hardcore or online leaderboards.",
+    "Cheevos", "LocalOffline", false, enabled);
+#ifdef __SWITCH__
+  if (!IsEditingGameSettings(bsi) && MenuButton(ICON_FA_DOWNLOAD " Download Library Achievements",
+    "Download missing sets and badges for recognized games. Requires saved RetroAchievements login. Select again to cancel.",
+    !System::IsValid()))
+    Host::RunOnCPUThread([]() { Host::DownloadLibraryAchievementsAsync(); });
+#endif
+
   if (DrawToggleSetting(
         bsi, FSUI_ICONSTR(ICON_FA_HARD_HAT, "Hardcore Mode"),
         FSUI_CSTR("\"Challenge\" mode for achievements, including leaderboard tracking. Disables save state, "
                   "cheats, and slowdown functions."),
-        "Cheevos", "ChallengeMode", false, enabled))
+        "Cheevos", "ChallengeMode", false, enabled && !local_offline))
   {
     if (System::IsValid() && bsi->GetBoolValue("Cheevos", "ChallengeMode", false))
       ShowToast(std::string(), FSUI_STR("Hardcore mode will be enabled on next game restart."));
@@ -5078,11 +5089,11 @@ void FullscreenUI::DrawAchievementsSettingsPage()
     "Cheevos", "Overlays", true, enabled);
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_USER_FRIENDS, "Encore Mode"),
                     FSUI_CSTR("When enabled, each session will behave as if no achievements have been unlocked."),
-                    "Cheevos", "EncoreMode", false, enabled);
+                    "Cheevos", "EncoreMode", false, enabled && !local_offline);
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_STETHOSCOPE, "Spectator Mode"),
                     FSUI_CSTR("When enabled, DuckStation will assume all achievements are locked and not send any "
                               "unlock notifications to the server."),
-                    "Cheevos", "SpectatorMode", false, enabled);
+                    "Cheevos", "SpectatorMode", false, enabled && !local_offline);
   DrawToggleSetting(
     bsi, FSUI_ICONSTR(ICON_FA_MEDAL, "Test Unofficial Achievements"),
     FSUI_CSTR("When enabled, DuckStation will list achievements from unofficial sets. These achievements are not "
@@ -7103,7 +7114,7 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::NewLine();
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #ifdef __SWITCH__
-    ImGui::TextWrapped("Switch candidate 6 restored 1 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("Switch candidate 6 offline 1 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
 #endif
     ImGui::NewLine();
