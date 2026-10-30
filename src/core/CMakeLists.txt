@@ -3,6 +3,7 @@ add_library(core
   achievements.h
   achievements_private.h
   achievement_support.cpp
+  achievement_support_text.cpp
   achievement_support.h
   achievements_offline_download.cpp
   offline_achievements.cpp

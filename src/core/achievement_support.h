@@ -22,5 +22,7 @@ std::string NormalizeTitle(std::string_view title);
 bool ParseCatalog(std::string_view json,std::vector<Match>* games);
 bool ParseVersions(std::string_view json,std::vector<std::string>* versions);
 Report CurrentReport();
+// An owned, read-only UI snapshot; never returns references into a popup callback.
+std::string DescribeReport(const Report& report);
 std::string Refresh(ProgressCallback* progress);
 }

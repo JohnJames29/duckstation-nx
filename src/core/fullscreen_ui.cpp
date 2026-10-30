@@ -351,8 +351,7 @@ static void DrawControllerSettingsPage();
 static void DrawHotkeySettingsPage();
 static void DrawAchievementsSettingsPage();
 #ifdef __SWITCH__
-static void OpenAchievementSupportReport(bool all_games = false);
-static void OpenAchievementSupportDetails(AchievementSupport::Entry entry, bool all_games);
+static void OpenAchievementSupportReport();
 #endif
 static void DrawAdvancedSettingsPage();
 
@@ -5032,57 +5031,17 @@ void FullscreenUI::DrawAudioSettingsPage()
 }
 
 #ifdef __SWITCH__
-void FullscreenUI::OpenAchievementSupportDetails(AchievementSupport::Entry entry, bool all_games)
+void FullscreenUI::OpenAchievementSupportReport()
 {
-  ImGuiFullscreen::ChoiceDialogOptions options;
-  std::vector<std::string> details;
-  auto add=[&](std::string label,std::string text) {options.emplace_back(std::move(label),false);details.push_back(std::move(text));};
-  add("Status: "+entry.status,entry.reason.empty()?"Check support online first.":entry.reason);
-  add("Your disc: "+(entry.serial.empty()?"Unknown serial":entry.serial),
-      "Title: "+entry.title+"\nSerial: "+entry.serial+"\nRetroAchievements hash: "+entry.hash+"\nFile: "+entry.path);
-  for(const auto& match:entry.matches) {
-    const std::string source="https://retroachievements.org/game/"+std::to_string(match.id)+"/hashes";
-    add("PS1 set: "+match.title+" ("+std::to_string(match.achievements)+" achievements)",
-      match.title+"\n"+match.version_note+"\n"+source+"\nTitle matches are informational and never override your disc hash.");
-    for(const auto& version:match.versions) add("Supported: "+version,version+"\n"+source+"\n"+match.version_note);
-    if(match.versions.empty()) add(match.achievements?"Version names unavailable":"No published achievement set",match.version_note+"\n"+source);
-  }
-  OpenChoiceDialog(entry.title,false,std::move(options),
-    [entry,details=std::move(details),all_games](s32 index,const std::string&,bool) {
-      CloseChoiceDialog();
-      if(index<0) {OpenAchievementSupportReport(all_games);return;}
-      if(static_cast<size_t>(index)>=details.size()) return;
-      ImGuiFullscreen::OpenInfoMessageDialog(entry.title,details[index],[entry,all_games]() {OpenAchievementSupportDetails(entry,all_games);});
-    });
-}
-
-void FullscreenUI::OpenAchievementSupportReport(bool all_games)
-{
-  const auto report=AchievementSupport::CurrentReport();
-  ImGuiFullscreen::ChoiceDialogOptions options={{"Check / Refresh support (online; select again to cancel)",false},
-    {"Set / remove Web API key for supported-version names",false},
-    {all_games?"Show only games needing attention":"Show all library games",false},
-    {report.checked?"View report date and notes":"No saved report — check support online first",false}};
-  std::vector<AchievementSupport::Entry> entries;
-  for(const auto& e:report.entries) {
-    if(!all_games && e.status=="Downloaded") continue;
-    options.emplace_back(e.status+" | "+e.title,false);entries.push_back(e);
-  }
-  OpenChoiceDialog("Library Achievement Support",false,std::move(options),
-    [report,entries=std::move(entries),all_games](s32 index,const std::string&,bool) {
-      CloseChoiceDialog();if(index<0)return;
-      if(index==0) {
+  // The dialog owns this text snapshot. Report fields are not selectable actions.
+  ImGuiFullscreen::OpenScrollableMessageDialog("Library Achievement Support",
+    AchievementSupport::DescribeReport(AchievementSupport::CurrentReport()),
+    [](s32 action) {
+      if(action==1) {
         if(System::IsValid()) ImGuiFullscreen::OpenInfoMessageDialog("Support check","Close the running game before checking the library.");
         else Host::RunOnCPUThread([](){Host::RefreshAchievementSupportAsync();});
-      } else if(index==1) Host::RunOnCPUThread([](){Host::ConfigureAchievementWebAPIKey();});
-      else if(index==2) OpenAchievementSupportReport(!all_games);
-      else if(index==3) {
-        const std::string date=report.checked?fmt::format("{:%Y-%m-%d %H:%M:%S}",fmt::localtime(static_cast<std::time_t>(report.checked))):"Not checked";
-        ImGuiFullscreen::OpenInfoMessageDialog("Support report",date+(report.partial?" (partial)":"")+"\n"+report.note+
-          "\nCached results describe the last check. Refresh after replacing a disc or when support changes. Artwork failures are separate from compatibility.",
-          [all_games](){OpenAchievementSupportReport(all_games);});
-      } else if(static_cast<size_t>(index-4)<entries.size()) OpenAchievementSupportDetails(entries[index-4],all_games);
-    });
+      } else if(action==2) Host::RunOnCPUThread([](){Host::ConfigureAchievementWebAPIKey();});
+    }, "Close", "Refresh (online)", "Set / remove Web API key");
 }
 
 #endif
@@ -7177,7 +7136,7 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::NewLine();
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #ifdef __SWITCH__
-    ImGui::TextWrapped("Switch candidate 6 offline 2 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("Switch candidate 6 offline 2 hotfix 1 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
 #endif
     ImGui::NewLine();

@@ -39,7 +39,7 @@
 Log_SetChannel(ImGuiFullscreen);
 
 namespace ImGuiFullscreen {
-using MessageDialogCallbackVariant = std::variant<InfoMessageDialogCallback, ConfirmMessageDialogCallback>;
+using MessageDialogCallbackVariant = std::variant<InfoMessageDialogCallback, ConfirmMessageDialogCallback, MessageDialogCallback>;
 
 static constexpr float MENU_BACKGROUND_ANIMATION_TIME = 0.5f;
 
@@ -123,6 +123,7 @@ static std::string s_input_dialog_ok_text;
 static InputStringDialogCallback s_input_dialog_callback;
 
 static bool s_message_dialog_open = false;
+static bool s_message_dialog_scrollable = false;
 static std::string s_message_dialog_title;
 static std::string s_message_dialog_message;
 static std::array<std::string, 3> s_message_dialog_buttons;
@@ -2350,14 +2351,20 @@ void ImGuiFullscreen::DrawChoiceDialog()
 
   if (choice >= 0)
   {
-    const auto& option = s_choice_dialog_options[choice];
-    s_choice_dialog_callback(choice, option.first, option.second);
+    // A callback can close/replace this dialog. Own both its captures and the
+    // selected label until it returns, independently of the dialog globals.
+    const auto option = s_choice_dialog_options[choice];
+    const auto callback = s_choice_dialog_callback;
+    if (callback)
+      callback(choice, option.first, option.second);
   }
   else if (!is_open)
   {
-    std::string no_string;
-    s_choice_dialog_callback(-1, no_string, false);
+    auto callback = std::move(s_choice_dialog_callback);
     CloseChoiceDialog();
+    std::string no_string;
+    if (callback)
+      callback(-1, no_string, false);
   }
   else
   {
@@ -2523,12 +2530,22 @@ void ImGuiFullscreen::OpenMessageDialog(std::string title, std::string message, 
   QueueResetFocus();
 }
 
+void ImGuiFullscreen::OpenScrollableMessageDialog(std::string title, std::string message,
+                                                 MessageDialogCallback callback, std::string first_button_text,
+                                                 std::string second_button_text, std::string third_button_text)
+{
+  OpenMessageDialog(std::move(title), std::move(message), std::move(callback), std::move(first_button_text),
+                    std::move(second_button_text), std::move(third_button_text));
+  s_message_dialog_scrollable = true;
+}
+
 void ImGuiFullscreen::CloseMessageDialog()
 {
   if (!s_message_dialog_open)
     return;
 
   s_message_dialog_open = false;
+  s_message_dialog_scrollable = false;
   s_message_dialog_title = {};
   s_message_dialog_message = {};
   s_message_dialog_buttons = {};
@@ -2543,7 +2560,11 @@ void ImGuiFullscreen::DrawMessageDialog()
 
   const char* win_id = s_message_dialog_title.empty() ? "##messagedialog" : s_message_dialog_title.c_str();
 
-  ImGui::SetNextWindowSize(LayoutScale(700.0f, 0.0f));
+  if (s_message_dialog_scrollable)
+    ImGui::SetNextWindowSize(ImVec2(std::min(LayoutScale(900.0f), ImGui::GetIO().DisplaySize.x - LayoutScale(60.0f)),
+                                   std::min(LayoutScale(600.0f), ImGui::GetIO().DisplaySize.y - LayoutScale(100.0f))));
+  else
+    ImGui::SetNextWindowSize(LayoutScale(700.0f, 0.0f));
   ImGui::SetNextWindowPos((ImGui::GetIO().DisplaySize - LayoutScale(0.0f, LAYOUT_FOOTER_HEIGHT)) * 0.5f,
                           ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::OpenPopup(win_id);
@@ -2558,7 +2579,7 @@ void ImGuiFullscreen::DrawMessageDialog()
   ImGui::PushStyleColor(ImGuiCol_TitleBg, UIPrimaryDarkColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIPrimaryColor);
 
-  bool is_open = true;
+  bool is_open = !s_message_dialog_scrollable || !WantsToCloseMenu();
   const u32 flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                     (s_message_dialog_title.empty() ? ImGuiWindowFlags_NoTitleBar : 0);
   std::optional<s32> result;
@@ -2568,7 +2589,30 @@ void ImGuiFullscreen::DrawMessageDialog()
     BeginMenuButtons();
     ResetFocusHere();
 
-    ImGui::TextWrapped("%s", s_message_dialog_message.c_str());
+    if (s_message_dialog_scrollable)
+    {
+      ImGui::PushFont(g_medium_font);
+      ImGui::TextUnformatted("L/R or Page Up/Down: scroll. Back: close.");
+      const size_t buttons = std::count_if(s_message_dialog_buttons.begin(), s_message_dialog_buttons.end(),
+                                           [](const std::string& text) { return !text.empty(); });
+      const float actions_height = static_cast<float>(buttons) *
+        (LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY) + ImGui::GetStyle().FramePadding.y * 2.0f +
+         ImGui::GetStyle().ItemSpacing.y) + LayoutScale(30.0f);
+      ImGui::BeginChild("report_text", ImVec2(0, -actions_height),
+                        ImGuiChildFlags_Border, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+      const float page = ImGui::GetWindowHeight() * 0.8f;
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) || ImGui::IsKeyPressed(ImGuiKey_PageUp))
+        ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - page));
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || ImGui::IsKeyPressed(ImGuiKey_PageDown))
+        ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), ImGui::GetScrollY() + page));
+      ImGui::TextWrapped("%s", s_message_dialog_message.c_str());
+      ImGui::EndChild();
+      ImGui::PopFont();
+    }
+    else
+    {
+      ImGui::TextWrapped("%s", s_message_dialog_message.c_str());
+    }
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(20.0f));
 
     for (s32 button_index = 0; button_index < static_cast<s32>(s_message_dialog_buttons.size()); button_index++)
@@ -2607,6 +2651,12 @@ void ImGuiFullscreen::DrawMessageDialog()
       const ConfirmMessageDialogCallback& func = std::get<ConfirmMessageDialogCallback>(cb);
       if (func)
         func(result.value_or(1) == 0);
+    }
+    else if (std::holds_alternative<MessageDialogCallback>(cb))
+    {
+      const MessageDialogCallback& func = std::get<MessageDialogCallback>(cb);
+      if (func)
+        func(result.value_or(-1));
     }
   }
   else

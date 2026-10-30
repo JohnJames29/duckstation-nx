@@ -292,6 +292,10 @@ void OpenInfoMessageDialog(std::string title, std::string message, InfoMessageDi
                            std::string button_text = ICON_FA_WINDOW_CLOSE " Close");
 void OpenMessageDialog(std::string title, std::string message, MessageDialogCallback callback,
                        std::string first_button_text, std::string second_button_text, std::string third_button_text);
+// Read-only report body. Only the explicitly supplied action buttons are interactive.
+void OpenScrollableMessageDialog(std::string title, std::string message, MessageDialogCallback callback,
+                                std::string first_button_text, std::string second_button_text,
+                                std::string third_button_text);
 void CloseMessageDialog();
 
 float GetNotificationVerticalPosition();
