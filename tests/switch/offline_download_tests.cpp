@@ -130,5 +130,6 @@ int main(int argc,char** argv)
  folder("support-downloaded");OfflineAchievements::Store downloaded(Path::Combine(EmuFolders::DataRoot,"offline-achievements"));
  check(downloaded.CacheGame(std::string(32,'a'),definition,&error));check(downloaded.Unlock(42,100,123,&error));refresh();
  check(CurrentReport().entries[0].status=="Downloaded");check(downloaded.Serve("r=startsession&g=42").find("\"ID\":100")!=std::string::npos);
+ network_fail=true;refresh();check(CurrentReport().entries[0].status=="Downloaded; support not rechecked");network_fail=false;
  std::cout<<"PASS "<<checks-19<<" production support-report/redaction checks: regional mismatch, official version labels, no forced mapping, offline cache, network errors, cancellation, changed entries and unlock preservation. Server/hash replies are fixtures.\n";
 }

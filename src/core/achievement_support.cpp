@@ -122,7 +122,8 @@ Report CurrentReport() {
   if(!row.IsObject() || Text(row,"path")!=e.path || Number(row,"modified")!=static_cast<u64>(e.modified) || Number(row,"size")!=static_cast<u64>(e.size)) continue;
   e.status=Text(row,"status");e.reason=Text(row,"reason");e.hash=Text(row,"hash");e.game_id=static_cast<u32>(Number(row,"game_id"));
   if(row.HasMember("matches") && row["matches"].IsArray()) for(const auto& item:row["matches"].GetArray()) {
-   if(!item.IsObject()) continue;Match m;m.id=static_cast<u32>(Number(item,"id"));m.achievements=static_cast<u32>(Number(item,"achievements"));
+   if(!item.IsObject()) continue;
+   Match m;m.id=static_cast<u32>(Number(item,"id"));m.achievements=static_cast<u32>(Number(item,"achievements"));
    m.title=Text(item,"title");m.version_note=Text(item,"version_note");
    if(item.HasMember("versions") && item["versions"].IsArray()) for(const auto& v:item["versions"].GetArray()) if(v.IsString()) m.versions.push_back(v.GetString());
    if(m.id)e.matches.push_back(std::move(m));
@@ -177,15 +178,20 @@ std::string Refresh(ProgressCallback* progress) {
   auto& e=report.entries[i];progress->SetProgressValue(i);progress->SetStatusText(e.title.c_str());
   auto disc=CDImage::Open(e.path.c_str(),false,nullptr);e.hash=disc?Achievements::GetGameHash(disc.get()):"";disc.reset();
   if(e.hash.empty()) {e.status="Read failed";e.reason="Could not read the PS1 executable/hash. This is not an unsupported-version verdict.";continue;}
-  e.game_id=store.FindGame(e.hash);
-  if(!e.game_id) {
+  const u32 cached_id=store.FindGame(e.hash);
+  {
    rc_api_resolve_hash_request_t params{};params.game_hash=e.hash.c_str();rc_api_request_t request{};
    if(rc_api_init_resolve_hash_request(&request,&params)!=RC_OK) {e.status="Check failed";e.reason="Could not create the hash lookup.";continue;}
    auto body=fetch(request.url,request.post_data);rc_api_destroy_request(&request);
    rc_api_resolve_hash_response_t response{};
    const bool ok=body && !progress->IsCancelled() && rc_api_process_resolve_hash_response(&response,body->c_str())==RC_OK && response.response.succeeded;
    e.game_id=response.game_id;rc_api_destroy_resolve_hash_response(&response);
-   if(!ok) {e.status=progress->IsCancelled()?"Not checked":"Check failed";e.reason="Hash lookup failed or was cancelled; compatibility is unknown.";continue;}
+   if(!ok) {
+    e.status=progress->IsCancelled()?"Not checked":(cached_id?"Downloaded; support not rechecked":"Check failed");
+    e.reason=cached_id?"Downloaded local data remains available, but the current online compatibility check failed or was cancelled.":
+      "Hash lookup failed or was cancelled; compatibility is unknown.";
+    continue;
+   }
   }
   const auto normalized=NormalizeTitle(e.title);
   for(const auto& m:catalog) if((e.game_id && m.id==e.game_id) || (!e.game_id && !normalized.empty() && NormalizeTitle(m.title)==normalized)) e.matches.push_back(versions(m));
