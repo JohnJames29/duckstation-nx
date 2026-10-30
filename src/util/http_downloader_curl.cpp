@@ -155,13 +155,13 @@ void HTTPDownloaderCurl::InternalPollRequests()
       if (curl_easy_getinfo(req->handle, CURLINFO_CONTENT_TYPE, &content_type) == CURLE_OK && content_type)
         req->content_type = content_type;
 
-      Log_DevFmt("Request for '{}' returned status code {} and {} bytes", req->url, req->status_code, req->data.size());
+      Log_DevFmt("Request for '{}' returned status code {} and {} bytes", HTTPDownloader::GetSafeURL(req->url), req->status_code, req->data.size());
     }
     else
     {
       req->status_code = msg->data.result == CURLE_OPERATION_TIMEDOUT ? HTTP_STATUS_TIMEOUT :
         (req->progress && req->progress->IsCancelled() ? HTTP_STATUS_CANCELLED : HTTP_STATUS_ERROR);
-      Log_ErrorFmt("Request for '{}' returned error {}: {}", req->url, static_cast<int>(msg->data.result),
+      Log_ErrorFmt("Request for '{}' returned error {}: {}", HTTPDownloader::GetSafeURL(req->url), static_cast<int>(msg->data.result),
                    curl_easy_strerror(msg->data.result));
     }
 
@@ -207,7 +207,7 @@ bool HTTPDownloaderCurl::StartRequest(HTTPDownloader::Request* request)
     curl_easy_setopt(req->handle, CURLOPT_POSTFIELDS, request->post_data.c_str());
   }
 
-  Log_DevPrintf("Started HTTP request for '%s'", req->url.c_str());
+  Log_DevPrintf("Started HTTP request for '%s'", HTTPDownloader::GetSafeURL(req->url).c_str());
   req->state.store(Request::State::Started, std::memory_order_release);
   req->start_time = Common::Timer::GetCurrentValue();
 

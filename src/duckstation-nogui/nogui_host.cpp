@@ -7,6 +7,7 @@
 #include "scmversion/scmversion.h"
 
 #include "core/achievements.h"
+#include "core/achievement_support.h"
 #include "core/controller.h"
 #include "core/fullscreen_ui.h"
 #include "core/game_list.h"
@@ -1049,6 +1050,47 @@ void Host::DownloadLibraryAchievementsAsync()
   ImGuiFullscreen::ShowToast("Downloading library achievements", "Select the download action again to cancel. Completed sets are kept.");
 }
 
+void Host::RefreshAchievementSupportAsync()
+{
+  static std::atomic<bool> running{false};
+  if(running.load()) { NoGUIHost::CancelAsyncOp(); return; }
+  if(System::IsValid()) return;
+  running.store(true);
+  NoGUIHost::StartAsyncOp([](ProgressCallback* progress) {
+    const std::string summary=AchievementSupport::Refresh(progress);
+    running.store(false);
+    Host::RunOnCPUThread([summary]() { ImGuiFullscreen::OpenInfoMessageDialog("Library achievement support",summary); });
+  });
+  ImGuiFullscreen::ShowToast("Checking library achievement support", "Select Refresh again to cancel. No games or achievement unlocks are changed.");
+}
+
+void Host::ConfigureAchievementWebAPIKey()
+{
+#ifdef __SWITCH__
+  SwkbdConfig keyboard{};
+  if(R_FAILED(swkbdCreate(&keyboard,0))) return;
+  swkbdConfigMakePresetDefault(&keyboard);
+  swkbdConfigSetHeaderText(&keyboard,"RetroAchievements Web API key");
+  swkbdConfigSetGuideText(&keyboard,"From your website account settings. Empty removes the key; not your login token.");
+  swkbdConfigSetStringLenMax(&keyboard,128);
+  swkbdConfigSetStringLenMin(&keyboard,0);
+  swkbdConfigSetPasswordFlag(&keyboard,1);
+  swkbdConfigSetReturnButtonFlag(&keyboard,0);
+  char result[512]{};
+  SwitchInputSource::RequestInputReset();const Result rc=swkbdShow(&keyboard,result,sizeof(result));
+  swkbdClose(&keyboard);SwitchInputSource::RequestInputReset();
+  if(R_FAILED(rc)) return;
+  std::string key=result;std::fill(std::begin(result),std::end(result),0);
+  if(!std::all_of(key.begin(),key.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9');})) {
+    ImGuiFullscreen::OpenInfoMessageDialog("Web API key","Use the Web API key from your RetroAchievements account settings. No changes were saved.");return;
+  }
+  if(key.empty()) Host::DeleteBaseSettingValue("Cheevos","WebAPIKey");
+  else Host::SetBaseStringSettingValue("Cheevos","WebAPIKey",key.c_str());
+  Host::CommitBaseSettingChanges();std::fill(key.begin(),key.end(),0);
+  ImGuiFullscreen::OpenInfoMessageDialog("Supported-version details","Web API key updated. Refresh Library Achievement Support to retrieve supported-version names. Local achievement unlocks and game settings are unchanged.");
+#endif
+}
+
 void Host::RefreshGameListAsync(bool invalidate_cache)
 {
   NoGUIHost::StartAsyncOp(
@@ -1621,7 +1663,7 @@ int main(int argc, char* argv[])
 #ifdef __SWITCH__
   if(R_FAILED(s_romfs_result)) {
     g_nogui_window->ReportError("Bundled resources unavailable",
-      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 6 Offline 1 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
+      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 6 Offline 2 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
     return EXIT_FAILURE;
   }
 #endif

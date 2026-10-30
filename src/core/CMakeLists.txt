@@ -2,6 +2,8 @@ add_library(core
   achievements.cpp
   achievements.h
   achievements_private.h
+  achievement_support.cpp
+  achievement_support.h
   achievements_offline_download.cpp
   offline_achievements.cpp
   offline_achievements.h
@@ -136,7 +138,7 @@ target_precompile_headers(core PRIVATE "pch.h")
 target_include_directories(core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_include_directories(core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(core PUBLIC Threads::Threads common util ZLIB::ZLIB)
-target_link_libraries(core PRIVATE xxhash imgui rapidyaml rcheevos)
+target_link_libraries(core PRIVATE xxhash imgui rapidyaml rapidjson rcheevos)
 
 if(CPU_ARCH_X64)
   target_compile_definitions(core PUBLIC "ENABLE_RECOMPILER=1" "ENABLE_NEWREC=1" "ENABLE_MMAP_FASTMEM=1")

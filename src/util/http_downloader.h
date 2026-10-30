@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <string_view>
 #include <vector>
 
 class ProgressCallback;
@@ -79,6 +80,8 @@ public:
   void WaitForAllRequests();
   bool HasAnyRequests();
 
+  // Diagnostic URLs must never expose query credentials (e.g. Web API keys).
+  static std::string GetSafeURL(std::string_view url) { return std::string(url.substr(0,url.find_first_of("?#"))); }
   static const char DEFAULT_USER_AGENT[];
 
 protected:

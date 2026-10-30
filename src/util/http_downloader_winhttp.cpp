@@ -166,7 +166,7 @@ void CALLBACK HTTPDownloaderWinHttp::HTTPStatusCallback(HINTERNET hRequest, DWOR
       if (bytes_available == 0)
       {
         // end of request
-        Log_DevPrintf("End of request '%s', %zu bytes received", req->url.c_str(), req->data.size());
+        Log_DevPrintf("End of request '%s', %zu bytes received", HTTPDownloader::GetSafeURL(req->url).c_str(), req->data.size());
         req->state.store(Request::State::Complete);
         return;
       }
@@ -250,7 +250,7 @@ bool HTTPDownloaderWinHttp::StartRequest(HTTPDownloader::Request* request)
   req->hConnection = WinHttpConnect(m_hSession, host_name.c_str(), uc.nPort, 0);
   if (!req->hConnection)
   {
-    Log_ErrorPrintf("Failed to start HTTP request for '%s': %u", req->url.c_str(), GetLastError());
+    Log_ErrorPrintf("Failed to start HTTP request for '%s': %u", HTTPDownloader::GetSafeURL(req->url).c_str(), GetLastError());
     req->callback(HTTP_STATUS_ERROR, std::string(), req->data);
     delete req;
     return false;
@@ -288,7 +288,7 @@ bool HTTPDownloaderWinHttp::StartRequest(HTTPDownloader::Request* request)
     req->state.store(Request::State::Complete);
   }
 
-  Log_DevPrintf("Started HTTP request for '%s'", req->url.c_str());
+  Log_DevPrintf("Started HTTP request for '%s'", HTTPDownloader::GetSafeURL(req->url).c_str());
   req->state = Request::State::Started;
   req->start_time = Common::Timer::GetCurrentValue();
   return true;
