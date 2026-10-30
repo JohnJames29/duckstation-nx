@@ -15,6 +15,7 @@
 #include "zstd_errors.h"
 
 Log_SetChannel(GPUShaderCache);
+static constexpr u32 MAX_SHADER_BINARY_SIZE = 64 * 1024 * 1024;
 
 #pragma pack(push, 1)
 struct CacheIndexEntry
@@ -58,6 +59,7 @@ std::size_t GPUShaderCache::CacheIndexEntryHash::operator()(const CacheIndexKey&
 
 bool GPUShaderCache::Open(const std::string_view& base_filename, u32 version)
 {
+  Close();
   m_base_filename = base_filename;
   m_version = version;
 
@@ -78,6 +80,7 @@ bool GPUShaderCache::Create()
 
 void GPUShaderCache::Close()
 {
+  m_index.clear();
   if (m_index_file)
   {
     std::fclose(m_index_file);
@@ -106,6 +109,7 @@ void GPUShaderCache::Clear()
 
 bool GPUShaderCache::CreateNew(const std::string& index_filename, const std::string& blob_filename)
 {
+  Close();
   if (FileSystem::FileExists(index_filename.c_str()))
   {
     Log_WarningPrintf("Removing existing index file '%s'", index_filename.c_str());
@@ -187,7 +191,9 @@ bool GPUShaderCache::ReadExisting(const std::string& index_filename, const std::
   {
     CacheIndexEntry entry;
     if (std::fread(&entry, sizeof(entry), 1, m_index_file) != 1 ||
-        (entry.file_offset + entry.compressed_size) > blob_file_size)
+        entry.shader_type >= static_cast<u32>(GPUShaderStage::MaxCount) ||
+        !entry.compressed_size || !entry.uncompressed_size || entry.uncompressed_size > MAX_SHADER_BINARY_SIZE ||
+        (static_cast<u64>(entry.file_offset) + entry.compressed_size) > blob_file_size)
     {
       if (std::feof(m_index_file))
         break;
@@ -204,7 +210,7 @@ bool GPUShaderCache::ReadExisting(const std::string& index_filename, const std::
     const CacheIndexKey key{entry.shader_type,      entry.source_length,   entry.source_hash_low,
                             entry.source_hash_high, entry.entry_point_low, entry.entry_point_high};
     const CacheIndexData data{entry.file_offset, entry.compressed_size, entry.uncompressed_size};
-    m_index.emplace(key, data);
+    m_index.insert_or_assign(key, data);
   }
 
   // ensure we don't write before seeking
@@ -266,9 +272,9 @@ bool GPUShaderCache::Lookup(const CacheIndexKey& key, ShaderBinary* binary)
 
   const size_t decompress_result =
     ZSTD_decompress(binary->data(), binary->size(), compressed_data.data(), compressed_data.size());
-  if (ZSTD_isError(decompress_result))
+  if (ZSTD_isError(decompress_result) || decompress_result != binary->size())
   {
-    Log_ErrorPrintf("Failed to decompress shader: %s", ZSTD_getErrorName(decompress_result));
+    Log_ErrorPrintf("Invalid compressed shader stream or size: %s", ZSTD_getErrorName(decompress_result));
     return false;
   }
 
@@ -277,6 +283,8 @@ bool GPUShaderCache::Lookup(const CacheIndexKey& key, ShaderBinary* binary)
 
 bool GPUShaderCache::Insert(const CacheIndexKey& key, const void* data, u32 data_size)
 {
+  if (!data_size || data_size > MAX_SHADER_BINARY_SIZE)
+    return false;
   DynamicHeapArray<u8> compress_buffer(ZSTD_compressBound(data_size));
   const size_t compress_result = ZSTD_compress(compress_buffer.data(), compress_buffer.size(), data, data_size, 0);
   if (ZSTD_isError(compress_result))
@@ -315,6 +323,6 @@ bool GPUShaderCache::Insert(const CacheIndexKey& key, const void* data, u32 data
   Log_DevPrintf("Cached compressed %s shader: %u -> %u bytes",
                 GPUShader::GetStageName(static_cast<GPUShaderStage>(key.shader_type)), data_size,
                 static_cast<u32>(compress_result));
-  m_index.emplace(key, idata);
+  m_index.insert_or_assign(key, idata);
   return true;
 }

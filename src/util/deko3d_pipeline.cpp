@@ -44,8 +44,11 @@ std::unique_ptr<GPUShader> Deko3DDevice::CreateShaderFromBinary(GPUShaderStage s
 
   if (data.size() < sizeof(DkshHeader)) return {};
   const DkshHeader* header = reinterpret_cast<const DkshHeader*>(data.data());
-  if (header->magic != 0x48534b44 || header->control_sz > data.size() ||
-      header->code_sz > data.size() - header->control_sz || header->control_sz < sizeof(DkshHeader)) return {};
+  if (header->magic != 0x48534b44 || header->header_sz != sizeof(DkshHeader) ||
+      header->control_sz > data.size() || header->control_sz < sizeof(DkshHeader) ||
+      !header->code_sz || header->code_sz != data.size() - header->control_sz ||
+      header->num_programs != 1 || header->programs_off < sizeof(DkshHeader) ||
+      static_cast<size_t>(header->programs_off) + 64 > header->control_sz) return {};
   u8* control = new u8[header->control_sz];
   memcpy(control, &data[0], header->control_sz);
 
@@ -95,6 +98,14 @@ std::unique_ptr<GPUShader> Deko3DDevice::CreateShaderFromSource(GPUShaderStage s
 
   auto result = CreateShaderFromBinary(
     stage, std::span<const u8>(static_cast<u8* const>(shader_out), static_cast<size_t>(shader_size)));
+
+  // GPUDevice only persists non-empty backend binaries. Return the exact DKSH
+  // accepted above so later launches can use the existing compressed cache.
+  if (result && out_binary)
+  {
+    out_binary->resize(shader_size);
+    std::memcpy(out_binary->data(), shader_out, shader_size);
+  }
 
   std::free(shader_out);
 
