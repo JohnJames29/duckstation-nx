@@ -177,6 +177,14 @@ void preferences_and_records()
   CHECK(!SwitchShortcuts::ValidKey("../../settings.ini"));
   CHECK(SwitchShortcuts::Identity(path,"SLUS-01234")==SwitchShortcuts::Identity("moved.m3u","SLUS-01234"));
   CHECK(SwitchShortcuts::Identity(path,"")!=SwitchShortcuts::Identity("moved.m3u",""));
+  CHECK(SwitchShortcuts::ValidTitle("Pink Panther"));
+  CHECK(SwitchShortcuts::ValidTitle("日本語"));
+  CHECK(SwitchShortcuts::ValidTitle(std::string(511,'x')));
+  CHECK(!SwitchShortcuts::ValidTitle(std::string(512,'x')));
+  CHECK(!SwitchShortcuts::ValidTitle(""));
+  CHECK(!SwitchShortcuts::ValidTitle("   "));
+  CHECK(!SwitchShortcuts::ValidTitle("game\nnext"));
+  CHECK(!SwitchShortcuts::ValidTitle(std::string_view("game\0next",9)));
   const std::string launch_args=std::string(SwitchShortcuts::InstallationPath)+" --game-key \""+std::string(64,'a')+"\"";
   const std::string record=std::string(SwitchShortcuts::InstallationPath)+std::string(1,'\0')+launch_args+std::string(1,'\0');
   char nro[768]{},args[2048]{};

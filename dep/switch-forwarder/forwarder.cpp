@@ -512,7 +512,8 @@ MetaResult create_meta_nca(u64 tid, const u8 *key, NcmStorageId storage_id, cons
     cnmt_header.meta_type = NcmContentMetaType_Application;
     cnmt_header.meta_header.extended_header_size = sizeof(cnmt_extended);
     cnmt_header.meta_header.content_count = contentCount;
-    cnmt_header.meta_header.content_meta_count = 0x1;
+    // This base application has no dependent content-meta records.
+    cnmt_header.meta_header.content_meta_count = 0;
     cnmt_header.meta_header.attributes = 0x0;
     cnmt_header.meta_header.storage_id = storage_id;
     cnmt_extended.patch_id = cnmt_header.title_id | 0x800;
@@ -528,6 +529,7 @@ MetaResult create_meta_nca(u64 tid, const u8 *key, NcmStorageId storage_id, cons
     cnmt_buf.write(&cnmt_header, sizeof(cnmt_header));
     cnmt_buf.write(&cnmt_extended, sizeof(cnmt_extended));
     cnmt_buf.write(&packaged_content_info, sizeof(packaged_content_info));
+    sha256CalculateHash(digest, cnmt_buf.buf.data(), cnmt_buf.buf.size());
     cnmt_buf.write(digest, sizeof(digest));
 
     FileEntries cnmt;
@@ -1294,13 +1296,33 @@ Result install_forwarder(const std::string &gameKey, const std::string &name,
         return rc;
     }
 
+    const auto verifyContent = [&]() -> Result {
+    // Read back registration before declaring success. A HOME record alone is
+    // not proof that its program/control content still exists.
+    NcmContentStorage verifyStorage{};
+    const Result opened = ncmOpenContentStorage(&verifyStorage, storageId);
+    if (R_FAILED(opened)) return opened;
+    for (const auto &item : writeItems) {
+        NcmContentId contentId{};
+        std::memcpy(&contentId, item.hash, sizeof(contentId));
+        s64 size = 0;
+        rc = ncmContentStorageGetSizeFromContentId(&verifyStorage, &size, &contentId);
+        if (R_FAILED(rc) || size != static_cast<s64>(item.size)) {
+            ncmContentStorageClose(&verifyStorage);
+            return R_FAILED(rc) ? rc : kForwarderIoError;
+        }
+    }
+    ncmContentStorageClose(&verifyStorage);
+    return 0;
+    };
     stage = ForwarderStage::ApplicationRecord;
-    nsDeleteApplicationEntity(tid);
+    // Push replaces the HOME record. DeleteApplicationEntity deletes installed
+    // content, including the program NCA reused by a rename. Never call it here.
     rc = ns_push_application_record(tid, &meta.record, 1);
+    if (R_SUCCEEDED(rc)) rc = verifyContent();
     if (R_FAILED(rc)) {
         config.rollback();
         const bool restored = rollbackContentMeta(storageId, meta.key, metaBackup);
-        nsDeleteApplicationEntity(tid);
         if (restored && metaBackup.existed) {
             FwdContentStorageRecord oldRecord{meta.key, static_cast<u8>(storageId), {0}};
             ns_push_application_record(tid, &oldRecord, 1);

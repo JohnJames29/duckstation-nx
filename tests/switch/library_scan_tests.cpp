@@ -16,6 +16,8 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <chrono>
+#include <cstdlib>
 
 void Log::Writef(const char*, const char*, LOGLEVEL, const char*, ...) {}
 void Log::WriteFmtArgs(const char*, const char*, LOGLEVEL, fmt::string_view, fmt::format_args) {}
@@ -58,6 +60,33 @@ int main(int argc,char** argv)
   const std::string cue=argv[1], output=argv[2];
   std::filesystem::create_directories(output);
   EmuFolders::DataRoot=output;EmuFolders::Cache=output;
+  if (const char* count_text=std::getenv("LIBRARY_BENCH"))
+  {
+    const unsigned count=std::stoul(count_text);
+    const auto folder=std::filesystem::path(output)/"benchmark-games";
+    std::filesystem::create_directories(folder);
+    std::ifstream input(cue); std::string line,contents;
+    while(std::getline(input,line)) {
+      if(line.rfind("FILE \"",0)==0) {
+        const auto end=line.find('"',6);
+        const auto track=std::filesystem::absolute(std::filesystem::path(cue).parent_path()/line.substr(6,end-6));
+        line="FILE \""+track.generic_string()+line.substr(end);
+      }
+      contents+=line+'\n';
+    }
+    for(unsigned i=0;i<count;i++) {
+      std::ofstream file(folder/("Game "+std::to_string(i)+".cue"));file<<contents;
+    }
+    lists["RecursivePaths"]={folder.string(),folder.string()}; // overlapping searches must not duplicate entries
+    for(int pass=0;pass<6;pass++) {
+      const auto start=std::chrono::steady_clock::now();
+      GameList::Refresh(pass==0);
+      const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+      if(GameList::GetEntryCount()!=count)throw std::runtime_error("benchmark entry count");
+      std::cout<<"BENCH "<<(pass==0?"cold":"warm")<<" entries="<<count<<" milliseconds="<<ms<<'\n';
+    }
+    return 0;
+  }
   unsigned checks=0;
   auto check=[&](bool good){++checks;if(!good)throw std::runtime_error("library check "+std::to_string(checks));};
   auto valid=[&](){auto lock=GameList::GetLock();check(GameList::GetEntryCount()==1);auto* entry=GameList::GetEntryForPath(cue.c_str());check(entry&&entry->serial=="SLES-03932");};

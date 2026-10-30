@@ -2342,6 +2342,7 @@ bool CompressAndWriteTextureToFile(u32 width, u32 height, std::string filename, 
                                           result ? Host::OSD_INFO_DURATION : Host::OSD_ERROR_DURATION));
     }
 
+#ifndef __SWITCH__
     if (use_thread)
     {
       // remove ourselves from the list, if the GS thread is waiting for us, we won't be in there
@@ -2357,6 +2358,7 @@ bool CompressAndWriteTextureToFile(u32 width, u32 height, std::string filename, 
         }
       }
     }
+#endif
 
     return result;
   };
@@ -2367,6 +2369,12 @@ bool CompressAndWriteTextureToFile(u32 width, u32 height, std::string filename, 
                 std::move(texture_data), texture_data_stride, texture_format, std::move(osd_key), use_thread);
   }
 
+#ifdef __SWITCH__
+  // This libnx runtime does not support pthread_detach. Keep the worker
+  // joinable and reap it from the CPU thread, never from the worker itself.
+  // Bound retained worker stacks to one, while keeping compression asynchronous.
+  JoinScreenshotThreads();
+#endif
   std::thread thread(proc, width, height, std::move(filename), std::move(fp), quality, clear_alpha, flip_y,
                      std::move(texture_data), texture_data_stride, texture_format, std::move(osd_key), use_thread);
   std::unique_lock lock(s_screenshot_threads_mutex);

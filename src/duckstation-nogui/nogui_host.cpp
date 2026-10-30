@@ -1010,7 +1010,15 @@ void Host::RefreshGameListAsync(bool invalidate_cache)
 {
   NoGUIHost::StartAsyncOp(
     [invalidate_cache](ProgressCallback* progress) {
+#ifdef __SWITCH__
+      const u64 refresh_started=armGetSystemTick();
+      SwitchStartup::Detail("library refresh started invalidate_cache=%u",invalidate_cache?1:0);
+#endif
       GameList::Refresh(invalidate_cache, false, progress);
+#ifdef __SWITCH__
+      SwitchStartup::Detail("library refresh finished elapsed_ms=%llu cancelled=%u",
+        static_cast<unsigned long long>((armGetSystemTick()-refresh_started)/19200),progress->IsCancelled()?1:0);
+#endif
 #ifdef __SWITCH__
       if (!progress->IsCancelled() && !GameList::GetScanIssues().empty())
         Host::RunOnCPUThread([]() {
@@ -1570,7 +1578,7 @@ int main(int argc, char* argv[])
 #ifdef __SWITCH__
   if(R_FAILED(s_romfs_result)) {
     g_nogui_window->ReportError("Bundled resources unavailable",
-      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 6 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
+      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 6 Restored 1 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
     return EXIT_FAILURE;
   }
 #endif

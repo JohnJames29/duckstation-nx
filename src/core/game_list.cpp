@@ -62,6 +62,12 @@ struct PlayedTimeEntry
 
 using CacheMap = PreferUnorderedStringMap<Entry>;
 using PlayedTimeMap = PreferUnorderedStringMap<PlayedTimeEntry>;
+struct ScannedPathLess {
+  bool operator()(const std::string& a, const std::string& b) const {
+    return StringUtil::Strcasecmp(a.c_str(), b.c_str()) < 0;
+  }
+};
+using ScannedPaths = std::set<std::string, ScannedPathLess>;
 
 static_assert(std::is_same_v<decltype(Entry::hash), System::GameHash>);
 
@@ -72,7 +78,7 @@ static bool GetDiscListEntry(const std::string& path, Entry* entry, Error* error
 static bool GetGameListEntryFromCache(const std::string& path, Entry* entry);
 static void ScanDirectory(const char* path, bool recursive, bool only_cache,
                           const std::vector<std::string>& excluded_paths, const PlayedTimeMap& played_time_map,
-                          ProgressCallback* progress);
+                          ProgressCallback* progress, ScannedPaths& scanned_paths);
 static bool AddFileFromCache(const std::string& path, std::time_t timestamp, const PlayedTimeMap& played_time_map);
 static bool ScanFile(std::string path, std::time_t timestamp, std::unique_lock<std::recursive_mutex>& lock,
                      const PlayedTimeMap& played_time_map);
@@ -502,7 +508,7 @@ static bool IsPathExcluded(const std::vector<std::string>& excluded_paths, const
 
 void GameList::ScanDirectory(const char* path, bool recursive, bool only_cache,
                              const std::vector<std::string>& excluded_paths, const PlayedTimeMap& played_time_map,
-                             ProgressCallback* progress)
+                             ProgressCallback* progress, ScannedPaths& scanned_paths)
 {
   Log_InfoPrintf("Scanning %s%s", path, recursive ? " (recursively)" : "");
 
@@ -538,14 +544,18 @@ void GameList::ScanDirectory(const char* path, bool recursive, bool only_cache,
     }
 
     std::unique_lock lock(s_mutex);
-    if (GetEntryForPath(ffd.FileName.c_str()) ||
-        AddFileFromCache(ffd.FileName, ffd.ModificationTime, played_time_map) || only_cache)
+    if (scanned_paths.contains(ffd.FileName))
+      continue;
+    if (AddFileFromCache(ffd.FileName, ffd.ModificationTime, played_time_map))
     {
+      scanned_paths.insert(ffd.FileName);
       continue;
     }
+    if (only_cache) continue;
 
     progress->SetFormattedStatusText("Scanning '%s'...", FileSystem::GetDisplayNameFromPath(ffd.FileName).c_str());
-    ScanFile(std::move(ffd.FileName), ffd.ModificationTime, lock, played_time_map);
+    if (ScanFile(ffd.FileName, ffd.ModificationTime, lock, played_time_map))
+      scanned_paths.insert(ffd.FileName);
     progress->SetProgressValue(files_scanned);
   }
 
@@ -697,6 +707,9 @@ void GameList::Refresh(bool invalidate_cache, bool only_cache, ProgressCallback*
   std::vector<std::string> recursive_dirs(Host::GetBaseStringListSetting("GameList", "RecursivePaths"));
   const std::vector<std::string> explicit_files(Host::GetBaseStringListSetting("GameList", "Files"));
   const PlayedTimeMap played_time(LoadPlayedTimeMap(GetPlayedTimeFile()));
+  // Refresh-local index avoids walking all previously loaded games for each
+  // candidate. Keep the original case-insensitive duplicate semantics.
+  ScannedPaths scanned_paths;
 
 #ifdef __ANDROID__
   recursive_dirs.push_back(Path::Combine(EmuFolders::DataRoot, "games"));
@@ -714,7 +727,7 @@ void GameList::Refresh(bool invalidate_cache, bool only_cache, ProgressCallback*
       if (progress->IsCancelled())
         break;
 
-      ScanDirectory(dir.c_str(), false, only_cache, excluded_paths, played_time, progress);
+      ScanDirectory(dir.c_str(), false, only_cache, excluded_paths, played_time, progress, scanned_paths);
       progress->SetProgressValue(++directory_counter);
     }
     for (const std::string& dir : recursive_dirs)
@@ -722,7 +735,7 @@ void GameList::Refresh(bool invalidate_cache, bool only_cache, ProgressCallback*
       if (progress->IsCancelled())
         break;
 
-      ScanDirectory(dir.c_str(), true, only_cache, excluded_paths, played_time, progress);
+      ScanDirectory(dir.c_str(), true, only_cache, excluded_paths, played_time, progress, scanned_paths);
       progress->SetProgressValue(++directory_counter);
     }
   }
@@ -736,7 +749,7 @@ void GameList::Refresh(bool invalidate_cache, bool only_cache, ProgressCallback*
     if (!IsScannableFilename(path) || IsPathExcluded(excluded_paths, path))
       continue;
     std::unique_lock lock(s_mutex);
-    if (GetEntryForPath(path.c_str()))
+    if (scanned_paths.contains(path))
       continue;
     FILESYSTEM_STAT_DATA stat{};
     if (!FileSystem::StatFile(path.c_str(), &stat))
@@ -745,9 +758,14 @@ void GameList::Refresh(bool invalidate_cache, bool only_cache, ProgressCallback*
         RecordScanIssue(path, "Imported game is missing or unreadable. Re-add its CUE or playlist from the new location.");
       continue;
     }
-    if (AddFileFromCache(path, stat.ModificationTime, played_time) || only_cache)
+    if (AddFileFromCache(path, stat.ModificationTime, played_time))
+    {
+      scanned_paths.insert(path);
       continue;
-    ScanFile(path, stat.ModificationTime, lock, played_time);
+    }
+    if (only_cache) continue;
+    if (ScanFile(path, stat.ModificationTime, lock, played_time))
+      scanned_paths.insert(path);
   }
 
   // don't need unused cache entries

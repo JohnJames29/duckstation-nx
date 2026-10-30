@@ -6709,7 +6709,13 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
           break;
         case 1: // Open Containing Directory
 #ifdef __SWITCH__
-          Host::RunOnCPUThread([entry_path,entry_serial,entry_title,entry_cover](){
+          Host::RunOnCPUThread([entry_path,entry_serial,entry_title,entry_cover]() mutable {
+            Error keyboard_error;
+            if(!SwitchShortcuts::PromptTitle(entry_path,entry_serial,&entry_title,&keyboard_error)) {
+              if(!keyboard_error.GetDescription().empty())
+                ImGuiFullscreen::OpenInfoMessageDialog("Shortcut title",keyboard_error.GetDescription());
+              return;
+            }
             ImGuiFullscreen::OpenConfirmMessageDialog("Create HOME shortcut", 
               "Install or update a HOME icon for " + entry_title +
               ". It will use the shared DuckStation installation and this game's saved settings. " +
@@ -7097,7 +7103,7 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::NewLine();
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #ifdef __SWITCH__
-    ImGui::TextWrapped("Switch candidate 6 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("Switch candidate 6 restored 1 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
 #endif
     ImGui::NewLine();

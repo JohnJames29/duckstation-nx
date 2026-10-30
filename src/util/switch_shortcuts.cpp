@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "switch_shortcuts.h"
+#include "switch_input_source.h"
 #include "forwarder.h"
 #include "ini_settings_interface.h"
 #include "common/error.h"
@@ -13,9 +14,51 @@
 
 namespace SwitchShortcuts {
 static constexpr const char* RecordDirectory="sdmc:/switch/duckstation/shortcuts";
+static std::string KeyFor(const std::string& path, const std::string& serial)
+{
+  const std::string identity=Identity(path,serial);
+  u8 hash[32]; sha256CalculateHash(hash,identity.data(),identity.size());
+  std::string key;
+  for(u8 b:hash) { char hex[3]; std::snprintf(hex,sizeof(hex),"%02x",b); key+=hex; }
+  return key;
+}
+bool PromptTitle(const std::string& path, const std::string& serial, std::string* title, Error* error)
+{
+  INISettingsInterface saved(Path::Combine(RecordDirectory,KeyFor(path,serial)+".ini"));
+  if(saved.Load()) {
+    const auto previous=saved.GetStringValue("Shortcut","Title");
+    if(ValidTitle(previous)) *title=previous;
+  }
+  SwkbdConfig keyboard{};
+  const Result created=swkbdCreate(&keyboard,0);
+  if(R_FAILED(created)) {
+    Error::SetStringFmt(error,"Could not open the title keyboard (0x{:08x}).",created); return false;
+  }
+  swkbdConfigMakePresetDefault(&keyboard);
+  swkbdConfigSetHeaderText(&keyboard,"HOME shortcut title");
+  swkbdConfigSetGuideText(&keyboard,"Changes the HOME name only; saves and game identity stay the same.");
+  swkbdConfigSetInitialText(&keyboard,title->c_str());
+  swkbdConfigSetStringLenMin(&keyboard,1);
+  swkbdConfigSetStringLenMax(&keyboard,127);
+  swkbdConfigSetReturnButtonFlag(&keyboard,0);
+  char result[512]{};
+  SwitchInputSource::RequestInputReset();
+  const Result rc=swkbdShow(&keyboard,result,sizeof(result));
+  swkbdClose(&keyboard);
+  SwitchInputSource::RequestInputReset();
+  if(R_FAILED(rc)) return false;
+  if(!ValidTitle(result)) {
+    Error::SetString(error,"Use a non-empty title of at most 511 UTF-8 bytes, without control characters."); return false;
+  }
+  *title=result;
+  return true;
+}
 bool Create(const std::string& path,const std::string& serial,const std::string& title,
             const std::string& cover,Error* error)
 {
+  if(!ValidTitle(title)) {
+    Error::SetString(error,"The HOME title is empty, too long, or contains control characters."); return false;
+  }
   if(!ValidPathText(path,FS_MAX_PATH)||
      !FileSystem::FileExists(path.c_str())) {
     Error::SetString(error,"The selected game cannot be found. Select its current file or M3U playlist first."); return false;
@@ -27,10 +70,7 @@ bool Create(const std::string& path,const std::string& serial,const std::string&
     Error::SetString(error,"Cannot create the shortcut records directory. Check SD card space and permissions."); return false;
   }
   // The serial survives moves. Unidentified/homebrew images use their complete path.
-  const std::string identity=Identity(path,serial);
-  u8 hash[32]; sha256CalculateHash(hash,identity.data(),identity.size());
-  std::string key;
-  for(u8 b:hash) { char hex[3]; std::snprintf(hex,sizeof(hex),"%02x",b); key+=hex; }
+  const std::string key=KeyFor(path,serial);
   const std::string record=Path::Combine(RecordDirectory,key+".ini");
   const std::string pending=record+".pending";
   // A pending record is never consumed by the HOME loader. Preserve a previous

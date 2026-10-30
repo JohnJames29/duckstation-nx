@@ -52,10 +52,13 @@ void Begin()
   }
   FsFileSystem* fs=fsdevGetDeviceFileSystem("sdmc");
   if(!fs) return; // FS is not available before libnx's default service init.
-  fsFsCreateDirectory(fs,"/switch");
-  fsFsCreateDirectory(fs,"/switch/duckstation");
-  fsFsCreateDirectory(fs,"/switch/duckstation/diagnostics");
-  char path[256];
+  // Raw libnx filesystem IPC transfers FS_MAX_PATH bytes, not strlen(path).
+  // Keep every path buffer fully mapped and zero initialized.
+  char path[FS_MAX_PATH] = {};
+  for(const char* directory : {"/switch", "/switch/duckstation", "/switch/duckstation/diagnostics"}) {
+    std::snprintf(path,sizeof(path),"%s",directory);
+    fsFsCreateDirectory(fs,path);
+  }
   std::snprintf(path,sizeof(path),"/switch/duckstation/diagnostics/startup-%016llx.log",
                 static_cast<unsigned long long>(s_started));
   if(R_SUCCEEDED(fsFsCreateFile(fs,path,0,0)))
@@ -65,7 +68,7 @@ void Begin()
                 static_cast<unsigned long long>(s_started));
   if(R_SUCCEEDED(fsFsCreateFile(fs,path,0,0)))
     s_fault_open=R_SUCCEEDED(fsFsOpenFile(fs,path,FsOpenMode_Write|FsOpenMode_Append,&s_fault));
-  Detail("DuckStation Switch candidate 6 revision=%s base=%p",g_scm_hash_str,static_cast<const void*>(image));
+  Detail("DuckStation Switch candidate 6 restored 1 revision=%s base=%p",g_scm_hash_str,static_cast<const void*>(image));
   Detail("build_id=%s",s_build_id);
   Detail("default libnx services completed; applet_type=%u operation_mode=%u hos=0x%08x own_process=0x%x heap_override=%llu",
     static_cast<unsigned>(appletGetAppletType()),static_cast<unsigned>(appletGetOperationMode()),
