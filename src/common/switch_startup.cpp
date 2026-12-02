@@ -100,6 +100,28 @@ void SetFrontendTest(bool enabled) { s_frontend_test=enabled; }
 bool IsFrontendTest() { return s_frontend_test; }
 void InstallLogSink() { if(!s_sink) {Log::RegisterCallback(LogCallback,nullptr);s_sink=true;} }
 void FirstFrame() { if(!s_first_frame) {s_first_frame=true;Stage("first-frame-presented");} }
+void ReportClockRates()
+{
+  const Result result = clkrstInitialize();
+  if (R_FAILED(result))
+  {
+    Detail("clock query unavailable rc=0x%x", result);
+    return;
+  }
+  for (const auto module : {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC})
+  {
+    ClkrstSession session{};
+    u32 rate = 0;
+    Result rc = clkrstOpenSession(&session, module, 3);
+    if (R_SUCCEEDED(rc))
+    {
+      rc = clkrstGetClockRate(&session, &rate);
+      clkrstCloseSession(&session);
+    }
+    Detail("clock module=0x%x hz=%u rc=0x%x", static_cast<u32>(module), rate, rc);
+  }
+  clkrstExit();
+}
 bool HasPresentedFirstFrame() { return s_first_frame; }
 void End()
 {

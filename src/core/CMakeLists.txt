@@ -6,6 +6,7 @@ add_library(core
   achievement_support_text.cpp
   achievement_support.h
   achievements_offline_download.cpp
+  nx_card_storage.cpp
   nx_compatibility_trace.cpp
   nx_compatibility.cpp
   nx_trophies.cpp

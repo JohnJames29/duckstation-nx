@@ -50,6 +50,7 @@ struct FileInfo
 };
 
 bool IsValid(const DataArray& data);
+bool HasValidDirectory(const DataArray& data);
 u32 GetFreeBlockCount(const DataArray& data);
 std::vector<FileInfo> EnumerateFiles(const DataArray& data, bool include_deleted);
 bool ReadFile(const DataArray& data, const FileInfo& fi, std::vector<u8>* buffer, Error* error);

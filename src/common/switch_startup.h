@@ -11,6 +11,7 @@ void Stage(const char* stage);
 void Detail(const char* format, ...) __attribute__((format(printf,1,2)));
 void InstallLogSink();
 void FirstFrame();
+void ReportClockRates();
 bool HasPresentedFirstFrame();
 const char* LogPath();
 void SetFrontendTest(bool enabled);

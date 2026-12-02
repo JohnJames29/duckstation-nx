@@ -7,6 +7,7 @@ memory cards, save states, caches, input profiles and achievement configuration.
 import argparse
 import importlib.util
 import json
+import posixpath
 from pathlib import Path
 import re
 import tempfile
@@ -36,6 +37,7 @@ def main():
     original = api.hash(INSTALLED + "/duckstation.nro")
     allowed = {"GameList": {"Paths", "RecursivePaths", "Files", "ExcludedPaths"},
                "Main": {"SettingsVersion", "ApplyGameSettings", "FullscreenGUISwapConfirmCancel"},
+               "BIOS": {"SearchDirectory", "PathNTSCJ", "PathNTSCU", "PathPAL"},
                "CPU": {"ExecutionMode", "FastmemMode"}, "GPU": {"Renderer", "ResolutionScale",
                "PGXPEnable", "TextureFilter", "WidescreenHack"},
                "Display": {"AspectRatio", "CropMode", "Scaling", "Alignment"}}
@@ -49,11 +51,13 @@ def main():
         elif section in allowed and "=" in line:
             key, value = (part.strip() for part in line.split("=", 1))
             if key in allowed[section]:
-                if section == "GameList" and not value.startswith(("/", "sdmc:/")):
-                    value = "sdmc:" + INSTALLED + "/" + value
+                if (section == "GameList" or (section == "BIOS" and key == "SearchDirectory")) and not value.startswith(("/", "sdmc:/")):
+                    value = "sdmc:" + posixpath.normpath(posixpath.join(INSTALLED,value))
                 sections[section].append(f"{key} = {value}")
     sections["Main"].append("NXTheme = " + str(("dark","light","anniversary").index(args.theme)))
-    sections["BIOS"] = ["SearchDirectory = sdmc:" + INSTALLED + "/bios"]
+    sections["Main"].append("NXHardwareTest = true")
+    if not any(line.startswith("SearchDirectory = ") for line in sections["BIOS"]):
+        sections["BIOS"].append("SearchDirectory = sdmc:" + INSTALLED + "/bios")
     sections["Display"].extend(["ShowFPS = true", "ShowSpeed = true"])
     sections["Folders"] = ["Covers = sdmc:" + INSTALLED + "/covers"]
     # Deliberately do not import account data, per-game overrides or save paths.

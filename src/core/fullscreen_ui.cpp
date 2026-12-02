@@ -30,6 +30,8 @@
 #ifdef __SWITCH__
 #include "nx_trophies.h"
 #include "nx_compatibility.h"
+#include "nx_card_storage.h"
+#include "common/switch_startup.h"
 #include <future>
 #include "util/switch_input_source.h"
 #include "util/switch_shortcuts.h"
@@ -231,6 +233,9 @@ enum class PauseSubMenu
   None,
   Exit,
   Achievements,
+#ifdef __SWITCH__
+  More,
+#endif
 };
 
 enum class SettingsPage
@@ -623,6 +628,7 @@ static NXTheme s_theme;
 static bool s_animate_symbols;
 static bool s_nx_quick_graphics = false;
 static void DrawSwitchShell(bool home);
+static void CloseNXCard();
 }
 #endif
 
@@ -709,6 +715,9 @@ void FullscreenUI::OnSystemStarted()
   if (!IsInitialized())
     return;
 
+#ifdef __SWITCH__
+  CloseNXCard();
+#endif
   s_current_main_window = MainWindowType::None;
   QueueResetFocus();
 }
@@ -766,6 +775,15 @@ void FullscreenUI::OpenPauseMenu()
   if (!Initialize() || s_current_main_window != MainWindowType::None)
     return;
 
+#ifdef __SWITCH__
+  if (Host::GetBaseBoolSettingValue("Main", "NXHardwareTest", false))
+  {
+    SwitchStartup::Detail("pause sample fps=%.2f vps=%.2f speed=%.2f frame_ms=%.2f range_ms=%.2f..%.2f",
+      System::GetFPS(), System::GetVPS(), System::GetEmulationSpeed(), System::GetAverageFrameTime(),
+      System::GetMinimumFrameTime(), System::GetMaximumFrameTime());
+    SwitchStartup::ReportClockRates();
+  }
+#endif
   PauseForMenuOpen(true);
   s_current_main_window = MainWindowType::PauseMenu;
   s_current_pause_submenu = PauseSubMenu::None;
@@ -817,6 +835,9 @@ void FullscreenUI::OpenPauseSubMenu(PauseSubMenu submenu)
 
 void FullscreenUI::Shutdown()
 {
+#ifdef __SWITCH__
+  CloseNXCard();
+#endif
   Achievements::ClearUIState();
   CloseSaveStateSelector();
   s_cover_image_map.clear();
@@ -4204,6 +4225,9 @@ void FullscreenUI::DrawHotkeySettingsPage()
   EndMenuButtons();
 }
 
+#ifdef __SWITCH__
+#include "fullscreen_ui_cards.inl"
+#endif
 void FullscreenUI::DrawMemoryCardSettingsPage()
 {
   static constexpr const std::array type_keys = {"Card1Type", "Card2Type"};
@@ -4214,6 +4238,9 @@ void FullscreenUI::DrawMemoryCardSettingsPage()
 
   BeginMenuButtons();
 
+#ifdef __SWITCH__
+  if(DrawNXCardManager()) {EndMenuButtons();return;}
+#endif
   MenuHeading(FSUI_CSTR("Settings and Operations"));
   DrawFolderSetting(bsi, FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Memory Card Directory"), "MemoryCards", "Directory",
                     EmuFolders::MemoryCards);
@@ -5495,12 +5522,15 @@ void FullscreenUI::DrawPauseMenu()
   {
     static constexpr u32 submenu_item_count[] = {
 #ifdef __SWITCH__
-      15, // None
+      12, // None
 #else
       12, // None
 #endif
       4,  // Exit
       3,  // Achievements
+#ifdef __SWITCH__
+      6,  // More
+#endif
     };
 
     const bool just_focused = ResetFocusHere();
@@ -5521,6 +5551,28 @@ void FullscreenUI::DrawPauseMenu()
         if (ActiveButton(FSUI_ICONSTR(ICON_FA_PLAY, "Resume Game"), false) || WantsToCloseMenu())
           ClosePauseMenu();
 
+
+
+#ifndef __SWITCH__
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_FAST_FORWARD, "Toggle Fast Forward"), false))
+        {
+          ClosePauseMenu();
+          DoToggleFastForward();
+        }
+
+#endif
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_UNDO, "Load State"), false, has_game))
+        {
+          if (OpenSaveStateSelector(true))
+            s_current_main_window = MainWindowType::None;
+        }
+
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_DOWNLOAD, "Save State"), false, has_game))
+        {
+          if (OpenSaveStateSelector(false))
+            s_current_main_window = MainWindowType::None;
+        }
+
 #ifdef __SWITCH__
         if (ActiveButton(ICON_FA_TV " Quick Graphics", false, has_game))
         {
@@ -5536,23 +5588,82 @@ void FullscreenUI::DrawPauseMenu()
         if (ActiveButton(ICON_FA_GAMEPAD " Connect Controllers", false))
           Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
 #endif
+#ifndef __SWITCH__
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_FROWN_OPEN, "Cheat List"), false,
+                         !System::GetGameSerial().empty() && g_settings.enable_cheats))
+        {
+          s_current_main_window = MainWindowType::None;
+          DoCheatsMenu();
+        }
 
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_GAMEPAD, "Toggle Analog"), false))
+        {
+          ClosePauseMenu();
+          DoToggleAnalogMode();
+        }
+
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_WRENCH, "Game Properties"), false, has_game))
+        {
+          SwitchToGameSettings();
+        }
+
+#endif
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_TROPHY, "Achievements"), false,
+                         Achievements::HasAchievementsOrLeaderboards()))
+        {
+          // skip second menu and go straight to cheevos if there's no lbs
+          if (!Achievements::HasLeaderboards())
+            OpenAchievementsWindow();
+          else
+            OpenPauseSubMenu(PauseSubMenu::Achievements);
+        }
+
+#ifndef __SWITCH__
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_CAMERA, "Save Screenshot"), false))
+        {
+          System::SaveScreenshot();
+          ClosePauseMenu();
+        }
+
+#endif
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Change Disc"), false))
+        {
+          s_current_main_window = MainWindowType::None;
+          DoChangeDisc();
+        }
+
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_SLIDERS_H, "Settings"), false))
+          SwitchToSettings();
+
+#ifdef __SWITCH__
+        if (ActiveButton(ICON_FA_ELLIPSIS_H " More actions", false))
+          OpenPauseSubMenu(PauseSubMenu::More);
+        if (ActiveButton(ICON_FA_SYNC " Restart Game", false))
+          ImGuiFullscreen::OpenConfirmMessageDialog("Restart Game","Restart the running PlayStation game?",[](bool yes) {
+            if(yes) {ClosePauseMenu();DoReset();}
+          });
+#endif
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_POWER_OFF, "Close Game"), false))
+        {
+          // skip submenu when we can't save anyway
+          if (!has_game)
+            DoShutdown(false);
+          else
+            OpenPauseSubMenu(PauseSubMenu::Exit);
+        }
+      }
+      break;
+
+#ifdef __SWITCH__
+      case PauseSubMenu::More:
+      {
+        const bool has_game=System::IsValid() && !System::GetGameSerial().empty();
+        if(ActiveButton(ICON_FA_BACKWARD " Back to pause menu",false) || WantsToCloseMenu())
+          OpenPauseSubMenu(PauseSubMenu::None);
         if (ActiveButton(FSUI_ICONSTR(ICON_FA_FAST_FORWARD, "Toggle Fast Forward"), false))
         {
           ClosePauseMenu();
           DoToggleFastForward();
-        }
-
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_UNDO, "Load State"), false, has_game))
-        {
-          if (OpenSaveStateSelector(true))
-            s_current_main_window = MainWindowType::None;
-        }
-
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_DOWNLOAD, "Save State"), false, has_game))
-        {
-          if (OpenSaveStateSelector(false))
-            s_current_main_window = MainWindowType::None;
         }
 
         if (ActiveButton(FSUI_ICONSTR(ICON_FA_FROWN_OPEN, "Cheat List"), false,
@@ -5573,42 +5684,15 @@ void FullscreenUI::DrawPauseMenu()
           SwitchToGameSettings();
         }
 
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_TROPHY, "Achievements"), false,
-                         Achievements::HasAchievementsOrLeaderboards()))
-        {
-          // skip second menu and go straight to cheevos if there's no lbs
-          if (!Achievements::HasLeaderboards())
-            OpenAchievementsWindow();
-          else
-            OpenPauseSubMenu(PauseSubMenu::Achievements);
-        }
-
         if (ActiveButton(FSUI_ICONSTR(ICON_FA_CAMERA, "Save Screenshot"), false))
         {
           System::SaveScreenshot();
           ClosePauseMenu();
         }
 
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Change Disc"), false))
-        {
-          s_current_main_window = MainWindowType::None;
-          DoChangeDisc();
-        }
-
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_SLIDERS_H, "Settings"), false))
-          SwitchToSettings();
-
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_POWER_OFF, "Close Game"), false))
-        {
-          // skip submenu when we can't save anyway
-          if (!has_game)
-            DoShutdown(false);
-          else
-            OpenPauseSubMenu(PauseSubMenu::Exit);
-        }
       }
       break;
-
+#endif
       case PauseSubMenu::Exit:
       {
         if (just_focused)

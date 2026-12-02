@@ -151,6 +151,15 @@ bool SwitchInputSource::RefreshTopology()
   const bool baseline = m_baseline_connections || m_operation_mode != static_cast<int>(mode);
   m_operation_mode = static_cast<int>(mode);
   std::array<u32, NUM_CONTROLLERS + 1> native_styles{};
+  native_styles[NUM_CONTROLLERS]=handheld ? padGetStyleSet(&m_handheld) : 0;
+  // Handheld plus eight external IDs can coexist. Track the unassigned last
+  // external device independently when the handheld occupies the first slot.
+  if(use_handheld) {
+    PadState last;
+    padInitialize(&last,HidNpadIdType_No8);
+    UpdateNativePad(&last,HidNpadIdType_No8);
+    native_styles[NUM_CONTROLLERS-1]=padIsConnected(&last) ? padGetStyleSet(&last) : 0;
+  }
   m_baseline_connections = false;
   const u32 handheld_attributes=padGetAttributes(&m_handheld);
   if(handheld_attributes!=m_last_handheld_attributes || use_handheld!=m_last_use_handheld) {
@@ -166,12 +175,18 @@ bool SwitchInputSource::RefreshTopology()
     if(id_changed) { data.id=id; padInitialize(&data.pad_state,id); }
     UpdateNativePad(&data.pad_state, id);
     const u32 physical_style = padIsConnected(&data.pad_state) ? padGetStyleSet(&data.pad_state) : 0;
-    if (s_physical_styles[i].load(std::memory_order_relaxed) != physical_style)
-      s_physical_styles[i].store(physical_style, std::memory_order_relaxed);
+    u32 indicator_style=physical_style;
+    if(physical_style & HidNpadStyleTag_NpadJoyDual) {
+      const auto halves=padGetAttributes(&data.pad_state) & (HidNpadAttribute_IsLeftConnected|HidNpadAttribute_IsRightConnected);
+      if(halves==HidNpadAttribute_IsLeftConnected) indicator_style=HidNpadStyleTag_NpadJoyLeft;
+      if(halves==HidNpadAttribute_IsRightConnected) indicator_style=HidNpadStyleTag_NpadJoyRight;
+    }
+    if (s_physical_styles[i].load(std::memory_order_relaxed) != indicator_style)
+      s_physical_styles[i].store(indicator_style, std::memory_order_relaxed);
     const bool physically_connected = physical_style != 0;
     const u32 native = (id == HidNpadIdType_Handheld) ? NUM_CONTROLLERS : static_cast<u32>(id);
     native_styles[native] = physical_style;
-    if (physically_connected) m_last_player[native] = i;
+    if (physically_connected) m_last_player[native] = i+1;
     const bool connected = physically_connected && i < m_player_limit;
     const u32 style=connected?padGetStyleSet(&data.pad_state):0;
     if (data.has_style_event) eventWait(&data.style_event,0);
@@ -192,9 +207,11 @@ bool SwitchInputSource::RefreshTopology()
     }
   }
   for (u32 native = 0; native < native_styles.size(); ++native) {
-    const u32 i = m_last_player[native];
+    const u32 assignment = m_last_player[native];
     const u32 physical_style = native_styles[native];
     const ConnectionChange edge = m_connections[native].Observe(physical_style != 0, baseline);
+    if (!assignment) continue;
+    const u32 i=assignment-1;
     if (edge == ConnectionChange::Disconnected) {
       Host::OnInputDeviceDisconnected(fmt::format("P{}", i));
       if (i == 0 && System::IsValid() && Host::GetBoolSettingValue("SwitchInput", "PauseOnDisconnect", true))

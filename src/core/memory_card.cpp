@@ -18,6 +18,8 @@
 #include "IconsFontAwesome5.h"
 
 #include <cstdio>
+#include <cerrno>
+#include <sys/stat.h>
 
 Log_SetChannel(MemoryCard);
 
@@ -283,10 +285,20 @@ std::unique_ptr<MemoryCard> MemoryCard::Open(std::string_view filename)
   mc->m_filename = filename;
   if (!mc->LoadFromFile())
   {
-    Log_InfoFmt("Memory card at '{}' could not be read, formatting.", mc->m_filename);
+    struct stat info;
+    errno = 0;
+    if (FileSystem::StatFile(mc->m_filename.c_str(), &info) || errno != ENOENT)
+    {
+      Log_ErrorFmt("Leaving unreadable memory card '{}' untouched.", mc->m_filename);
+      Host::AddIconOSDMessage(fmt::format("memory_card_{}", filename), ICON_FA_SD_CARD,
+        fmt::format(TRANSLATE_FS("OSDMessage", "Could not open memory card '{}'. The slot is empty."),
+                    Path::GetFileName(filename)), Host::OSD_ERROR_DURATION);
+      return nullptr;
+    }
+    Log_InfoFmt("Creating new memory card at '{}'.", mc->m_filename);
     Host::AddIconOSDMessage(fmt::format("memory_card_{}", filename), ICON_FA_SD_CARD,
-                            fmt::format(TRANSLATE_FS("OSDMessage", "Memory card '{}' could not be read, formatting."),
-                                        Path::GetFileName(filename), Host::OSD_INFO_DURATION));
+                            fmt::format(TRANSLATE_FS("OSDMessage", "Creating memory card '{}'."),
+                                        Path::GetFileName(filename)), Host::OSD_INFO_DURATION);
     mc->Format();
   }
 
@@ -310,8 +322,6 @@ bool MemoryCard::SaveIfChanged(bool display_osd_message)
 
   if (!m_changed)
     return true;
-
-  m_changed = false;
 
   if (m_filename.empty())
     return false;
@@ -337,6 +347,7 @@ bool MemoryCard::SaveIfChanged(bool display_osd_message)
     return false;
   }
 
+  m_changed = false;
   if (display_osd_message)
   {
     Host::AddIconOSDMessage(

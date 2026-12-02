@@ -147,6 +147,59 @@ bool MemoryCardImage::IsValid(const DataArray& data)
   return fptr[0] == 'M' && fptr[1] == 'C';
 }
 
+bool MemoryCardImage::HasValidDirectory(const DataArray& data)
+{
+  if (!IsValid(data))
+    return false;
+
+  std::array<bool, NUM_BLOCKS> owned{};
+  for (u32 block = 0; block < NUM_BLOCKS; block++)
+  {
+    const u8* frame = GetFramePtr<u8>(data, 0, block);
+    if (GetChecksum(frame) != frame[FRAME_SIZE - 1])
+      return false;
+    if (block == 0)
+      continue;
+
+    const DirectoryFrame* entry = GetFramePtr<DirectoryFrame>(data, 0, block);
+    if (entry->block_allocation_state != 0x51)
+    {
+      if (entry->block_allocation_state != 0x52 && entry->block_allocation_state != 0x53 &&
+          (entry->block_allocation_state < 0xA0 || entry->block_allocation_state > 0xA3))
+        return false;
+      continue;
+    }
+
+    const u32 size = entry->file_size;
+    u32 length = 0;
+    for (u32 current = block;;)
+    {
+      if (owned[current])
+        return false;
+      owned[current] = true;
+      length++;
+      entry = GetFramePtr<DirectoryFrame>(data, 0, current);
+      const bool last = entry->next_block_number == 0xFFFF;
+      if (current != block && entry->block_allocation_state != (last ? 0x53u : 0x52u))
+        return false;
+      if (last)
+        break;
+      if (entry->next_block_number >= NUM_BLOCKS - 1)
+        return false;
+      current = entry->next_block_number + 1;
+    }
+    if (size <= (length - 1) * BLOCK_SIZE || size > length * BLOCK_SIZE)
+      return false;
+  }
+  for (u32 block = 1; block < NUM_BLOCKS; block++)
+  {
+    const DirectoryFrame* entry = GetFramePtr<DirectoryFrame>(data, 0, block);
+    if ((entry->block_allocation_state == 0x52 || entry->block_allocation_state == 0x53) && !owned[block])
+      return false;
+  }
+  return true;
+}
+
 void MemoryCardImage::Format(DataArray* data)
 {
   // fill everything with FF
@@ -206,7 +259,7 @@ void MemoryCardImage::Format(DataArray* data)
 
 std::optional<u32> MemoryCardImage::GetNextFreeBlock(const DataArray& data)
 {
-  for (u32 dir_frame = 1; dir_frame < FRAMES_PER_BLOCK; dir_frame++)
+  for (u32 dir_frame = 1; dir_frame < NUM_BLOCKS; dir_frame++)
   {
     const DirectoryFrame* df = GetFramePtr<DirectoryFrame>(data, 0, dir_frame);
     if ((df->block_allocation_state & 0xF0) == 0xA0)
@@ -219,7 +272,7 @@ std::optional<u32> MemoryCardImage::GetNextFreeBlock(const DataArray& data)
 u32 MemoryCardImage::GetFreeBlockCount(const DataArray& data)
 {
   u32 count = 0;
-  for (u32 dir_frame = 1; dir_frame < FRAMES_PER_BLOCK; dir_frame++)
+  for (u32 dir_frame = 1; dir_frame < NUM_BLOCKS; dir_frame++)
   {
     const DirectoryFrame* df = GetFramePtr<DirectoryFrame>(data, 0, dir_frame);
     if ((df->block_allocation_state & 0xF0) == 0xA0)
@@ -236,7 +289,7 @@ std::vector<MemoryCardImage::FileInfo> MemoryCardImage::EnumerateFiles(const Dat
 
   std::vector<FileInfo> files;
 
-  for (u32 dir_frame = 1; dir_frame < FRAMES_PER_BLOCK; dir_frame++)
+  for (u32 dir_frame = 1; dir_frame < NUM_BLOCKS; dir_frame++)
   {
     const DirectoryFrame* df = GetFramePtr<DirectoryFrame>(data, 0, dir_frame);
     if (df->block_allocation_state != 0x51 &&
@@ -258,13 +311,13 @@ std::vector<MemoryCardImage::FileInfo> MemoryCardImage::EnumerateFiles(const Dat
     fi.deleted = (df->block_allocation_state != 0x51);
 
     const DirectoryFrame* next_df = df;
-    while (next_df->next_block_number < (NUM_BLOCKS - 1) && fi.num_blocks < FRAMES_PER_BLOCK)
+    while (next_df->next_block_number < (NUM_BLOCKS - 1) && fi.num_blocks < NUM_BLOCKS)
     {
       fi.num_blocks++;
       next_df = GetFramePtr<DirectoryFrame>(data, 0, next_df->next_block_number + 1);
     }
 
-    if (fi.num_blocks == FRAMES_PER_BLOCK)
+    if (fi.num_blocks == NUM_BLOCKS)
     {
       // invalid
       Log_WarningFmt("Invalid block chain in block {}", dir_frame);
@@ -282,7 +335,6 @@ std::vector<MemoryCardImage::FileInfo> MemoryCardImage::EnumerateFiles(const Dat
     else
     {
       Log_WarningFmt("Unknown icon flag 0x{:02X}", tf->icon_flag);
-      continue;
     }
 
     char title_sjis[sizeof(tf->title) + 2];
@@ -290,7 +342,7 @@ std::vector<MemoryCardImage::FileInfo> MemoryCardImage::EnumerateFiles(const Dat
     title_sjis[sizeof(tf->title)] = 0;
     title_sjis[sizeof(tf->title) + 1] = 0;
     char* title_utf8 = sjis2utf8(title_sjis);
-    fi.title = title_utf8;
+    fi.title = title_utf8 && *title_utf8 ? title_utf8 : fi.filename;
     std::free(title_utf8);
 
     fi.icon_frames.resize(num_icon_frames);
@@ -314,12 +366,21 @@ std::vector<MemoryCardImage::FileInfo> MemoryCardImage::EnumerateFiles(const Dat
 
 bool MemoryCardImage::ReadFile(const DataArray& data, const FileInfo& fi, std::vector<u8>* buffer, Error* error)
 {
+  if (fi.num_blocks == 0 || fi.num_blocks >= NUM_BLOCKS)
+  {
+    Error::SetStringView(error, "Invalid save block count.");
+    return false;
+  }
   buffer->resize(fi.num_blocks * BLOCK_SIZE);
 
   u32 block_number = fi.first_block;
   for (u32 i = 0; i < fi.num_blocks; i++)
   {
-    Assert(block_number < FRAMES_PER_BLOCK);
+    if (block_number == 0 || block_number >= NUM_BLOCKS)
+    {
+      Error::SetStringView(error, "Invalid save block number.");
+      return false;
+    }
     std::memcpy(buffer->data() + (i * BLOCK_SIZE), GetFramePtr<u8>(data, block_number, 0), BLOCK_SIZE);
 
     const DirectoryFrame* df = GetFramePtr<DirectoryFrame>(data, 0, block_number);
@@ -332,6 +393,21 @@ bool MemoryCardImage::ReadFile(const DataArray& data, const FileInfo& fi, std::v
 bool MemoryCardImage::WriteFile(DataArray* data, const std::string_view& filename, const std::vector<u8>& buffer,
                                 Error* error)
 {
+  if (filename.empty() || filename.size() > DirectoryFrame::FILE_NAME_LENGTH)
+  {
+    Error::SetStringView(error, "Invalid save identifier.");
+    return false;
+  }
+  for (u32 block = 1; block < NUM_BLOCKS; block++)
+  {
+    const DirectoryFrame* entry = GetFramePtr<DirectoryFrame>(*data, 0, block);
+    const char* end = std::find(std::begin(entry->filename), std::end(entry->filename), '\0');
+    if (entry->block_allocation_state == 0x51 && std::string_view(entry->filename, end - entry->filename) == filename)
+    {
+      Error::SetStringFmt(error, "This card already contains a save named '{}'.", filename);
+      return false;
+    }
+  }
   if (buffer.empty())
   {
     Error::SetStringView(error, "Buffer is empty.");
@@ -685,12 +761,20 @@ bool MemoryCardImage::ImportSaveWithDirectoryFrame(DataArray* data, const char* 
   }
 
   // Make sure the size reported by the directory frame is valid
-  if (df.file_size < BLOCK_SIZE || df.file_size % BLOCK_SIZE != 0 || df.file_size / BLOCK_SIZE > 15u)
+  const auto stored_size = sd.Size - FRAME_SIZE;
+  if (df.file_size == 0 || df.file_size > stored_size || stored_size - df.file_size >= BLOCK_SIZE)
   {
     Error::SetStringFmt(error, "Invalid size ({} bytes) reported by directory frame.", df.file_size);
     return false;
   }
 
+  const size_t name_size = std::find(std::begin(df.filename), std::end(df.filename), '\0') - df.filename;
+  if (name_size == 0 || name_size > DirectoryFrame::FILE_NAME_LENGTH)
+  {
+    Error::SetStringView(error, "Invalid save identifier.");
+    return false;
+  }
+  const std::string_view save_name(df.filename, name_size);
   std::vector<u8> blocks = std::vector<u8>(static_cast<size_t>(df.file_size));
   if (stream->Read(blocks.data(), df.file_size) != df.file_size)
   {
@@ -698,30 +782,7 @@ bool MemoryCardImage::ImportSaveWithDirectoryFrame(DataArray* data, const char* 
     return false;
   }
 
-  const u32 num_blocks = (static_cast<u32>(blocks.size()) + (BLOCK_SIZE - 1)) / BLOCK_SIZE;
-  if (GetFreeBlockCount(*data) < num_blocks)
-  {
-    Error::SetStringView(error, "Insufficient free blocks.");
-    return false;
-  }
-
-  // Make sure there isn't already a save with the same name
-  std::vector<FileInfo> fileinfos = EnumerateFiles(*data, true);
-  for (const FileInfo& fi : fileinfos)
-  {
-    if (fi.filename.compare(0, sizeof(df.filename), df.filename) == 0)
-    {
-      if (!fi.deleted)
-      {
-        Error::SetStringFmt(error, "Save file with the same name '{}' already exists in memory card", fi.filename);
-        return false;
-      }
-
-      DeleteFile(data, fi, true);
-    }
-  }
-
-  return WriteFile(data, df.filename, blocks, error);
+  return WriteFile(data, save_name, blocks, error);
 }
 
 bool MemoryCardImage::ImportRawSave(DataArray* data, const char* filename, const FILESYSTEM_STAT_DATA& sd, Error* error)
