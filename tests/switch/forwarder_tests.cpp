@@ -63,7 +63,7 @@ Result mockDispatch(int cmd,const void* in,size_t n,MockDispatchParams p){if(cmd
 static Bytes read(const std::filesystem::path& path){std::ifstream f(path,std::ios::binary);CHECK(f.good());return Bytes(std::istreambuf_iterator<char>(f),{});}
 int main(int argc,char** argv){
   CHECK(argc==4);auto resources=std::filesystem::absolute(argv[1]);auto fwd=std::filesystem::absolute(argv[2]);auto run=std::filesystem::absolute(argv[3]);
-  std::filesystem::current_path(run);std::filesystem::create_directories("sdmc:/switch/duckstation");std::ofstream("sdmc:/switch/duckstation/duckstation.nro")<<"fixture";
+  std::filesystem::current_path(run);std::filesystem::create_directories("sdmc:/switch/duckstation-nx");std::ofstream("sdmc:/switch/duckstation-nx/duckstation.nro")<<"fixture";
   auto nso=read(fwd/"hbl.nso"),npdm=read(fwd/"hbl.npdm"),raw=read(fwd/"default.nacp"),icon=read(resources/"duckstation-home-icon.jpg");
   NacpStruct nacp{};CHECK(raw.size()==sizeof(nacp));memcpy(&nacp,raw.data(),sizeof(nacp));
   ForwarderStage stage;std::string key(64,'a');

@@ -7338,10 +7338,13 @@ void FullscreenUI::DrawAboutWindow()
                        FSUI_CSTR("DuckStation is a free and open-source simulator/emulator of the Sony PlayStation(TM) "
                                  "console, focusing on playability, speed, and long-term maintainability."));
     ImGui::NewLine();
-    ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #ifdef __SWITCH__
-    ImGui::TextWrapped("Switch modernization preview 1 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("DuckStation-NX %s", DUCKSTATION_NX_VERSION);
+    ImGui::TextWrapped("Git commit  %s", g_scm_hash_str);
+    ImGui::TextWrapped("PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
+#else
+    ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #endif
     ImGui::NewLine();
     ImGui::TextWrapped(

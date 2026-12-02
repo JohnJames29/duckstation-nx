@@ -13,7 +13,7 @@
 #include <unistd.h>
 
 namespace SwitchShortcuts {
-static constexpr const char* RecordDirectory="sdmc:/switch/duckstation/shortcuts";
+static constexpr const char* RecordDirectory="sdmc:/switch/duckstation-nx/shortcuts";
 static std::string KeyFor(const std::string& path, const std::string& serial)
 {
   const std::string identity=Identity(path,serial);
@@ -64,7 +64,7 @@ bool Create(const std::string& path,const std::string& serial,const std::string&
     Error::SetString(error,"The selected game cannot be found. Select its current file or M3U playlist first."); return false;
   }
   if(!FileSystem::FileExists(InstallationPath)) {
-    Error::SetString(error,"Install the candidate at sdmc:/switch/duckstation/duckstation.nro before creating HOME shortcuts."); return false;
+    Error::SetString(error,"Install the candidate at sdmc:/switch/duckstation-nx/duckstation.nro before creating HOME shortcuts."); return false;
   }
   if(!FileSystem::EnsureDirectoryExists(RecordDirectory,true)) {
     Error::SetString(error,"Cannot create the shortcut records directory. Check SD card space and permissions."); return false;

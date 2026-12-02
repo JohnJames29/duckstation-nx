@@ -4,7 +4,7 @@
 #include <string_view>
 class Error;
 namespace SwitchShortcuts {
-inline constexpr const char* InstallationPath="sdmc:/switch/duckstation/duckstation.nro";
+inline constexpr const char* InstallationPath="sdmc:/switch/duckstation-nx/duckstation.nro";
 constexpr bool ValidKey(std::string_view key) {
   if(key.size()!=64) return false;
   for(char c:key) if(!((c>='0'&&c<='9')||(c>='a'&&c<='f'))) return false;

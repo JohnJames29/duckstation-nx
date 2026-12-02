@@ -55,16 +55,16 @@ void Begin()
   // Raw libnx filesystem IPC transfers FS_MAX_PATH bytes, not strlen(path).
   // Keep every path buffer fully mapped and zero initialized.
   char path[FS_MAX_PATH] = {};
-  for(const char* directory : {"/switch", "/switch/duckstation", "/switch/duckstation/diagnostics"}) {
+  for(const char* directory : {"/switch", "/switch/duckstation-nx", "/switch/duckstation-nx/diagnostics"}) {
     std::snprintf(path,sizeof(path),"%s",directory);
     fsFsCreateDirectory(fs,path);
   }
-  std::snprintf(path,sizeof(path),"/switch/duckstation/diagnostics/startup-%016llx.log",
+  std::snprintf(path,sizeof(path),"/switch/duckstation-nx/diagnostics/startup-%016llx.log",
                 static_cast<unsigned long long>(s_started));
   if(R_SUCCEEDED(fsFsCreateFile(fs,path,0,0)))
     s_log_open=R_SUCCEEDED(fsFsOpenFile(fs,path,FsOpenMode_Write|FsOpenMode_Append,&s_log));
   std::snprintf(s_path,sizeof(s_path),"sdmc:%s",path);
-  std::snprintf(path,sizeof(path),"/switch/duckstation/diagnostics/fault-%016llx.log",
+  std::snprintf(path,sizeof(path),"/switch/duckstation-nx/diagnostics/fault-%016llx.log",
                 static_cast<unsigned long long>(s_started));
   if(R_SUCCEEDED(fsFsCreateFile(fs,path,0,0)))
     s_fault_open=R_SUCCEEDED(fsFsOpenFile(fs,path,FsOpenMode_Write|FsOpenMode_Append,&s_fault));

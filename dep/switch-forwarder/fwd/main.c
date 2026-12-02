@@ -6,7 +6,7 @@
 
 #define EXIT_DETECTION_STR "__DUCKSTATION_FORWARDER_EXIT__"
 #ifndef FWD_CFG_DIR
-#define FWD_CFG_DIR "/switch/duckstation/forwarders/"
+#define FWD_CFG_DIR "/switch/duckstation-nx/forwarders/"
 #endif
 _Static_assert(sizeof(FWD_CFG_DIR) + 20 <= 64, "forwarder config path is too long");
 
@@ -308,8 +308,8 @@ void NX_NORETURN loadNro(void) {
         }
         if (!ok) {
             // Let the shared emulator explain recovery and open its library.
-            strcpy(g_nextNroPath, "sdmc:/switch/duckstation/duckstation.nro");
-            strcpy(g_nextArgv, "sdmc:/switch/duckstation/duckstation.nro --game-key invalid");
+            strcpy(g_nextNroPath, "sdmc:/switch/duckstation-nx/duckstation.nro");
+            strcpy(g_nextArgv, "sdmc:/switch/duckstation-nx/duckstation.nro --game-key invalid");
         }
 
         strcpy(g_defaultNroPath, g_nextNroPath);

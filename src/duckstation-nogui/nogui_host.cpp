@@ -1665,7 +1665,7 @@ int main(int argc, char* argv[])
 #ifdef __SWITCH__
   if(R_FAILED(s_romfs_result)) {
     g_nogui_window->ReportError("Bundled resources unavailable",
-      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete DuckStation-NX NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
+      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete DuckStation-NX NRO to sdmc:/switch/duckstation-nx/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
     return EXIT_FAILURE;
   }
 #endif

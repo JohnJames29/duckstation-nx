@@ -761,7 +761,7 @@ bool validateForwarderConfig(const std::string &path)
 
 std::string resolveLauncherPath()
 {
-    std::string path = "sdmc:/switch/duckstation/duckstation.nro";
+    std::string path = "sdmc:/switch/duckstation-nx/duckstation.nro";
     if (path.rfind("/switch/", 0) == 0)
         path.insert(0, "sdmc:");
     else if (path.rfind("switch/", 0) == 0)
@@ -796,14 +796,14 @@ struct ForwarderConfigTransaction
     Result stage(u64 tid, const std::string &nroPath, const std::string &args)
     {
         struct stat directoryStat{};
-        if (mkdir("sdmc:/switch/duckstation/forwarders", 0777) != 0 &&
-            (errno != EEXIST || stat("sdmc:/switch/duckstation/forwarders", &directoryStat) != 0 ||
+        if (mkdir("sdmc:/switch/duckstation-nx/forwarders", 0777) != 0 &&
+            (errno != EEXIST || stat("sdmc:/switch/duckstation-nx/forwarders", &directoryStat) != 0 ||
              !S_ISDIR(directoryStat.st_mode)))
             return kForwarderIoError;
 
         char pathBuffer[128];
         const int length = snprintf(pathBuffer, sizeof(pathBuffer),
-            "sdmc:/switch/duckstation/forwarders/%016llx.cfg", static_cast<unsigned long long>(tid));
+            "sdmc:/switch/duckstation-nx/forwarders/%016llx.cfg", static_cast<unsigned long long>(tid));
         if (length < 0 || static_cast<size_t>(length) >= sizeof(pathBuffer))
             return kForwarderIoError;
         path = pathBuffer;
@@ -1023,7 +1023,7 @@ struct LegacyForwarderConfig { u64 tid{}; std::string path; };
 
 std::vector<LegacyForwarderConfig> findLegacyForwarders(const std::string &gameKey,u64 stableTid)
 {
-    constexpr const char *directoryPath="sdmc:/switch/duckstation/forwarders";
+    constexpr const char *directoryPath="sdmc:/switch/duckstation-nx/forwarders";
     std::vector<LegacyForwarderConfig> found;
     DIR *directory=opendir(directoryPath);
     if(!directory)return found;
@@ -1210,8 +1210,8 @@ Result install_forwarder(const std::string &gameKey, const std::string &name,
         return kForwarderIoError;
 
     u64 hashData[SHA256_HASH_SIZE / sizeof(u64)];
-    const std::string hashSource = launcherOnly ? "duckstation-launcher" :
-                                                  "duckstation-forwarder:"+gameKey;
+    const std::string hashSource = launcherOnly ? "duckstation-nx-launcher" :
+                                                  "duckstation-nx-forwarder:"+gameKey;
     sha256CalculateHash(hashData, hashSource.data(), hashSource.length());
     const u64 tid = 0x0500000000000000 | (hashData[0] & 0x00FFFFFFFFFFF000);
     const std::vector<LegacyForwarderConfig> legacyForwarders=

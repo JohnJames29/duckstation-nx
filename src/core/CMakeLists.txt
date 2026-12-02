@@ -190,6 +190,8 @@ if(CPU_ARCH_RISCV64)
 endif()
 
 if(NINTENDO_SWITCH)
+  set_property(SOURCE fullscreen_ui.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    "DUCKSTATION_NX_VERSION=\"${DUCKSTATION_NX_VERSION}\"")
   target_sources(core PRIVATE ../util/switch_shortcuts.cpp)
   target_link_libraries(core PRIVATE switch_forwarder)
 endif()

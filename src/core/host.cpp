@@ -307,7 +307,7 @@ bool Host::CreateGPUDevice(RenderAPI api)
 
 #ifdef __SWITCH__
     Host::ReportErrorAsync("Display startup failed",
-      fmt::format("{}\n\nStart through title override with full application resources. Recopy the complete candidate NRO if its resources are missing. See switch/duckstation/diagnostics for the startup stage and error.",error.GetDescription()));
+      fmt::format("{}\n\nStart through title override with full application resources. Recopy the complete candidate NRO if its resources are missing. See switch/duckstation-nx/diagnostics for the startup stage and error.",error.GetDescription()));
 #else
     Host::ReportErrorAsync(
       "Error", fmt::format("Failed to create render device:\n\n{}\n\nThis may be due to your GPU not supporting the "
