@@ -39,7 +39,7 @@ rc_client_t* GetClient();
 bool Initialize();
 
 /// Use the exact same executable hash for gameplay and library predownloads.
-std::string GetGameHash(CDImage* image);
+std::string GetGameHash(CDImage* image, std::string* executable_sha256 = nullptr);
 
 /// Download missing PS1 achievement definitions and artwork without loading a game.
 std::string DownloadLibrary(ProgressCallback* progress);

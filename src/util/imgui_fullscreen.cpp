@@ -3070,26 +3070,24 @@ void ImGuiFullscreen::SetTheme(bool light)
 {
   s_light_theme = light;
 #ifdef __SWITCH__
-  // PS1 console grey and DuckStation gold, rendered by the existing lightweight UI.
-  if(!light) {
-    UIBackgroundColor=HEX_TO_IMVEC4(0x171b27,0xff);
-    UIBackgroundTextColor=HEX_TO_IMVEC4(0xf2f1eb,0xff);
-    UIBackgroundLineColor=HEX_TO_IMVEC4(0x79839c,0xff);
-    UIBackgroundHighlightColor=HEX_TO_IMVEC4(0x37445b,0xff);
-    UIPopupBackgroundColor=HEX_TO_IMVEC4(0x202737,0xfa);
-    UIPrimaryColor=HEX_TO_IMVEC4(0x26334c,0xff);
-    UIPrimaryLightColor=HEX_TO_IMVEC4(0x465775,0xff);
-    UIPrimaryDarkColor=HEX_TO_IMVEC4(0x101522,0xff);
-    UIPrimaryTextColor=HEX_TO_IMVEC4(0xffffff,0xff);
-    UIDisabledColor=HEX_TO_IMVEC4(0x9297a6,0xff);
-    UITextHighlightColor=HEX_TO_IMVEC4(0xffd27a,0xff);
-    UIPrimaryLineColor=HEX_TO_IMVEC4(0x9ba9c3,0xff);
-    UISecondaryColor=HEX_TO_IMVEC4(0x3c557c,0xff);
-    UISecondaryStrongColor=HEX_TO_IMVEC4(0xe8af52,0xff);
-    UISecondaryWeakColor=HEX_TO_IMVEC4(0x26334c,0xff);
-    UISecondaryTextColor=HEX_TO_IMVEC4(0xffffff,0xff);
-    return;
-  }
+  // Shared surface roles for every fullscreen page, dialog and notification.
+  UIBackgroundColor = light ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0x202329, 0xff);
+  UIBackgroundTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf3f4f6, 0xff);
+  UIBackgroundLineColor = light ? HEX_TO_IMVEC4(0xc8cdd4, 0xff) : HEX_TO_IMVEC4(0x40464f, 0xff);
+  UIBackgroundHighlightColor = light ? HEX_TO_IMVEC4(0xc5defa, 0xff) : HEX_TO_IMVEC4(0x324f72, 0xff);
+  UIPopupBackgroundColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x292d34, 0xff);
+  UIPrimaryColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x272b32, 0xff);
+  UIPrimaryLightColor = light ? HEX_TO_IMVEC4(0xbad7f5, 0xff) : HEX_TO_IMVEC4(0x3a506e, 0xff);
+  UIPrimaryDarkColor = light ? HEX_TO_IMVEC4(0xe4e7ed, 0xff) : HEX_TO_IMVEC4(0x1c1f24, 0xff);
+  UIPrimaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf3f4f6, 0xff);
+  UIDisabledColor = light ? HEX_TO_IMVEC4(0x626a75, 0xff) : HEX_TO_IMVEC4(0xa3aab4, 0xff);
+  UITextHighlightColor = light ? HEX_TO_IMVEC4(0x135ba5, 0xff) : HEX_TO_IMVEC4(0x73bcff, 0xff);
+  UIPrimaryLineColor = light ? HEX_TO_IMVEC4(0xc9cdd4, 0xff) : HEX_TO_IMVEC4(0x464b54, 0xff);
+  UISecondaryColor = light ? HEX_TO_IMVEC4(0xe7eaf0, 0xff) : HEX_TO_IMVEC4(0x343a42, 0xff);
+  UISecondaryStrongColor = light ? HEX_TO_IMVEC4(0x2777d9, 0xff) : HEX_TO_IMVEC4(0x337ed3, 0xff);
+  UISecondaryWeakColor = light ? HEX_TO_IMVEC4(0xd5e7fb, 0xff) : HEX_TO_IMVEC4(0x293749, 0xff);
+  UISecondaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf3f4f6, 0xff);
+  return;
 #endif
 
   if (!light)

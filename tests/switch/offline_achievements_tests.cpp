@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Real local store + rcheevos client/runtime/parser; synthetic PS1 memory only.
 #include "core/offline_achievements.h"
+#include "core/nx_trophies.h"
+namespace EmuFolders {std::string DataRoot, Cache;}
 #include "common/error.h"
 #include "common/log.h"
 #include "rc_client.h"
@@ -100,5 +102,34 @@ int main(int argc,char** argv)
   CHECK(!restarted.ReadGame(42));CHECK(!restarted.FindGame(hash));
   CHECK(restarted.CacheGame(hash,definition,&error));
   std::cout<<"PASS "<<checks<<" real rcheevos/local store checks: offline load/trigger, restart persistence, duplicates, regional hashes, safe cache repair, reset and validation. No native network/hardware.\n";
+
+  using namespace NXTrophies;
+  CHECK(Classify(0)==Tier::Unranked && Classify(1)==Tier::Bronze && Classify(5)==Tier::Bronze);
+  CHECK(Classify(6)==Tier::Unranked && Classify(9)==Tier::Unranked && Classify(10)==Tier::Silver && Classify(25)==Tier::Silver);
+  CHECK(Classify(26)==Tier::Unranked && Classify(49)==Tier::Unranked && Classify(50)==Tier::Gold);
+  EmuFolders::DataRoot=std::string(argv[1])+"/projection";
+  EmuFolders::Cache=EmuFolders::DataRoot+"/cache";
+  Store fixture(EmuFolders::DataRoot+"/offline-achievements");CHECK(fixture.CacheGame(hash,definition,&error));
+  auto local=ReadCollection(EmuFolders::DataRoot,"");
+  CHECK(local.games.size()==1 && !local.games[0].Complete() && local.recent.empty());
+  CHECK(fixture.Unlock(42,100,500,&error));CHECK(fixture.Unlock(42,100,600,&error));
+  local=ReadCollection(EmuFolders::DataRoot,"");
+  CHECK((local.counts==std::array<u32,4>{1,0,0,1}));CHECK(local.xp==105 && local.recent.size()==2);
+  CHECK(local.recent[0].when==500 && local.games[0].trophies[0].description=="Set byte one");
+  CHECK(local.games[0].Complete() && !local.games[0].Complete(true));
+  CHECK(ReadCollection(EmuFolders::DataRoot,"",true).games.empty());
+  CHECK(ReadCollection(EmuFolders::DataRoot,"OtherAccount").games.empty());
+  Context account_fixture{&fixture};client=boot(account_fixture);
+  BeginServerSession(client,1);
+  ConfirmAward("WrongAccount",42,100,true);ConfirmAward("LocalOffline",91,100,true);
+  auto account=ReadCollection(EmuFolders::DataRoot,"localoffline");
+  CHECK(account.games.size()==1 && !account.games[0].Complete(true));
+  ConfirmAward("LocalOffline",42,100,true);ConfirmAward("LocalOffline",42,100,true);
+  EndServerSession();rc_client_destroy(client);
+  account=ReadCollection(EmuFolders::DataRoot,"LOCALOFFLINE");
+  CHECK(account.games.size()==1 && account.games[0].Complete(true));
+  CHECK(account.xp==105 && account.counts==local.counts);
+  CHECK(!ReadCollection(EmuFolders::DataRoot,"").games[0].Complete(true));
+  std::cout<<"PASS trophy tier boundaries, Platinum, retroactive unlocks, account isolation, verification, duplicate awards and persistence.\n";
  } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }
 }

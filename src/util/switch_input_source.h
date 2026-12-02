@@ -47,6 +47,8 @@ public:
                                     SwitchInputPolicy::Layout layout, std::string_view serial = {});
   static void ResolvePadBindings(SettingsInterface& output, SettingsInterface& legacy, u32 pad);
 
+  static u32 PhysicalStyle(u32 player);
+
   enum : u32
   {
     NUM_CONTROLLERS = 8,
@@ -84,6 +86,13 @@ private:
   static std::atomic<bool> s_reset_requested;
   static std::atomic<bool> s_pairing;
   static SwitchInputSource* s_instance;
+
+  // Eight numbered npads and the independent Handheld ID. Remember the last
+  // player assignment so a disappearing native device keeps its original label.
+  std::array<SwitchInputPolicy::PhysicalConnection, NUM_CONTROLLERS + 1> m_connections{};
+  std::array<u32, NUM_CONTROLLERS + 1> m_last_player{};
+  int m_operation_mode = -1;
+  bool m_baseline_connections = true;
 
   void UpdateState(u32 controller);
   void ReleaseState(u32 controller);

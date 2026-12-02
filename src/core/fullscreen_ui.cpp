@@ -28,6 +28,9 @@
 #include "util/input_manager.h"
 #include "util/postprocessing.h"
 #ifdef __SWITCH__
+#include "nx_trophies.h"
+#include "nx_compatibility.h"
+#include <future>
 #include "util/switch_input_source.h"
 #include "util/switch_shortcuts.h"
 #include "game_database.h"
@@ -612,6 +615,17 @@ void ImGuiFullscreen::GetInputDialogHelpText(SmallStringBase& dest)
 // Main
 //////////////////////////////////////////////////////////////////////////
 
+#ifdef __SWITCH__
+namespace FullscreenUI {
+enum class NXTheme { Dark, Light, Anniversary };
+static constexpr const char* s_theme_names[] = {"DuckStation Dark", "DuckStation Light", "PlayStation 30th Anniversary"};
+static NXTheme s_theme;
+static bool s_animate_symbols;
+static bool s_nx_quick_graphics = false;
+static void DrawSwitchShell(bool home);
+}
+#endif
+
 bool FullscreenUI::Initialize()
 {
   if (s_initialized)
@@ -620,7 +634,14 @@ bool FullscreenUI::Initialize()
   if (s_tried_to_initialize)
     return false;
 
+#ifdef __SWITCH__
+  s_theme = static_cast<NXTheme>(std::clamp(Host::GetBaseIntSettingValue("Main", "NXTheme",
+    Host::GetBaseBoolSettingValue("Main", "UseLightFullscreenUITheme", false) ? 1 : 0), 0, 2));
+  s_animate_symbols = Host::GetBaseBoolSettingValue("Main", "NXAnimateSymbols", true);
+  ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark);
+#else
   ImGuiFullscreen::SetTheme(Host::GetBaseBoolSettingValue("Main", "UseLightFullscreenUITheme", false));
+#endif
   ImGuiManager::SetSwapConfirmCancel(
     Host::GetBaseBoolSettingValue("Main", "FullscreenGUISwapConfirmCancel", DEFAULT_SWAP_CONFIRM_CANCEL));
   ImGuiFullscreen::UpdateLayoutScale();
@@ -828,7 +849,11 @@ void FullscreenUI::Render()
   switch (s_current_main_window)
   {
     case MainWindowType::Landing:
+#ifdef __SWITCH__
+      DrawSwitchShell(true);
+#else
       DrawLandingWindow();
+#endif
       break;
     case MainWindowType::StartGame:
       DrawStartGameWindow();
@@ -837,7 +862,11 @@ void FullscreenUI::Render()
       DrawExitWindow();
       break;
     case MainWindowType::GameList:
+#ifdef __SWITCH__
+      DrawSwitchShell(false);
+#else
       DrawGameListWindow();
+#endif
       break;
     case MainWindowType::GameListSettings:
       DrawGameListSettingsWindow();
@@ -2739,6 +2768,9 @@ void FullscreenUI::StartAutomaticBinding(u32 port)
 
 void FullscreenUI::SwitchToSettings()
 {
+#ifdef __SWITCH__
+  s_nx_quick_graphics=false;
+#endif
   s_game_settings_entry.reset();
   s_game_settings_interface.reset();
 
@@ -2751,6 +2783,9 @@ void FullscreenUI::SwitchToSettings()
 
 void FullscreenUI::SwitchToGameSettingsForSerial(const std::string_view& serial)
 {
+#ifdef __SWITCH__
+  s_nx_quick_graphics=false;
+#endif
   s_game_settings_entry.reset();
   s_game_settings_interface = std::make_unique<INISettingsInterface>(System::GetGameSettingsPath(serial));
   s_game_settings_interface->Load();
@@ -2785,6 +2820,9 @@ void FullscreenUI::SwitchToGameSettingsForPath(const std::string& path)
 
 void FullscreenUI::SwitchToGameSettings(const GameList::Entry* entry)
 {
+#ifdef __SWITCH__
+  s_nx_quick_graphics=false;
+#endif
   SwitchToGameSettingsForSerial(entry->serial);
   s_game_settings_entry = std::make_unique<GameList::Entry>(*entry);
 }
@@ -2864,7 +2902,13 @@ void FullscreenUI::DrawSettingsWindow()
       SettingsPage::Display,     SettingsPage::Audio,        SettingsPage::Controller,
       SettingsPage::MemoryCards, SettingsPage::Achievements, SettingsPage::Advanced};
     static constexpr std::array<const char*, static_cast<u32>(SettingsPage::Count)> titles = {
-      {FSUI_NSTR("Summary"), FSUI_NSTR("Interface Settings"), FSUI_NSTR("Console Settings"),
+      {FSUI_NSTR("Summary"),
+#ifdef __SWITCH__
+       FSUI_NSTR("Appearance"),
+#else
+       FSUI_NSTR("Interface Settings"),
+#endif
+        FSUI_NSTR("Console Settings"),
        FSUI_NSTR("Emulation Settings"), FSUI_NSTR("BIOS Settings"), FSUI_NSTR("Controller Settings"),
        FSUI_NSTR("Hotkey Settings"), FSUI_NSTR("Memory Card Settings"), FSUI_NSTR("Graphics Settings"),
        FSUI_NSTR("Post-Processing Settings"), FSUI_NSTR("Audio Settings"), FSUI_NSTR("Achievements Settings"),
@@ -3122,12 +3166,34 @@ void FullscreenUI::DrawInterfaceSettingsPage()
     bsi, FSUI_ICONSTR(ICON_FA_COGS, "Apply Per-Game Settings"),
     FSUI_CSTR("When enabled, per-game settings will be applied, and incompatible enhancements will be disabled."),
     "Main", "ApplyGameSettings", true);
+#ifdef __SWITCH__
+  MenuHeading("Appearance");
+  if (MenuButtonWithValue(ICON_FA_PAINT_BRUSH " Theme", "Apply a theme throughout DuckStation.",
+                          s_theme_names[static_cast<int>(s_theme)]))
+  {
+    ImGuiFullscreen::ChoiceDialogOptions choices;
+    for (int i = 0; i < 3; i++)
+      choices.emplace_back(s_theme_names[i], i == static_cast<int>(s_theme));
+    OpenChoiceDialog("Theme", false, std::move(choices), [](s32 i, const std::string&, bool) {
+      CloseChoiceDialog();
+      if (i < 0 || i > 2) return;
+      s_theme = static_cast<NXTheme>(i);
+      Host::SetBaseIntSettingValue("Main", "NXTheme", i);
+      ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark);
+      SetSettingsChanged(nullptr);
+    });
+  }
+  if (DrawToggleSetting(bsi, "Decorative animations", "Slowly fade the four symbols beneath the sidebar.",
+                        "Main", "NXAnimateSymbols", true))
+    s_animate_symbols = bsi->GetBoolValue("Main", "NXAnimateSymbols", true);
+#else
   if (DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_PAINT_BRUSH, "Use Light Theme"),
                         FSUI_CSTR("Uses a light coloured theme instead of the default dark theme."), "Main",
                         "UseLightFullscreenUITheme", false))
   {
     ImGuiFullscreen::SetTheme(bsi->GetBoolValue("Main", "UseLightFullscreenUITheme", false));
   }
+#endif
 
   if (DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_SYNC, "Swap confirm and back button"),
                         FSUI_CSTR("In menu swap the face buttons used for confirmation and returning."), "Main",
@@ -3680,6 +3746,8 @@ void FullscreenUI::DrawControllerSettingsPage()
   DrawToggleSetting(bsi,"Automatic player ports and multitap",
     "Use the identified game's player limit. Keeps controller type choices and saved mappings.",
     "SwitchInput","AutoPlayers",true);
+  DrawToggleSetting(bsi, "Pause on controller disconnect", "Pause when the first player disconnects during a game.",
+                    "SwitchInput", "PauseOnDisconnect", true);
   if(MenuButtonWithValue("Player order", "Preferences follow this player slot when controllers are replaced.",
        fmt::format("Player {}",edit_player+1).c_str())) {
     ImGuiFullscreen::ChoiceDialogOptions options;
@@ -4238,6 +4306,9 @@ void FullscreenUI::DrawMemoryCardSettingsPage()
   EndMenuButtons();
 }
 
+#ifdef __SWITCH__
+#include "fullscreen_ui_quick_graphics.inl"
+#endif
 void FullscreenUI::DrawDisplaySettingsPage()
 {
   static constexpr const std::array resolution_scales = {
@@ -4265,6 +4336,13 @@ void FullscreenUI::DrawDisplaySettingsPage()
 
   BeginMenuButtons();
 
+#ifdef __SWITCH__
+  DrawNXGraphicsPresets(bsi);
+  if(s_nx_quick_graphics && game_settings) {
+    DrawNXQuickGraphics(bsi);
+    EndMenuButtons();return;
+  }
+#endif
   MenuHeading(FSUI_CSTR("Device Settings"));
 
   DrawEnumSetting(bsi, FSUI_CSTR("GPU Renderer"),
@@ -5031,6 +5109,7 @@ void FullscreenUI::DrawAudioSettingsPage()
 }
 
 #ifdef __SWITCH__
+#include "fullscreen_ui_compatibility.inl"
 void FullscreenUI::OpenAchievementSupportReport()
 {
   // The dialog owns this text snapshot. Report fields are not selectable actions.
@@ -5076,6 +5155,9 @@ void FullscreenUI::DrawAchievementsSettingsPage()
     "Use downloaded sets and persistent local unlocks. No account sync, hardcore or online leaderboards.",
     "Cheevos", "LocalOffline", false, enabled);
 #ifdef __SWITCH__
+  if (!IsEditingGameSettings(bsi) && MenuButton(ICON_FA_SEARCH " Compatibility",
+      "Scan all games, analyze a version and manage validated local trophy profiles."))
+    OpenNXCompatibility();
   if (!IsEditingGameSettings(bsi) && MenuButton(ICON_FA_LIST " Library Achievement Support",
     "View unrecognized games and available supported versions. The saved report works offline."))
     OpenAchievementSupportReport();
@@ -5413,7 +5495,7 @@ void FullscreenUI::DrawPauseMenu()
   {
     static constexpr u32 submenu_item_count[] = {
 #ifdef __SWITCH__
-      13, // None
+      15, // None
 #else
       12, // None
 #endif
@@ -5440,6 +5522,17 @@ void FullscreenUI::DrawPauseMenu()
           ClosePauseMenu();
 
 #ifdef __SWITCH__
+        if (ActiveButton(ICON_FA_TV " Quick Graphics", false, has_game))
+        {
+          SwitchToGameSettings();
+          s_nx_quick_graphics=true;
+          s_settings_page = SettingsPage::Display;
+        }
+        if (ActiveButton(ICON_PF_SOUND " Audio", false, has_game))
+        {
+          SwitchToGameSettings();
+          s_settings_page = SettingsPage::Audio;
+        }
         if (ActiveButton(ICON_FA_GAMEPAD " Connect Controllers", false))
           Host::RunOnCPUThread([](){SwitchInputSource::ConnectControllers(true);});
 #endif
@@ -6713,6 +6806,33 @@ void FullscreenUI::HandleGameListActivate(const GameList::Entry* entry)
     DoStartPath(entry->path);
 }
 
+#ifdef __SWITCH__
+static void OpenSwitchShortcut(std::string entry_path, std::string entry_serial, std::string entry_title,
+                               std::string entry_cover)
+{
+  Host::RunOnCPUThread([entry_path,entry_serial,entry_title,entry_cover]() mutable {
+    Error keyboard_error;
+    if(!SwitchShortcuts::PromptTitle(entry_path,entry_serial,&entry_title,&keyboard_error)) {
+      if(!keyboard_error.GetDescription().empty())
+        ImGuiFullscreen::OpenInfoMessageDialog("Shortcut title",keyboard_error.GetDescription());
+      return;
+    }
+    ImGuiFullscreen::OpenConfirmMessageDialog("Create HOME shortcut",
+      "Install or update a HOME icon for " + entry_title +
+      ". It will use the shared DuckStation installation and this game's saved settings. " +
+      (entry_cover.empty()?"No cover is assigned; the DuckStation icon will be used.":"The library cover will be used as its artwork."),
+      [entry_path,entry_serial,entry_title,entry_cover](bool yes){
+        if(!yes) return;
+        Error error;
+        if(SwitchShortcuts::Create(entry_path,entry_serial,entry_title,entry_cover,&error))
+          ImGuiFullscreen::ShowToast("HOME shortcut ready",entry_title);
+        else ImGuiFullscreen::OpenInfoMessageDialog("Shortcut could not be completed",error.GetDescription());
+      }, "Create / Update", "Cancel");
+  });
+}
+#include "fullscreen_ui_switch.inl"
+#endif
+
 void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
 {
   ImGuiFullscreen::ChoiceDialogOptions options = {
@@ -6742,25 +6862,7 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
           break;
         case 1: // Open Containing Directory
 #ifdef __SWITCH__
-          Host::RunOnCPUThread([entry_path,entry_serial,entry_title,entry_cover]() mutable {
-            Error keyboard_error;
-            if(!SwitchShortcuts::PromptTitle(entry_path,entry_serial,&entry_title,&keyboard_error)) {
-              if(!keyboard_error.GetDescription().empty())
-                ImGuiFullscreen::OpenInfoMessageDialog("Shortcut title",keyboard_error.GetDescription());
-              return;
-            }
-            ImGuiFullscreen::OpenConfirmMessageDialog("Create HOME shortcut", 
-              "Install or update a HOME icon for " + entry_title +
-              ". It will use the shared DuckStation installation and this game's saved settings. " +
-              (entry_cover.empty()?"No cover is assigned; the DuckStation icon will be used.":"The library cover will be used as its artwork."),
-              [entry_path,entry_serial,entry_title,entry_cover](bool yes){
-                if(!yes) return;
-                Error error;
-                if(SwitchShortcuts::Create(entry_path,entry_serial,entry_title,entry_cover,&error))
-                  ImGuiFullscreen::ShowToast("HOME shortcut ready",entry_title);
-                else ImGuiFullscreen::OpenInfoMessageDialog("Shortcut could not be completed",error.GetDescription());
-              }, "Create / Update", "Cancel");
-          });
+          OpenSwitchShortcut(entry_path, entry_serial, entry_title, entry_cover);
 #else
           ExitFullscreenAndOpenURL(Path::CreateFileURL(Path::GetDirectory(entry_path)));
 #endif
@@ -7136,7 +7238,7 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::NewLine();
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
 #ifdef __SWITCH__
-    ImGui::TextWrapped("Switch candidate 6 offline 2 hotfix 1 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("Switch modernization preview 1 | PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
 #endif
     ImGui::NewLine();

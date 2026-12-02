@@ -90,6 +90,10 @@ uint32_t Store::FindGame(std::string_view hash) const
   const uint32_t id=data ? StringUtil::FromChars<uint32_t>(*data).value_or(0) : 0;
   return ReadGame(id) ? id : 0;
 }
+std::map<uint32_t, uint32_t> Store::GetUnlockTimes(uint32_t game) const
+{
+  return ReadUnlocks(UnlockPath(game));
+}
 bool Store::Unlock(uint32_t game,uint32_t achievement,uint32_t when,Error* error)
 {
   if (!game || !achievement) { Error::SetString(error,"Invalid local achievement ID."); return false; }

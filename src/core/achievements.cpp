@@ -9,6 +9,16 @@
 #include "achievements.h"
 #include "achievements_private.h"
 #include "offline_achievements.h"
+#include "nx_compatibility.h"
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+#ifdef __SWITCH__
+#include "nx_trophies.h"
+#include <unordered_set>
+#include "util/switch_audio_stream.h"
+#include "rc_api_runtime.h"
+#endif
 #include "bios.h"
 #include "bus.h"
 #include "cpu_core.h"
@@ -187,6 +197,12 @@ static void DrawLeaderboardEntry(const rc_client_leaderboard_entry_t& entry, boo
 
 static bool s_hardcore_mode = false;
 static std::unique_ptr<OfflineAchievements::Store> s_offline_store;
+static bool s_unofficial_profile = false;
+#ifdef __SWITCH__
+static std::unordered_set<u32> s_earned_trophy_ids;
+static bool s_platinum_earned = false;
+static bool s_trophy_session = false;
+#endif
 
 #ifdef ENABLE_RAINTEGRATION
 static bool s_using_raintegration = false;
@@ -267,22 +283,35 @@ void Achievements::ReportRCError(int err, fmt::format_string<T...> fmt, T&&... a
   ReportError(str);
 }
 
-std::string Achievements::GetGameHash(CDImage* image)
+std::string NXCompatibility::SHA256(std::string_view bytes)
+{
+#ifdef __SWITCH__
+  u8 hash[32];
+  sha256CalculateHash(hash, bytes.data(), bytes.size());
+  return StringUtil::EncodeHex(hash, sizeof(hash));
+#else
+  return {};
+#endif
+}
+
+std::string Achievements::GetGameHash(CDImage* image, std::string* executable_sha256)
 {
   std::string executable_name;
   std::vector<u8> executable_data;
   if (!System::ReadExecutableFromImage(image, &executable_name, &executable_data))
     return {};
 
-  BIOS::PSEXEHeader header;
-  if (executable_data.size() >= sizeof(header))
-    std::memcpy(&header, executable_data.data(), sizeof(header));
+  BIOS::PSEXEHeader header{};
+  if (executable_data.size() < sizeof(header)) return {};
+  std::memcpy(&header, executable_data.data(), sizeof(header));
   if (!BIOS::IsValidPSExeHeader(header, static_cast<u32>(executable_data.size())))
   {
     Log_ErrorFmt("PS-EXE header is invalid in '{}' ({} bytes)", executable_name, executable_data.size());
     return {};
   }
 
+  if (executable_sha256)
+    *executable_sha256 = NXCompatibility::SHA256({reinterpret_cast<const char*>(executable_data.data()), executable_data.size()});
   // See rcheevos hash.c - rc_hash_psx().
   const u32 MAX_HASH_SIZE = 64 * 1024 * 1024;
   const u32 hash_size = std::min<u32>(sizeof(header) + header.file_size, MAX_HASH_SIZE);
@@ -635,8 +664,21 @@ void Achievements::ClientServerCall(const rc_api_request_t* request, rc_client_s
     callback(&rr, callback_data);
     return;
   }
+#ifdef __SWITCH__
+  const std::string_view form = request->post_data ? request->post_data : "";
+  const bool award = client == s_client && OfflineAchievements::Store::Parameter(form, "r") == "awardachievement";
+  const auto requested_award = award ? StringUtil::FromChars<u32>(OfflineAchievements::Store::Parameter(form, "a")).value_or(0) : 0;
+  const auto* user = award ? rc_client_get_user_info(client) : nullptr;
+  const std::string account = user && user->username ? user->username : "";
+  const u32 game = s_game_id;
+  const bool hardcore = award && OfflineAchievements::Store::Parameter(form, "h") == "1";
+#endif
   HTTPDownloader::Request::Callback hd_callback =
-    [callback, callback_data](s32 status_code, const std::string& content_type, HTTPDownloader::Request::Data data) {
+    [callback, callback_data
+#ifdef __SWITCH__
+     , account, game, hardcore, requested_award
+#endif
+    ](s32 status_code, const std::string& content_type, HTTPDownloader::Request::Data data) {
       rc_api_server_response_t rr;
       rr.http_status_code = (status_code <= 0) ? (status_code == HTTPDownloader::HTTP_STATUS_CANCELLED ?
                                                     RC_API_SERVER_RESPONSE_CLIENT_ERROR :
@@ -645,6 +687,14 @@ void Achievements::ClientServerCall(const rc_api_request_t* request, rc_client_s
       rr.body_length = data.size();
       rr.body = reinterpret_cast<const char*>(data.data());
 
+#ifdef __SWITCH__
+      if (!account.empty() && rr.http_status_code == 200) {
+        rc_api_award_achievement_response_t result{};
+        if (rc_api_process_award_achievement_server_response(&result, &rr) == RC_OK && result.response.succeeded && requested_award && result.awarded_achievement_id == requested_award)
+          NXTrophies::ConfirmAward(account, game, result.awarded_achievement_id, hardcore);
+        rc_api_destroy_award_achievement_response(&result);
+      }
+#endif
       callback(&rr, callback_data);
     };
 
@@ -848,11 +898,12 @@ void Achievements::IdentifyGame(const std::string& path, CDImage* image)
       Log_ErrorPrintf("Failed to open temporary CD image '%s'", path.c_str());
   }
 
-  std::string game_hash;
+  std::string game_hash, executable_sha256;
+  const auto source = s_offline_store ? NXCompatibility::ParseSource(Host::GetBaseStringSettingValue("Cheevos","CompatibilitySource")) : std::nullopt;
   if (image)
-    game_hash = GetGameHash(image);
+    game_hash = GetGameHash(image, source ? &executable_sha256 : nullptr);
 
-  if (s_game_hash == game_hash)
+  if (s_game_hash == game_hash && !source)
   {
     // only the path has changed - different format/save state/etc.
     Log_InfoPrintf("Detected path change from '%s' to '%s'", s_game_path.c_str(), path.c_str());
@@ -860,6 +911,22 @@ void Achievements::IdentifyGame(const std::string& path, CDImage* image)
     return;
   }
 
+  s_unofficial_profile = false;
+  if (s_offline_store) {
+    const auto root = Path::Combine(EmuFolders::DataRoot,"offline-achievements");
+    s_offline_store = std::make_unique<OfflineAchievements::Store>(root);
+    if (source && !game_hash.empty() && !s_offline_store->FindGame(game_hash)) {
+      const auto dir = NXCompatibility::StoreDirectory(root,game_hash);
+      const auto marker = FileSystem::ReadFileToString(Path::Combine(dir,"validated.txt").c_str());
+      if (marker && *marker == source->digest + "\n" + executable_sha256) {
+        auto variant = std::make_unique<OfflineAchievements::Store>(dir);
+        if (variant->FindGame(game_hash)) {
+          s_offline_store = std::move(variant);
+          s_unofficial_profile = true;
+        }
+      }
+    }
+  }
   ClearGameHash();
   s_game_path = path;
   s_game_hash = std::move(game_hash);
@@ -988,6 +1055,21 @@ void Achievements::ClientLoadGameCallback(int result, const char* error_message,
   }
 
   UpdateGameSummary();
+#ifdef __SWITCH__
+  s_trophy_session = s_offline_store || (!g_settings.achievements_spectator_mode && !g_settings.achievements_encore_mode);
+  if (s_trophy_session) {
+    if (!s_offline_store) NXTrophies::BeginServerSession(client, s_game_summary.num_core_achievements);
+    if (auto* list = rc_client_create_achievement_list(client,RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE)) {
+      for (u32 i=0; i<list->num_buckets; ++i) {
+        const auto& bucket=list->buckets[i];
+        for (u32 j=0; j<bucket.num_achievements; ++j)
+          if (bucket.achievements[j]->unlocked) s_earned_trophy_ids.insert(bucket.achievements[j]->id);
+      }
+      rc_client_destroy_achievement_list(list);
+    }
+    s_platinum_earned = s_game_summary.num_core_achievements && s_earned_trophy_ids.size() == s_game_summary.num_core_achievements;
+  }
+#endif
   DisplayAchievementSummary();
 
   Host::OnAchievementsRefreshed();
@@ -995,6 +1077,12 @@ void Achievements::ClientLoadGameCallback(int result, const char* error_message,
 
 void Achievements::ClearGameInfo()
 {
+#ifdef __SWITCH__
+  NXTrophies::EndServerSession();
+  s_earned_trophy_ids.clear();
+  s_platinum_earned=false;
+  s_trophy_session=false;
+#endif
   ClearUIState();
 
   if (s_load_game_request)
@@ -1034,7 +1122,7 @@ void Achievements::DisplayAchievementSummary()
       title = fmt::format(TRANSLATE_FS("Achievements", "{} (Hardcore Mode)"), s_game_title);
     else
       title = s_game_title;
-    if (s_offline_store) title += " (Local offline; not synced)";
+    if (s_offline_store) title += s_unofficial_profile ? " (Unofficial local profile)" : " (Local offline; not synced)";
 
     std::string summary;
     if (s_game_summary.num_core_achievements > 0)
@@ -1086,12 +1174,19 @@ void Achievements::HandleUnlockEvent(const rc_client_event_t* event)
   Log_InfoPrintf("Achievement %s (%u) for game %u unlocked", cheevo->title, cheevo->id, s_game_id);
   UpdateGameSummary();
 
+  bool stored = true;
   if (s_offline_store) {
     Error error;
-    if (!s_offline_store->Unlock(s_game_id, cheevo->id, static_cast<u32>(std::time(nullptr)), &error))
+    stored = s_offline_store->Unlock(s_game_id, cheevo->id, static_cast<u32>(std::time(nullptr)), &error);
+    if (!stored)
       Host::AddKeyedOSDMessage("offline-achievements-save", error.GetDescription(), Host::OSD_ERROR_DURATION);
   }
 
+#ifdef __SWITCH__
+  const auto tier = NXTrophies::Classify(cheevo->points);
+  const bool new_trophy = stored && s_trophy_session && cheevo->category == RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE &&
+    s_earned_trophy_ids.insert(cheevo->id).second && tier != NXTrophies::Tier::Unranked;
+#endif
   if (g_settings.achievements_notifications && FullscreenUI::Initialize())
   {
     std::string title;
@@ -1099,7 +1194,11 @@ void Achievements::HandleUnlockEvent(const rc_client_event_t* event)
       title = fmt::format(TRANSLATE_FS("Achievements", "{} (Unofficial)"), cheevo->title);
     else
       title = cheevo->title;
-    if (s_offline_store) title += " (Local offline)";
+#ifdef __SWITCH__
+    if (new_trophy)
+      title = fmt::format(ICON_FA_TROPHY " {}  |  {}", NXTrophies::Names[static_cast<u8>(tier)], title);
+#endif
+    if (s_offline_store) title += s_unofficial_profile ? " (Unofficial local profile)" : " (Local offline)";
 
     std::string badge_path = GetAchievementBadgePath(cheevo, cheevo->state);
 
@@ -1109,23 +1208,42 @@ void Achievements::HandleUnlockEvent(const rc_client_event_t* event)
   }
 
   if (g_settings.achievements_sound_effects)
+#ifdef __SWITCH__
+    { if (new_trophy) SwitchAudioStream::PlayTrophySound(false);
+      else PlatformMisc::PlaySoundAsync(EmuFolders::GetOverridableResourcePath(UNLOCK_SOUND_NAME).c_str()); }
+#else
     PlatformMisc::PlaySoundAsync(EmuFolders::GetOverridableResourcePath(UNLOCK_SOUND_NAME).c_str());
+#endif
 }
 
 void Achievements::HandleGameCompleteEvent(const rc_client_event_t* event)
 {
   Log_InfoPrintf("Game %u complete", s_game_id);
   UpdateGameSummary();
+#ifdef __SWITCH__
+  const bool platinum = s_trophy_session && !s_platinum_earned && s_game_summary.num_core_achievements &&
+    s_earned_trophy_ids.size() == s_game_summary.num_core_achievements;
+  s_platinum_earned |= platinum;
+#endif
 
   if (g_settings.achievements_notifications && FullscreenUI::Initialize())
   {
     std::string title = fmt::format(TRANSLATE_FS("Achievements", "Mastered {}"), s_game_title);
+#ifdef __SWITCH__
+    if (platinum)
+      title = fmt::format(ICON_FA_TROPHY " Platinum  |  {}{}", s_game_title, s_offline_store ? (s_unofficial_profile ? " (Unofficial local profile)" : " (Local offline)") :
+                         (IsHardcoreModeActive() ? " (Hardcore mastery)" : " (Casual completion)"));
+#endif
     std::string message = fmt::format(TRANSLATE_FS("Achievements", "{} achievements, {} points"),
                                       s_game_summary.num_unlocked_achievements, s_game_summary.points_unlocked);
 
     ImGuiFullscreen::AddNotification("achievement_mastery", GAME_COMPLETE_NOTIFICATION_TIME, std::move(title),
                                      std::move(message), s_game_icon);
   }
+#ifdef __SWITCH__
+  if (g_settings.achievements_sound_effects && platinum)
+    SwitchAudioStream::PlayTrophySound(true);
+#endif
 }
 
 void Achievements::HandleLeaderboardStartedEvent(const rc_client_event_t* event)

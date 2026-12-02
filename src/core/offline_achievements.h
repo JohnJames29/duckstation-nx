@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -15,6 +16,7 @@ public:
   bool CacheGame(std::string_view hash, std::string_view json, Error* error);
   std::optional<std::string> ReadGame(uint32_t id) const;
   uint32_t FindGame(std::string_view hash) const;
+  std::map<uint32_t, uint32_t> GetUnlockTimes(uint32_t game) const;
   bool Unlock(uint32_t game, uint32_t achievement, uint32_t when, Error* error);
   std::string Serve(std::string_view request) const;
   static std::string Parameter(std::string_view form, std::string_view name);

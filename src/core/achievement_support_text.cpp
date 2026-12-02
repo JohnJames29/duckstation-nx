@@ -26,6 +26,9 @@ std::string AchievementSupport::DescribeReport(const Report& report)
   else
     text+="Saved check date unavailable.\n";
 
+  const auto official=std::count_if(report.entries.begin(),report.entries.end(),[](const Entry& e){return e.game_id && e.status!="No achievement set";});
+  const auto local=std::count_if(report.entries.begin(),report.entries.end(),[](const Entry& e){return e.status=="Validated local profile";});
+  text+="Coverage across "+std::to_string(report.entries.size())+" library entries: "+std::to_string(official)+" official matches, "+std::to_string(local)+" validated local profiles.\n";
   if (report.partial) text+="Partial report: some games were not checked.\n";
   if (!report.note.empty()) text+=report.note+"\n";
   text+="\nUnrecognized games and failures appear first. Artwork failures are separate from compatibility.\n";

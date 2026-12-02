@@ -2,7 +2,18 @@
 #include "common/assert.h"
 #include "common/log.h"
 #include <switch.h>
+#include <algorithm>
+#include <cmath>
+#include <array>
 Log_SetChannel(SwitchAudioStream);
+
+namespace {
+std::atomic<unsigned> s_trophy_sound{0};
+}
+void SwitchAudioStream::PlayTrophySound(bool platinum)
+{
+  s_trophy_sound.store(platinum ? 2 : 1, std::memory_order_relaxed);
+}
 
 SwitchAudioStream::SwitchAudioStream(u32 sample_rate, u32 channels, u32 buffer_ms, AudioStretchMode stretch)
   : AudioStream(sample_rate, channels, buffer_ms, stretch)
@@ -111,6 +122,11 @@ void SwitchAudioStream::AudioThread(void* userdata)
     buffers[i].end_sample_offset = buffers[i].start_sample_offset + this_ptr->m_audio_thread_buffer_size;
   }
 
+  // Original two- and four-note chimes. Resting cost is one atomic read per refilled buffer.
+  constexpr std::array<float,4> notes = {659.25f, 830.61f, 987.77f, 1318.51f};
+  unsigned tone = 0, sample = 0;
+  float phase = 0;
+  s_trophy_sound.store(0, std::memory_order_relaxed);
   while (this_ptr->m_state != State::Stop)
   {
     float volume = this_ptr->m_thread_volume;
@@ -141,6 +157,23 @@ void SwitchAudioStream::AudioThread(void* userdata)
         this_ptr->ReadFrames(data, this_ptr->m_audio_thread_buffer_size);
       }
 
+      if (const unsigned requested = s_trophy_sound.exchange(0, std::memory_order_relaxed)) {
+        tone=requested; sample=0; phase=0;
+      }
+      if (tone && this_ptr->m_state == State::Playing) {
+        const unsigned length = this_ptr->m_sample_rate / 8;
+        for (u32 i=0; i<this_ptr->m_audio_thread_buffer_size && tone; ++i) {
+          const unsigned note=sample/length, position=sample%length;
+          const float envelope=std::min(1.f,position/(length*0.06f)) * (1.f-position/static_cast<float>(length));
+          const int chime=static_cast<int>(std::sin(phase)*envelope*envelope*1900.f);
+          phase+=6.2831853f*notes[note]/this_ptr->m_sample_rate;
+          for (u32 c=0; c<this_ptr->m_audio_thread_num_channels; ++c) {
+            auto& value=data[i*this_ptr->m_audio_thread_num_channels+c];
+            value=static_cast<s16>(std::clamp<int>(value+chime,-32768,32767));
+          }
+          if (++sample == (tone==2 ? 4u : 2u)*length) tone=0;
+        }
+      }
       armDCacheFlush(data,
                      this_ptr->m_audio_thread_buffer_size * this_ptr->m_audio_thread_num_channels * sizeof(int16_t));
 

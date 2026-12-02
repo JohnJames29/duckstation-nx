@@ -153,6 +153,7 @@ static std::mutex s_async_op_mutex;
 static std::thread s_async_op_thread;
 static AsyncOpProgressCallback* s_async_op_progress = nullptr;
 static std::atomic_bool s_cover_download_running{false};
+static std::atomic_bool s_support_scan_running{false};
 } // namespace NoGUIHost
 
 #ifdef __SWITCH__
@@ -813,6 +814,7 @@ void Host::ReleaseRenderWindow()
 
 void Host::OnSystemStarting()
 {
+  if (NoGUIHost::s_support_scan_running.load()) NoGUIHost::CancelAsyncOp();
   NoGUIHost::s_was_paused_by_focus_loss = false;
 }
 
@@ -1050,16 +1052,16 @@ void Host::DownloadLibraryAchievementsAsync()
   ImGuiFullscreen::ShowToast("Downloading library achievements", "Select the download action again to cancel. Completed sets are kept.");
 }
 
-void Host::RefreshAchievementSupportAsync()
+void Host::RefreshAchievementSupportAsync(std::string path, bool advanced, bool download_profiles)
 {
-  static std::atomic<bool> running{false};
-  if(running.load()) { NoGUIHost::CancelAsyncOp(); return; }
-  if(System::IsValid()) return;
-  running.store(true);
-  NoGUIHost::StartAsyncOp([](ProgressCallback* progress) {
-    const std::string summary=AchievementSupport::Refresh(progress);
-    running.store(false);
-    Host::RunOnCPUThread([summary]() { ImGuiFullscreen::OpenInfoMessageDialog("Library achievement support",summary); });
+  if(NoGUIHost::s_support_scan_running.load()) { NoGUIHost::CancelAsyncOp(); return; }
+  if(System::IsValidOrInitializing()) return;
+  NoGUIHost::s_support_scan_running.store(true);
+  NoGUIHost::StartAsyncOp([path=std::move(path), advanced, download_profiles](ProgressCallback* progress) {
+    const auto mode=download_profiles ? AchievementSupport::ScanMode::DownloadProfiles : advanced ? AchievementSupport::ScanMode::Advanced : AchievementSupport::ScanMode::Scan;
+    const std::string summary=AchievementSupport::Refresh(progress,path,mode);
+    NoGUIHost::s_support_scan_running.store(false);
+    Host::RunOnCPUThread([summary]() { if(!System::IsValidOrInitializing()) ImGuiFullscreen::OpenInfoMessageDialog("Library achievement support",summary); });
   });
   ImGuiFullscreen::ShowToast("Checking library achievement support", "Select Refresh again to cancel. No games or achievement unlocks are changed.");
 }
@@ -1663,7 +1665,7 @@ int main(int argc, char* argv[])
 #ifdef __SWITCH__
   if(R_FAILED(s_romfs_result)) {
     g_nogui_window->ReportError("Bundled resources unavailable",
-      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete Candidate 6 Offline 2 Hotfix 1 NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
+      fmt::format("Cannot mount the NRO resources (result 0x{:08X}). Recopy the complete DuckStation-NX NRO to sdmc:/switch/duckstation/duckstation.nro. Existing saves and settings are preserved.",s_romfs_result));
     return EXIT_FAILURE;
   }
 #endif

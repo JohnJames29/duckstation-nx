@@ -12,7 +12,7 @@ struct Match {
   std::vector<std::string> versions;
 };
 struct Entry {
-  std::string path,title,serial,hash,status="Not checked",reason;
+  std::string path,title,serial,hash,executable_sha256,status="Not checked",reason;
   s64 modified=0,size=0;
   u32 game_id=0;
   std::vector<Match> matches;
@@ -24,5 +24,6 @@ bool ParseVersions(std::string_view json,std::vector<std::string>* versions);
 Report CurrentReport();
 // An owned, read-only UI snapshot; never returns references into a popup callback.
 std::string DescribeReport(const Report& report);
-std::string Refresh(ProgressCallback* progress);
+enum class ScanMode { Scan, Advanced, DownloadProfiles };
+std::string Refresh(ProgressCallback* progress, const std::string& path = {}, ScanMode mode = ScanMode::Scan);
 }

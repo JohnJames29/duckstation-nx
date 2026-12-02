@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "achievement_support.h"
+#include "nx_compatibility.h"
 #include "achievements.h"
 #include "offline_achievements.h"
 #include "game_list.h"
@@ -60,6 +61,45 @@ std::vector<Entry> Library() {
  }
  return entries;
 }
+void AnalyzeGameplayTrace(Entry& entry, const OfflineAchievements::Store& store, ProgressCallback* progress)
+{
+ const auto input=Read(Path::Combine(Directory(),"traces/"+entry.hash+".json"));
+ if(!input) return;
+ Json trace,patch;
+ if(!Parse(*input,&trace) || !trace.IsObject() || Text(trace,"target_hash")!=entry.hash ||
+    Text(trace,"executable_sha256")!=entry.executable_sha256 || !trace.HasMember("scenes") || !trace["scenes"].IsObject()) return;
+ const u32 game_id=static_cast<u32>(Number(trace,"game_id"));
+ const auto raw=store.ReadGame(game_id);
+ if(!raw || NXCompatibility::SHA256(*raw)!=Text(trace,"patch_sha256") || !Parse(*raw,&patch) ||
+    !patch.HasMember("PatchData") || !patch["PatchData"].IsObject()) return;
+ const auto& data=patch["PatchData"];
+ if(!data.HasMember("Achievements") || !data["Achievements"].IsArray())return;
+ Json proposal(rapidjson::kObjectType);
+ auto& a=proposal.GetAllocator();
+ String(proposal,"kind","duckstation-nx-draft",a);String(proposal,"target_hash",entry.hash,a);
+ String(proposal,"trace_sha256",NXCompatibility::SHA256(*input),a);
+ proposal.AddMember("game_id",game_id,a);
+ Value rules(rapidjson::kArrayType);
+ u32 core=0;
+ for(const auto& item:data["Achievements"].GetArray()) {
+   if(progress->IsCancelled())return;
+   if(!item.IsObject() || Number(item,"Flags")!=RC_ACHIEVEMENT_CATEGORY_CORE)continue;
+   ++core;
+   const auto id=static_cast<u32>(Number(item,"ID"));
+   const auto key=std::to_string(id);
+   const auto found=trace["scenes"].FindMember(key.c_str());
+   if(found==trace["scenes"].MemberEnd())continue;
+   rapidjson::StringBuffer bytes;rapidjson::Writer<rapidjson::StringBuffer> writer(bytes);found->value.Accept(writer);
+   const auto rule=NXCompatibility::SuggestCondition(Text(item,"MemAddr"),{bytes.GetString(),bytes.GetSize()});
+   if(!rule)continue;
+   Value row(rapidjson::kObjectType);row.AddMember("id",id,a);String(row,"condition",*rule,a);rules.PushBack(row,a);
+ }
+ const auto count=rules.Size();
+ proposal.AddMember("candidates",rules,a);
+ rapidjson::StringBuffer output;rapidjson::Writer<rapidjson::StringBuffer> writer(output);proposal.Accept(writer);
+ if(!Save(Path::Combine(Directory(),"drafts/"+entry.hash+".json"),{output.GetString(),output.GetSize()}))return;
+ entry.reason+=" Trace replay matched "+std::to_string(count)+" of "+std::to_string(core)+" core conditions. Draft only; publisher review required.";
+}
 bool SaveReport(const Report& report) {
  Json json(rapidjson::kObjectType);auto& a=json.GetAllocator();
  json.AddMember("schema",1,a);json.AddMember("checked",report.checked,a);json.AddMember("partial",report.partial,a);String(json,"note",report.note,a);
@@ -67,7 +107,7 @@ bool SaveReport(const Report& report) {
  for(const auto& e:report.entries) {
   Value row(rapidjson::kObjectType);
   String(row,"path",e.path,a);String(row,"title",e.title,a);String(row,"serial",e.serial,a);String(row,"hash",e.hash,a);
-  String(row,"status",e.status,a);String(row,"reason",e.reason,a);
+  String(row,"executable",e.executable_sha256,a);String(row,"status",e.status,a);String(row,"reason",e.reason,a);
   row.AddMember("modified",static_cast<u64>(e.modified),a);row.AddMember("size",static_cast<u64>(e.size),a);row.AddMember("game_id",e.game_id,a);
   Value matches(rapidjson::kArrayType);
   for(const auto& m:e.matches) {
@@ -120,7 +160,7 @@ Report CurrentReport() {
  report.checked=Number(json,"checked");report.partial=json.HasMember("partial") && json["partial"].IsTrue();report.note=Text(json,"note");
  for(auto& e:report.entries) for(const auto& row:json["entries"].GetArray()) {
   if(!row.IsObject() || Text(row,"path")!=e.path || Number(row,"modified")!=static_cast<u64>(e.modified) || Number(row,"size")!=static_cast<u64>(e.size)) continue;
-  e.status=Text(row,"status");e.reason=Text(row,"reason");e.hash=Text(row,"hash");e.game_id=static_cast<u32>(Number(row,"game_id"));
+  e.executable_sha256=Text(row,"executable");e.status=Text(row,"status");e.reason=Text(row,"reason");e.hash=Text(row,"hash");e.game_id=static_cast<u32>(Number(row,"game_id"));
   if(row.HasMember("matches") && row["matches"].IsArray()) for(const auto& item:row["matches"].GetArray()) {
    if(!item.IsObject()) continue;
    Match m;m.id=static_cast<u32>(Number(item,"id"));m.achievements=static_cast<u32>(Number(item,"achievements"));
@@ -132,10 +172,10 @@ Report CurrentReport() {
  }
  return report;
 }
-std::string Refresh(ProgressCallback* progress) {
+std::string Refresh(ProgressCallback* progress, const std::string& path, ScanMode mode) {
  if(progress->IsCancelled()) return "Cancelled. Existing support report preserved.";
- Report report;report.entries=Library();report.checked=std::time(nullptr);progress->SetCancellable(true);
- if(report.entries.empty()) return "No disc games are in the library. Scan or import games first.";
+ Report report=CurrentReport();report.note.clear();report.partial=false;report.checked=std::time(nullptr);progress->SetCancellable(true);
+ if(report.entries.empty() && mode != ScanMode::DownloadProfiles) return "No disc games are in the library. Scan or import games first.";
  auto http=HTTPDownloader::Create(Host::GetHTTPUserAgent());if(!http)return "Could not initialize the support checker. Existing report preserved.";
  http->SetTimeout(15);http->SetMaxActiveRequests(1);http->SetMaxResponseSize(MaxBytes);
  auto fetch=[&](const std::string& url,const std::string& form)->std::optional<std::string> {
@@ -144,6 +184,22 @@ std::string Refresh(ProgressCallback* progress) {
   if(form.empty()) http->CreateRequest(url,callback,progress);else http->CreatePostRequest(url,form,callback,progress);
   http->WaitForAllRequests();return result;
  };
+ const auto source=NXCompatibility::ParseSource(Host::GetBaseStringSettingValue("Cheevos","CompatibilitySource"));
+ NXCompatibility::Profiles profiles;
+ if (source) {
+   const auto index=Path::Combine(Directory(),"profiles-"+source->digest+".json");
+   auto data=Read(index);
+   if (mode==ScanMode::DownloadProfiles || !data) {
+     const auto downloaded=fetch(source->url,{});
+     if (downloaded && NXCompatibility::SHA256(*downloaded)==source->digest &&
+         NXCompatibility::ParseDatabase(*downloaded) && !progress->IsCancelled() && Save(index,*downloaded)) data=downloaded;
+     else if (mode==ScanMode::DownloadProfiles) return "Profile download failed verification or was cancelled. Existing profiles were preserved.";
+   }
+   if (data && NXCompatibility::SHA256(*data)==source->digest) {
+     if (auto parsed=NXCompatibility::ParseDatabase(*data)) profiles=std::move(*parsed);
+   }
+   if (mode==ScanMode::DownloadProfiles) return std::to_string(profiles.size())+" validated local profiles in this database.";
+ } else if (mode==ScanMode::DownloadProfiles) return "Configure a trusted HTTPS manifest URL and SHA-256 fingerprint first.";
  std::vector<Match> catalog;const std::string catalog_path=Path::Combine(Directory(),"ps1-catalog.json");
  auto cached=Read(catalog_path);FILESYSTEM_STAT_DATA stat{};
  const bool fresh=FileSystem::StatFile(catalog_path.c_str(),&stat) && std::time(nullptr)-stat.ModificationTime<86400;
@@ -175,8 +231,9 @@ std::string Refresh(ProgressCallback* progress) {
  progress->SetProgressRange(static_cast<u32>(report.entries.size()));
  for(u32 i=0;i<report.entries.size();i++) {
   if(progress->IsCancelled()) {report.partial=true;break;}
-  auto& e=report.entries[i];progress->SetProgressValue(i);progress->SetStatusText(e.title.c_str());
-  auto disc=CDImage::Open(e.path.c_str(),false,nullptr);e.hash=disc?Achievements::GetGameHash(disc.get()):"";disc.reset();
+  auto& e=report.entries[i];if(!path.empty() && path!=e.path) continue;
+  e.matches.clear();e.game_id=0;e.reason.clear();e.executable_sha256.clear();progress->SetProgressValue(i);progress->SetStatusText(e.title.c_str());
+  auto disc=CDImage::Open(e.path.c_str(),false,nullptr);e.hash=disc?Achievements::GetGameHash(disc.get(), (mode==ScanMode::Advanced || !profiles.empty()) ? &e.executable_sha256 : nullptr):"";disc.reset();
   if(e.hash.empty()) {e.status="Read failed";e.reason="Could not read the PS1 executable/hash. This is not an unsupported-version verdict.";continue;}
   const u32 cached_id=store.FindGame(e.hash);
   {
@@ -185,13 +242,33 @@ std::string Refresh(ProgressCallback* progress) {
    auto body=fetch(request.url,request.post_data);rc_api_destroy_request(&request);
    rc_api_resolve_hash_response_t response{};
    const bool ok=body && !progress->IsCancelled() && rc_api_process_resolve_hash_response(&response,body->c_str())==RC_OK && response.response.succeeded;
-   e.game_id=response.game_id;rc_api_destroy_resolve_hash_response(&response);
+   e.game_id=ok?response.game_id:0;rc_api_destroy_resolve_hash_response(&response);
    if(!ok) {
     e.status=progress->IsCancelled()?"Not checked":(cached_id?"Downloaded; support not rechecked":"Check failed");
     e.reason=cached_id?"Downloaded local data remains available, but the current online compatibility check failed or was cancelled.":
       "Hash lookup failed or was cancelled; compatibility is unknown.";
     continue;
    }
+  }
+  const auto root=Path::Combine(EmuFolders::DataRoot,"offline-achievements");
+  const auto dir=NXCompatibility::StoreDirectory(root,e.hash);
+  const auto marker=Path::Combine(dir,"validated.txt");
+  // Successful official resolution supersedes a previously prepared local variant.
+  if (FileSystem::FileExists(marker.c_str()) && !FileSystem::DeleteFile(marker.c_str()))
+    return "Could not invalidate an earlier profile. Check SD card permissions.";
+  if (!e.game_id && source) {
+    if (auto it=profiles.find(e.hash); it!=profiles.end() && it->second.executable_sha256==e.executable_sha256) {
+      const auto& p=it->second;
+      const auto original=store.ReadGame(p.game_id);
+      const auto adapted=original ? NXCompatibility::Adapt(p,*original) : std::nullopt;
+      if (adapted && OfflineAchievements::Store(dir).CacheGame(e.hash,*adapted,nullptr) &&
+          Save(marker,source->digest+"\n"+e.executable_sha256)) {
+        e.status="Validated local profile";e.reason="Gameplay-validated core set for this executable. Available in Local Offline Achievements.";
+      } else {
+        e.status="Profile needs matching set";e.reason="The validated source definition is missing or changed, or the local profile could not be saved.";
+      }
+      continue;
+    }
   }
   const auto normalized=NormalizeTitle(e.title);
   for(const auto& m:catalog) if((e.game_id && m.id==e.game_id) || (!e.game_id && !normalized.empty() && NormalizeTitle(m.title)==normalized)) e.matches.push_back(versions(m));
@@ -205,8 +282,22 @@ std::string Refresh(ProgressCallback* progress) {
     "No exact hash match. The sets below match by title only; they are not compatible-version overrides.";
   }
  }
+ if(mode==ScanMode::Advanced) {
+   for(auto& e:report.entries) {
+     if((!path.empty() && e.path!=path) || e.status!="Unrecognized disc version" || e.executable_sha256.empty()) continue;
+     const auto match=std::find_if(report.entries.begin(),report.entries.end(),[&e](const auto& other) {
+       return other.game_id && other.hash!=e.hash && other.executable_sha256==e.executable_sha256;
+     });
+     if(match!=report.entries.end()) {
+       e.status="Executable match candidate";
+       e.reason="Identical boot executable to "+match->title+". Gameplay validation is required before local activation.";
+     }
+     AnalyzeGameplayTrace(e,store,progress);
+   }
+ }
  if(progress->IsCancelled()) report.partial=true;
  const auto count=std::count_if(report.entries.begin(),report.entries.end(),[](const Entry& e){return e.status=="Unrecognized disc version";});
+ if (!path.empty() && std::any_of(report.entries.begin(),report.entries.end(),[](const Entry& e){return e.status=="Not checked";})) report.partial=true;
  if(!SaveReport(report)) return "Could not save the support report. Existing report and local achievements were preserved.";
  return std::string(report.partial?"Partial report saved. ":"Report saved. ")+std::to_string(count)+" unrecognized disc versions. Open Library Achievement Support to see each title, reason and available supported versions.";
 }

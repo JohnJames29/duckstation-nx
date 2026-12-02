@@ -47,6 +47,11 @@ static_assert(std::size(s_switch_generic_binding_button_mapping) == SwitchInputS
 
 
 using namespace SwitchInputPolicy;
+static std::array<std::atomic<u32>, SwitchInputSource::NUM_CONTROLLERS> s_physical_styles{};
+u32 SwitchInputSource::PhysicalStyle(u32 player)
+{
+  return s_physical_styles.at(player).load(std::memory_order_relaxed);
+}
 SwitchInputSource* SwitchInputSource::s_instance = nullptr;
 std::atomic<bool> SwitchInputSource::s_reset_requested{false};
 std::atomic<bool> SwitchInputSource::s_pairing{false};
@@ -73,6 +78,7 @@ bool SwitchInputSource::Initialize(SettingsInterface&, std::unique_lock<std::mut
 void SwitchInputSource::UpdateSettings(SettingsInterface&, std::unique_lock<std::mutex>&) { s_reset_requested=true; }
 void SwitchInputSource::Shutdown() {
   ResetAll();
+  for (auto& style : s_physical_styles) style.store(0, std::memory_order_relaxed);
   for(auto& data:m_controllers) if(data.has_style_event) { eventClose(&data.style_event); data.has_style_event=false; }
   if(s_instance==this) s_instance=nullptr;
 }
@@ -134,13 +140,18 @@ bool SwitchInputSource::RefreshTopology()
   padUpdate(&m_handheld);
   // libnx marks this source active only after a connected Handheld sample.
   // Per-half wired flags are not required by that contract (and can be absent).
-  const bool handheld=appletGetOperationMode()==AppletOperationMode_Handheld &&
+  const auto mode = appletGetOperationMode();
+  const bool handheld=mode==AppletOperationMode_Handheld &&
     padIsConnected(&m_handheld) && padIsHandheld(&m_handheld);
   const HidNpadIdType primary=m_single_player_id;
   PadState external;
   padInitialize(&external,primary);
   UpdateNativePad(&external, primary);
   const bool use_handheld=handheld&&(m_prefer_handheld||!padIsConnected(&external));
+  const bool baseline = m_baseline_connections || m_operation_mode != static_cast<int>(mode);
+  m_operation_mode = static_cast<int>(mode);
+  std::array<u32, NUM_CONTROLLERS + 1> native_styles{};
+  m_baseline_connections = false;
   const u32 handheld_attributes=padGetAttributes(&m_handheld);
   if(handheld_attributes!=m_last_handheld_attributes || use_handheld!=m_last_use_handheld) {
     SwitchStartup::Detail("handheld active=%u attributes=0x%x selected=%u player_limit=%u",
@@ -152,16 +163,21 @@ bool SwitchInputSource::RefreshTopology()
     auto& data=m_controllers[i];
     const HidNpadIdType id=static_cast<HidNpadIdType>(NativeIdForPlayer(i,use_handheld,primary));
     const bool id_changed=data.id!=id;
-    if(id_changed) { ReleaseState(i); data.id=id; padInitialize(&data.pad_state,id); }
+    if(id_changed) { data.id=id; padInitialize(&data.pad_state,id); }
     UpdateNativePad(&data.pad_state, id);
-    const bool connected=padIsConnected(&data.pad_state) && i<m_player_limit;
+    const u32 physical_style = padIsConnected(&data.pad_state) ? padGetStyleSet(&data.pad_state) : 0;
+    if (s_physical_styles[i].load(std::memory_order_relaxed) != physical_style)
+      s_physical_styles[i].store(physical_style, std::memory_order_relaxed);
+    const bool physically_connected = physical_style != 0;
+    const u32 native = (id == HidNpadIdType_Handheld) ? NUM_CONTROLLERS : static_cast<u32>(id);
+    native_styles[native] = physical_style;
+    if (physically_connected) m_last_player[native] = i;
+    const bool connected = physically_connected && i < m_player_limit;
     const u32 style=connected?padGetStyleSet(&data.pad_state):0;
-    const bool style_event=data.has_style_event&&R_SUCCEEDED(eventWait(&data.style_event,0));
-    if(id_changed || style_event || connected!=data.connected || style!=data.style) {
-      if(id_changed || connected!=data.connected || style!=data.style)
-        SwitchStartup::Detail("controller player=%u native_id=%u connected=%u style=0x%x",
+    if (data.has_style_event) eventWait(&data.style_event,0);
+    if(id_changed || connected!=data.connected || style!=data.style) {
+      SwitchStartup::Detail("controller player=%u native_id=%u connected=%u style=0x%x",
           i+1,static_cast<unsigned>(id),connected?1:0,style);
-      const bool lost_primary=i==0&&data.connected&&!connected;
       ReleaseState(i);
       data.connected=connected; data.style=style;
       data.layout=(style&HidNpadStyleTag_NpadJoyLeft)?Layout::Left:
@@ -171,10 +187,24 @@ bool SwitchInputSource::RefreshTopology()
         const unsigned count=(data.layout==Layout::Full && !(style&HidNpadStyleTag_NpadGc))?2:1;
         if(R_SUCCEEDED(hidInitializeVibrationDevices(data.vibration_handles,count,id,static_cast<HidNpadStyleTag>(style))))
           data.vibration_count=count;
-        Host::OnInputDeviceConnected(fmt::format("P{}",i),fmt::format("Player {} ({})",i+1,LayoutName(data.layout)));
-      } else Host::OnInputDeviceDisconnected(fmt::format("P{}",i));
-      if(lost_primary&&System::IsValid()) FullscreenUI::OpenPauseMenu();
+      }
       changed=true;
+    }
+  }
+  for (u32 native = 0; native < native_styles.size(); ++native) {
+    const u32 i = m_last_player[native];
+    const u32 physical_style = native_styles[native];
+    const ConnectionChange edge = m_connections[native].Observe(physical_style != 0, baseline);
+    if (edge == ConnectionChange::Disconnected) {
+      Host::OnInputDeviceDisconnected(fmt::format("P{}", i));
+      if (i == 0 && System::IsValid() && Host::GetBoolSettingValue("SwitchInput", "PauseOnDisconnect", true))
+        FullscreenUI::OpenPauseMenu();
+    } else if (edge == ConnectionChange::Connected) {
+      const char* name = (physical_style & HidNpadStyleTag_NpadJoyLeft) ? "Left Joy-Con" :
+                         (physical_style & HidNpadStyleTag_NpadJoyRight) ? "Right Joy-Con" :
+                         (physical_style & HidNpadStyleTag_NpadHandheld) ? "Handheld" :
+                         (physical_style & HidNpadStyleTag_NpadJoyDual) ? "Joy-Con pair" : "Controller";
+      Host::OnInputDeviceConnected(fmt::format("P{}", i), fmt::format("Player {} ({})", i+1, name));
     }
   }
   return changed;
@@ -188,10 +218,10 @@ void SwitchInputSource::ReloadBindings()
 void SwitchInputSource::PollEvents()
 {
   if(!System::IsValidOrInitializing()) m_player_limit=8;
-  if(s_reset_requested.exchange(false)) ResetAll();
+  if(s_reset_requested.exchange(false)) { ResetAll(); m_baseline_connections = true; }
+  // HID input while HOME or a system applet owns focus can report temporary absence.
+  if(appletGetFocusState()!=AppletFocusState_InFocus) { ResetAll(); m_baseline_connections = true; return; }
   if(RefreshTopology()) ReloadBindings();
-  // No controller events are delivered while HOME/applet/sleep owns focus.
-  if(appletGetFocusState()!=AppletFocusState_InFocus) { ResetAll(); return; }
   for(u32 i=0;i<NUM_CONTROLLERS;i++) if(m_controllers[i].connected) UpdateState(i);
 }
 void SwitchInputSource::UpdateState(u32 player)
@@ -272,13 +302,18 @@ bool SwitchInputSource::ConnectControllers(bool force, bool allow_handheld)
     self.m_single_player_id=arg.hdr.enable_single_mode && result.selected_id<=HidNpadIdType_No8?
       static_cast<HidNpadIdType>(result.selected_id):HidNpadIdType_No1;
   }
+  self.m_baseline_connections = true;
   self.RefreshTopology(); self.ReloadBindings();
   const bool valid=R_SUCCEEDED(rc)&&self.m_controllers[0].connected;
   if(System::IsValid()&&!paused&&valid) System::PauseSystem(false);
   if(!valid&&System::IsValid()) FullscreenUI::OpenPauseMenu();
   return valid;
 }
-bool SwitchInputSource::PrepareForGame(bool show_pairing) { return ConnectControllers(show_pairing, true); }
+bool SwitchInputSource::PrepareForGame(bool show_pairing)
+{
+  if (s_instance) s_instance->m_baseline_connections = true;
+  return ConnectControllers(show_pairing, true);
+}
 Layout SwitchInputSource::PlayerLayout(u32 player)
 {
   return s_instance&&player<NUM_CONTROLLERS?s_instance->m_controllers[player].layout:Layout::Full;

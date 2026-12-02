@@ -93,7 +93,7 @@ void DisplayLoadingScreen(const char* message, int progress_min = -1, int progre
 
 /// Starts/cancels the launcher-only library achievement download.
 void DownloadLibraryAchievementsAsync();
-void RefreshAchievementSupportAsync();
+void RefreshAchievementSupportAsync(std::string path = {}, bool advanced = false, bool download_profiles = false);
 void ConfigureAchievementWebAPIKey();
 
 /// Safely executes a function on the VM thread.

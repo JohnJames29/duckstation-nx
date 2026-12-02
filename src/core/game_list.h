@@ -85,6 +85,8 @@ const Entry* GetEntryBySerial(std::string_view serial);
 const Entry* GetEntryBySerialAndHash(std::string_view serial, u64 hash);
 std::vector<const Entry*> GetDiscSetMembers(std::string_view disc_set_name);
 u32 GetEntryCount();
+/// Read under the game list lock. Changes invalidate all cached entry pointers and orderings.
+u64 GetRevision();
 
 bool IsGameListLoaded();
 

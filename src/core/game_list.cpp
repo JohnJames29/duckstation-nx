@@ -100,6 +100,12 @@ static PlayedTimeEntry UpdatePlayedTimeFile(const std::string& path, const std::
 } // namespace GameList
 
 static std::vector<GameList::Entry> s_entries;
+static u64 s_revision = 0;
+
+u64 GameList::GetRevision()
+{
+  return s_revision;
+}
 static std::recursive_mutex s_mutex;
 static std::vector<std::string> s_scan_issues;
 
@@ -576,6 +582,7 @@ bool GameList::AddFileFromCache(const std::string& path, std::time_t timestamp, 
     entry.total_played_time = iter->second.total_played_time;
   }
 
+  ++s_revision;
   s_entries.push_back(std::move(entry));
   return true;
 }
@@ -613,6 +620,7 @@ bool GameList::ScanFile(std::string path, std::time_t timestamp, std::unique_loc
   }
 
   lock.lock();
+  ++s_revision;
   s_entries.push_back(std::move(entry));
   return true;
 }
@@ -698,6 +706,7 @@ void GameList::Refresh(bool invalidate_cache, bool only_cache, ProgressCallback*
   std::vector<Entry> old_entries;
   {
     std::unique_lock lock(s_mutex);
+    ++s_revision;
     old_entries.swap(s_entries);
     s_scan_issues.clear();
   }
@@ -1033,6 +1042,7 @@ void GameList::AddPlayedTimeForSerial(const std::string& serial, std::time_t las
     if (entry.serial != serial)
       continue;
 
+    ++s_revision;
     entry.last_played_time = pt.last_played_time;
     entry.total_played_time = pt.total_played_time;
   }
@@ -1051,6 +1061,7 @@ void GameList::ClearPlayedTimeForSerial(const std::string& serial)
     if (entry.serial != serial)
       continue;
 
+    ++s_revision;
     entry.last_played_time = 0;
     entry.total_played_time = 0;
   }

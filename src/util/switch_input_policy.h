@@ -8,6 +8,27 @@
 
 namespace SwitchInputPolicy {
 enum class Layout { Full, Left, Right };
+// A style event asks libnx clients to sample again. Only presence edges in
+// successive stable samples are user-visible. Port limits never enter this state.
+enum class ConnectionChange { None, Connected, Disconnected };
+struct PhysicalConnection
+{
+  bool present = false;
+  unsigned opposite_samples = 0;
+
+  ConnectionChange Observe(bool connected, bool baseline)
+  {
+    if (baseline || connected == present) {
+      present = connected;
+      opposite_samples = 0;
+      return ConnectionChange::None;
+    }
+    if (++opposite_samples < 3) return ConnectionChange::None;
+    present = connected;
+    opposite_samples = 0;
+    return present ? ConnectionChange::Connected : ConnectionChange::Disconnected;
+  }
+};
 enum class Preset { Standard, CrashBash, HouseTrap, TimeBusters, PinkPanther };
 constexpr Preset GamePreset(std::string_view serial)
 {

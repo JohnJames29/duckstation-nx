@@ -20,9 +20,9 @@ if(NINTENDO_SWITCH)
   target_link_libraries(duckstation-nogui PUBLIC "${NX_LIBRARIES}")
 
   nx_generate_nacp (duckstation.nacp
-    NAME    "duckstation"
+    NAME    "DuckStation-NX Preview"
     AUTHOR  "Stenzek, RSDuck (port)"
-    VERSION "1.0.0-c6o2h1"
+    VERSION "1.1.0-nx-dev1"
   )
 
   # Create folder early otherwise the CMake script complains

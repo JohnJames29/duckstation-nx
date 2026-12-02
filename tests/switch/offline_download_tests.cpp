@@ -7,6 +7,8 @@
 #include "offline_achievement_fixture.h"
 #include "core/achievements.h"
 #include "core/achievement_support.h"
+#include "core/nx_compatibility.h"
+#include "common/string_util.h"
 #include "core/offline_achievements.h"
 #include "util/http_downloader.h"
 #include "util/image.h"
@@ -19,14 +21,24 @@ bool RGBA8Image::LoadFromBuffer(const char*,const void*,size_t) { return false; 
 static bool credentials=true,network_fail=false,badge_fail=false,unsupported=false,bad_patch=false;
 static bool web_key=false,no_achievements=false,cancel_lookup=false;
 static std::vector<std::string> requests;
+static std::string manifest_source, manifest;
 static void CancelProgress(ProgressCallback* progress);
 std::string Host::GetHTTPUserAgent() { return "offline-achievement-regression"; }
 std::string Host::GetBaseStringSettingValue(const char*,const char* key,const char*)
 {
+ if(std::string(key)=="CompatibilitySource") return manifest_source;
  if(std::string(key)=="WebAPIKey") return web_key?"FixtureWebKey":"";
  return credentials ? (std::string(key)=="Token" ? "unit-test-token" : "TestUser") : "";
 }
-std::string Achievements::GetGameHash(CDImage*) { return std::string(32,'a'); }
+std::string Achievements::GetGameHash(CDImage*,std::string* executable) {
+ if(executable)*executable=std::string(64,'e');
+ return std::string(32,'a');
+}
+extern "C" unsigned char* SHA256(const unsigned char*,size_t,unsigned char*);
+std::string NXCompatibility::SHA256(std::string_view bytes) {
+ unsigned char digest[32];::SHA256(reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size(),digest);
+ return StringUtil::EncodeHex(digest,sizeof(digest));
+}
 namespace Common {
 Timer::Value Timer::GetCurrentValue() { return std::chrono::steady_clock::now().time_since_epoch().count(); }
 double Timer::ConvertValueToSeconds(Value v) { return std::chrono::duration<double>(std::chrono::steady_clock::duration(v)).count(); }
@@ -43,7 +55,8 @@ class FakeDownloader final : public HTTPDownloader {
    for(auto* r:m_pending_http_requests) {
      std::string body;
      const auto action=OfflineAchievements::Store::Parameter(r->post_data,"r");
-     if(action=="gameid") body=unsupported ? R"({"Success":true,"GameID":0})" : R"({"Success":true,"GameID":42})";
+     if(r->url=="https://fixture.invalid/profiles") body=manifest;
+     else if(action=="gameid") body=unsupported ? R"({"Success":true,"GameID":0})" : R"({"Success":true,"GameID":42})";
      else if(action=="systemgames") body=no_achievements?
        R"({"Success":true,"Response":[{"ID":42,"Title":"Pink Panther: Pinkadelic Pursuit","NumAchievements":0}]})":
        R"({"Success":true,"Response":[{"ID":16599,"Title":"Pink Panther: Pinkadelic Pursuit","NumAchievements":38}]})";
@@ -132,4 +145,45 @@ int main(int argc,char** argv)
  check(CurrentReport().entries[0].status=="Downloaded");check(downloaded.Serve("r=startsession&g=42").find("\"ID\":100")!=std::string::npos);
  network_fail=true;refresh();check(CurrentReport().entries[0].status=="Downloaded; support not rechecked");network_fail=false;
  std::cout<<"PASS "<<checks-19<<" production support-report/redaction checks: regional mismatch, official version labels, no forced mapping, offline cache, network errors, cancellation, changed entries and unlock preservation. Server/hash replies are fixtures.\n";
+ folder("compatibility-sandbox");
+ const std::string target(32,'a'), official_hash(32,'b');
+ auto& pjson=manifest;
+ pjson=R"({"schema":1,"kind":"duckstation-nx-gameplay-validated","profiles":[{"game_id":42,"target_hash":")"+target+
+ R"(","executable_sha256":")"+std::string(64,'e')+R"(","patch_sha256":")"+NXCompatibility::SHA256(definition)+
+ R"(","gameplay_evidence_sha256":")"+std::string(64,'f')+R"(","tested_core":[{"id":100,"condition":"0xH000007=1"}]}]})";
+ manifest_source="https://fixture.invalid/profiles#sha256="+NXCompatibility::SHA256(manifest);
+ check(!NXCompatibility::ParseSource("http://fixture.invalid/profiles#sha256="+std::string(64,'a')));
+ check(!NXCompatibility::ParseDatabase(R"({"kind":"draft","schema":1,"profiles":[]})"));
+ check(!NXCompatibility::ParseDatabase(R"({"kind":"fixture","schema":1,"profiles":[]})"));
+ const auto profiles=NXCompatibility::ParseDatabase(pjson); check(profiles && profiles->size()==1);
+ auto profile=profiles->at(target);
+ check(NXCompatibility::Adapt(profile,definition)->find("0xH000007=1")!=std::string::npos);
+ check(!NXCompatibility::Adapt(profile,std::string(definition)+" "));
+ profile.conditions.clear();check(!NXCompatibility::Adapt(profile,definition));
+ profile=profiles->at(target);profile.conditions.emplace(101,"0xH000001=1");check(!NXCompatibility::Adapt(profile,definition));
+ OfflineAchievements::Store source_set(Path::Combine(EmuFolders::DataRoot,"offline-achievements"));
+ check(source_set.CacheGame(official_hash,definition,&error));check(source_set.Unlock(42,100,11,&error));
+ unsupported=true;Progress single;
+ check(AchievementSupport::Refresh(&single,entry->path).find("Report saved")!=std::string::npos);
+ check(CurrentReport().entries[0].status=="Validated local profile");
+ const auto variant_dir=NXCompatibility::StoreDirectory(Path::Combine(EmuFolders::DataRoot,"offline-achievements"),target);
+ OfflineAchievements::Store variant(variant_dir);
+ check(variant.FindGame(target)==42);check(variant.GetUnlockTimes(42).empty());check(source_set.FindGame(target)==0);
+ check(variant.Unlock(42,100,22,&error));check(source_set.GetUnlockTimes(42).at(100)==11);
+ check(source_set.ReadGame(42)==definition);
+ unsupported=false;refresh();check(CurrentReport().entries[0].game_id==42);
+ check(!std::filesystem::exists(variant_dir+"/validated.txt"));check(variant.GetUnlockTimes(42).at(100)==22);
+ manifest_source.back()=manifest_source.back()=='0'?'1':'0';
+ check(AchievementSupport::Refresh(&single,{},ScanMode::DownloadProfiles).find("failed verification")!=std::string::npos);
+ manifest_source.clear();check(AchievementSupport::Refresh(&single,{},ScanMode::DownloadProfiles).find("Configure")!=std::string::npos);
+ std::cout<<"PASS compatibility fixtures: official precedence, pinned database, coverage, adapted conditions, isolated progress, revocation and invalid downloads. No production profiles.\n";
+
+ const std::string traces=R"([{"reference":{"1":[0,0,1]},"target":{"7":[0,0,1],"8":[0,1,0]},"unlock_frame":2},{"reference":{"1":[0,0,0]},"target":{"7":[0,0,0],"8":[1,1,1]},"unlock_frame":-1}])";
+ check(NXCompatibility::SuggestCondition("0xH000001=1",traces)=="0xH000007=1");
+ auto ambiguous=traces;auto at=ambiguous.find("[0,1,0]");ambiguous.replace(at,7,"[0,0,1]");
+ at=ambiguous.find("[1,1,1]");ambiguous.replace(at,7,"[0,0,0]");check(!NXCompatibility::SuggestCondition("0xH000001=1",ambiguous));
+ auto wrong=traces;at=wrong.find(":2}");check(at!=std::string::npos);wrong[at+1]='1';check(!NXCompatibility::SuggestCondition("0xH000001=1",wrong));
+ check(!NXCompatibility::SuggestCondition("I:0xH000001_0xH000002=1",traces));
+ std::cout<<"PASS direct-byte trace replay, ambiguous address rejection, negative controls and unsupported indirect conditions.\n";
+
 }

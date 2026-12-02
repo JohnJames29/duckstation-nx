@@ -14,6 +14,7 @@ public:
   void SetOutputVolume(u32 volume) override;
 
   bool Initialize(u32 latency_ms);
+  static void PlayTrophySound(bool platinum);
 
 private:
   void DestroyContextAndStream();

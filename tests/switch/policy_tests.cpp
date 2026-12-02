@@ -57,6 +57,30 @@ void orientation()
 }
 void transitions()
 {
+  for (bool handheld : {false, true}) {
+    for (unsigned count = 1; count <= 4; ++count) {
+      std::array<PhysicalConnection, 8> presence{};
+      for (unsigned i=0; i<8; ++i) {
+        CHECK(NativeIdForPlayer(i, handheld) == (handheld ? (i ? i-1 : 0x20) : i));
+        CHECK(presence[i].Observe(i<count, true) == ConnectionChange::None);
+        for (int frame=0; frame<12; ++frame)
+          CHECK(presence[i].Observe(i<count, false) == ConnectionChange::None);
+      }
+      auto& pad=presence[count-1];
+      CHECK(pad.Observe(false,false)==ConnectionChange::None);
+      CHECK(pad.Observe(true,false)==ConnectionChange::None); // single missing sample
+      CHECK(pad.Observe(false,false)==ConnectionChange::None);
+      CHECK(pad.Observe(false,false)==ConnectionChange::None);
+      CHECK(pad.Observe(false,false)==ConnectionChange::Disconnected);
+      CHECK(pad.Observe(false,false)==ConnectionChange::None);
+      CHECK(pad.Observe(true,false)==ConnectionChange::None);
+      CHECK(pad.Observe(true,false)==ConnectionChange::None);
+      CHECK(pad.Observe(true,false)==ConnectionChange::Connected);
+      CHECK(pad.Observe(true,false)==ConnectionChange::None);
+      CHECK(pad.Observe(false,true)==ConnectionChange::None); // applet/dock reassign
+      CHECK(pad.Observe(true,true)==ConnectionChange::None);
+    }
+  }
   ReleaseBarrier gate;
   CHECK(!gate.Accept({A,{}})); CHECK(!gate.Accept({0,{.7f,0,0,0}}));
   CHECK(!gate.Accept({})); CHECK(!gate.Accept({B,{}}));
