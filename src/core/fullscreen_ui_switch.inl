@@ -252,6 +252,19 @@ void DrawChrome()
     Label(138,530,26,18,"th",watermark);
     Label(36,550,140,21,"Anniversary",watermark);
   }
+  int sidebar_target = -1;
+  if (!AreAnyDialogsOpen() && !s_focus_sidebar) {
+    const auto focus = ImGui::GetCurrentContext()->NavId;
+    for (int i=0;i<5;i++) {
+      if (focus != ImGui::GetID(page_names[i])) continue;
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow))
+        sidebar_target = std::min(i+1,4);
+      else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+        sidebar_target = std::max(i-1,0);
+      break;
+    }
+  }
+  ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0,0,0,0));
   for (int i=0;i<5;i++) {
     const bool home = s_dashboard_page == DashboardPage::Home;
     const float y=(home ? 115.f : 91.f)+i*(home ? 57.f : 51.f);
@@ -263,7 +276,7 @@ void DrawChrome()
     ImGui::PushStyleColor(ImGuiCol_Button, active ? (anniversary ? UIPrimaryColor : UIBackgroundHighlightColor) : UIBackgroundColor);
     bool clicked=ImGui::Button(page_names[i],Point(sidebar_width,42)); // labels drawn below for consistent icon alignment
     ImGui::PopStyleColor();
-    if(active && s_focus_sidebar) {
+    if((active && s_focus_sidebar) || i == sidebar_target) {
       FocusDashboardItem();s_focus_sidebar=false;
     }
     if(ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight,false) ||
@@ -283,6 +296,7 @@ void DrawChrome()
     Label(76,y+7,131,22,page_names[i],text_color);
     if (clicked) DashboardPageTo(static_cast<DashboardPage>(i));
   }
+  ImGui::PopStyleColor();
 }
 
 void DrawDashboardFooter(bool home)
@@ -595,7 +609,7 @@ void DrawDashboardLibrary(bool recents)
     const int sort=std::clamp(Host::GetBaseIntSettingValue("Main","FullscreenUIGameSort",DEFAULT_LIBRARY_SORT),0,7);
     const bool reversed=Host::GetBaseBoolSettingValue("Main","FullscreenUIGameSortReverse",false);
     Label(345,126,45,17,"Sort",UIPrimaryTextColor);
-    const char* sort_name=sort==2?(reversed?"Title (Z – A)":"Title (A – Z)"):sort_names[sort];
+    const char* sort_name=sort==2?(reversed?"Title (Z - A)":"Title (A - Z)"):sort_names[sort];
     if(Control("sort",sort_name,391,120,152,34))OpenDashboardSort();
     Label(563,126,49,17,"Filter",UIPrimaryTextColor);
     if(Control("filter",s_collection.empty()?filter_names[s_filter]:s_collection.c_str(),614,120,145,34))OpenDashboardFilter();

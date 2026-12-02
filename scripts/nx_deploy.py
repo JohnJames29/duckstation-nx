@@ -21,9 +21,9 @@ def read_retry(method, path):
     for attempt in range(5):
         try:
             return method(path)
-        except (URLError, ConnectionError, TimeoutError):
+        except (URLError, ConnectionError, TimeoutError) as exc:
             if attempt == 4:
-                raise
+                raise IOError("Could not read " + path) from exc
             time.sleep(2 ** attempt)
 
 
@@ -104,9 +104,20 @@ def snapshot(api, root):
     objects = root / "objects"
     objects.mkdir(parents=True, exist_ok=True)
     manifest = {}
-    for folder in sorted(folders):
-        files = dict(inventory(api, folder))
+    for folder in sorted(folders, key=lambda name: (name == ORIGINAL, name)):
+        if folder == DEVELOPMENT:
+            continue
+        if folder == ORIGINAL:
+            # Original stays installed. Only the shared starting assets and
+            # original executable are needed for this migration.
+            files = {"duckstation.nro": next(e["size"] for e in api.ls("/switch/" + ORIGINAL)["entries"]
+                                               if e["name"] == "duckstation.nro")}
+            for directory in ("bios", "covers"):
+                files.update(inventory(api, folder, directory))
+        else:
+            files = dict(inventory(api, folder))
         print(folder, len(files), "files,", sum(files.values()), "bytes", flush=True)
+        checkpoint = root / (folder + ".json")
         entries = {}
         for rel, size in files.items():
             remote = "/switch/" + folder + "/" + rel
@@ -123,7 +134,7 @@ def snapshot(api, root):
                 part.replace(obj)
             entries[rel] = sha
         manifest[folder] = entries
-        (root / (folder + ".json")).write_text(json.dumps(entries, indent=2), encoding="utf-8")
+        checkpoint.write_text(json.dumps(entries, indent=2), encoding="utf-8")
     (root / "inventory.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
