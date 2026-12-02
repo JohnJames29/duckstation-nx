@@ -91,6 +91,7 @@ static u32 s_menu_button_index = 0;
 static u32 s_close_button_state = 0;
 static bool s_focus_reset_queued = false;
 static bool s_light_theme = false;
+static bool s_anniversary_theme = false;
 
 static LRUCache<std::string, std::shared_ptr<GPUTexture>> s_texture_cache(128, true);
 static std::shared_ptr<GPUTexture> s_placeholder_texture;
@@ -558,10 +559,20 @@ void ImGuiFullscreen::PushResetLayout()
   ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, UIPrimaryLightColor);
   ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, UIPrimaryDarkColor);
   ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_Header, UIBackgroundHighlightColor);
+  ImGui::PushStyleColor(ImGuiCol_HeaderHovered, UIPrimaryLightColor);
+  ImGui::PushStyleColor(ImGuiCol_HeaderActive, UIBackgroundHighlightColor);
+  ImGui::PushStyleColor(ImGuiCol_NavHighlight, UITextHighlightColor);
+  ImGui::PushStyleColor(ImGuiCol_PlotHistogram, UISecondaryStrongColor);
+#endif
 }
 
 void ImGuiFullscreen::PopResetLayout()
 {
+#ifdef __SWITCH__
+  ImGui::PopStyleColor(5);
+#endif
   ImGui::PopStyleColor(11);
   ImGui::PopStyleVar(12);
 }
@@ -772,6 +783,19 @@ void ImGuiFullscreen::SetFullscreenFooterText(std::span<const std::pair<const ch
   CreateFooterTextString(s_fullscreen_footer_text, items);
 }
 
+#ifdef __SWITCH__
+void ImGuiFullscreen::DrawAnniversaryStripes(ImDrawList* dl, ImVec2 pos, float height)
+{
+  const float width = height * (16.0f/60.0f);
+  for (const auto color : AnniversaryColors)
+  {
+    const float top = pos.x + 0.6f * height;
+    dl->AddQuadFilled({top, pos.y}, {top+width, pos.y}, {pos.x+width, pos.y+height}, {pos.x, pos.y+height}, color);
+    pos.x += width;
+  }
+}
+#endif
+
 void ImGuiFullscreen::DrawFullscreenFooter()
 {
   const ImGuiIO& io = ImGui::GetIO();
@@ -788,7 +812,12 @@ void ImGuiFullscreen::DrawFullscreenFooter()
   dl->AddRectFilled(ImVec2(0.0f, io.DisplaySize.y - height), io.DisplaySize, ImGui::GetColorU32(UIPrimaryColor), 0.0f);
 
   ImFont* const font = g_medium_font;
-  const float max_width = io.DisplaySize.x - padding * 2.0f;
+  const float right = io.DisplaySize.x - (s_anniversary_theme ? height * 1.75f : 0.0f);
+  const float max_width = right - padding * 2.0f;
+#ifdef __SWITCH__
+  if (s_anniversary_theme)
+    DrawAnniversaryStripes(dl, {right, io.DisplaySize.y - height}, height);
+#endif
 
   float prev_opacity = 0.0f;
   if (!s_last_fullscreen_footer_text.empty() && s_fullscreen_footer_text != s_last_fullscreen_footer_text)
@@ -809,7 +838,7 @@ void ImGuiFullscreen::DrawFullscreenFooter()
                             s_last_fullscreen_footer_text.end_ptr());
       dl->AddText(
         font, font->FontSize,
-        ImVec2(io.DisplaySize.x - padding * 2.0f - text_size.x, io.DisplaySize.y - font->FontSize - padding),
+        ImVec2(right - padding * 2.0f - text_size.x, io.DisplaySize.y - font->FontSize - padding),
         ImGui::GetColorU32(ImVec4(UIPrimaryTextColor.x, UIPrimaryTextColor.y, UIPrimaryTextColor.z, prev_opacity)),
         s_last_fullscreen_footer_text.c_str(), s_last_fullscreen_footer_text.end_ptr());
     }
@@ -825,7 +854,7 @@ void ImGuiFullscreen::DrawFullscreenFooter()
                                                  s_fullscreen_footer_text.end_ptr());
     dl->AddText(
       font, font->FontSize,
-      ImVec2(io.DisplaySize.x - padding * 2.0f - text_size.x, io.DisplaySize.y - font->FontSize - padding),
+      ImVec2(right - padding * 2.0f - text_size.x, io.DisplaySize.y - font->FontSize - padding),
       ImGui::GetColorU32(ImVec4(UIPrimaryTextColor.x, UIPrimaryTextColor.y, UIPrimaryTextColor.z, 1.0f - prev_opacity)),
       s_fullscreen_footer_text.c_str(), s_fullscreen_footer_text.end_ptr());
   }
@@ -898,7 +927,7 @@ void ImGuiFullscreen::DrawWindowTitle(const char* title)
   const ImVec2 line_end(pos.x + size.x, line_start.y);
   const float line_thickness = LayoutScale(1.0f);
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddLine(line_start, line_end, IM_COL32(255, 255, 255, 255), line_thickness);
+  dl->AddLine(line_start, line_end, ImGui::GetColorU32(UIPrimaryLineColor), line_thickness);
 }
 
 void ImGuiFullscreen::GetMenuButtonFrameBounds(float height, ImVec2* pos, ImVec2* size)
@@ -2199,7 +2228,11 @@ void ImGuiFullscreen::DrawFileSelector()
   {
     if (selected->is_file)
     {
-      s_file_selector_callback(selected->full_path);
+      // The handler may close or replace the selector. Its captures and path
+      // must outlive that dialog, as with the choice dialog below.
+      const auto callback = s_file_selector_callback;
+      const std::string path = selected->full_path;
+      callback(path);
     }
     else
     {
@@ -2209,13 +2242,15 @@ void ImGuiFullscreen::DrawFileSelector()
   }
   else if (directory_selected)
   {
-    s_file_selector_callback(s_file_selector_current_directory);
+    const auto callback = s_file_selector_callback;
+    const std::string path = s_file_selector_current_directory;
+    callback(path);
   }
   else if (!is_open)
   {
-    std::string no_path;
-    s_file_selector_callback(no_path);
+    auto callback = std::move(s_file_selector_callback);
     CloseFileSelector();
+    callback({});
   }
   else
   {
@@ -2777,10 +2812,10 @@ void ImGuiFullscreen::DrawBackgroundProgressDialogs(ImVec2& position, float spac
 
     dl->AddRectFilled(ImVec2(window_pos_x, window_pos_y),
                       ImVec2(window_pos_x + window_width, window_pos_y + window_height),
-                      IM_COL32(0x11, 0x11, 0x11, 200), LayoutScale(10.0f));
+                      ImGui::GetColorU32(UIPopupBackgroundColor), LayoutScale(10.0f));
 
     ImVec2 pos(window_pos_x + LayoutScale(10.0f), window_pos_y + LayoutScale(10.0f));
-    dl->AddText(g_medium_font, g_medium_font->FontSize, pos, IM_COL32(255, 255, 255, 255), data.message.c_str(),
+    dl->AddText(g_medium_font, g_medium_font->FontSize, pos, ImGui::GetColorU32(UIPrimaryTextColor), data.message.c_str(),
                 nullptr, 0.0f);
     pos.y += g_medium_font->FontSize + LayoutScale(10.0f);
 
@@ -2890,10 +2925,10 @@ void ImGuiFullscreen::DrawNotifications(ImVec2& position, float spacing)
   ImFont* const title_font = ImGuiFullscreen::g_large_font;
   ImFont* const text_font = ImGuiFullscreen::g_medium_font;
 
-  const u32 toast_background_color = s_light_theme ? IM_COL32(241, 241, 241, 255) : IM_COL32(0x21, 0x21, 0x21, 255);
-  const u32 toast_border_color = s_light_theme ? IM_COL32(0x88, 0x88, 0x88, 255) : IM_COL32(0x48, 0x48, 0x48, 255);
-  const u32 toast_title_color = s_light_theme ? IM_COL32(1, 1, 1, 255) : IM_COL32(0xff, 0xff, 0xff, 255);
-  const u32 toast_text_color = s_light_theme ? IM_COL32(0, 0, 0, 255) : IM_COL32(0xff, 0xff, 0xff, 255);
+  const u32 toast_background_color = ImGui::GetColorU32(UIPopupBackgroundColor);
+  const u32 toast_border_color = ImGui::GetColorU32(UIPrimaryLineColor);
+  const u32 toast_title_color = ImGui::GetColorU32(UIPrimaryTextColor);
+  const u32 toast_text_color = ImGui::GetColorU32(UISecondaryTextColor);
 
   for (u32 index = 0; index < static_cast<u32>(s_notifications.size());)
   {
@@ -3066,9 +3101,10 @@ void ImGuiFullscreen::DrawToast()
   }
 }
 
-void ImGuiFullscreen::SetTheme(bool light)
+void ImGuiFullscreen::SetTheme(bool light, bool anniversary)
 {
   s_light_theme = light;
+  s_anniversary_theme = anniversary;
 #ifdef __SWITCH__
   // Shared surface roles for every fullscreen page, dialog and notification.
   UIBackgroundColor = light ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0x202329, 0xff);

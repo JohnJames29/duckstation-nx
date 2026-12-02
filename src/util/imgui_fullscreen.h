@@ -118,7 +118,12 @@ ImRect CenterImage(const ImRect& fit_rect, const ImVec2& image_size);
 /// Initializes, setting up any state.
 bool Initialize(const char* placeholder_image_path);
 
-void SetTheme(bool light);
+void SetTheme(bool light, bool anniversary = false);
+#ifdef __SWITCH__
+inline constexpr ImU32 AnniversaryColors[] = {IM_COL32(226, 0, 48, 255), IM_COL32(255, 187, 0, 255),
+                                             IM_COL32(0, 157, 146, 255), IM_COL32(0, 100, 178, 255)};
+void DrawAnniversaryStripes(ImDrawList* dl, ImVec2 top_left, float height);
+#endif
 void SetFonts(ImFont* standard_font, ImFont* medium_font, ImFont* large_font);
 bool UpdateLayoutScale();
 

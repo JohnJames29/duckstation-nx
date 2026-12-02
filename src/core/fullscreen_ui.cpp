@@ -31,6 +31,7 @@
 #include "nx_trophies.h"
 #include "nx_compatibility.h"
 #include "nx_card_storage.h"
+#include "nx_dashboard_navigation.h"
 #include "common/switch_startup.h"
 #include <future>
 #include "util/switch_input_source.h"
@@ -90,8 +91,10 @@ public:
 
 #ifdef __SWITCH__
 static constexpr bool DEFAULT_SWAP_CONFIRM_CANCEL = true;
+static constexpr int DEFAULT_LIBRARY_SORT = 2; // Title
 #else
 static constexpr bool DEFAULT_SWAP_CONFIRM_CANCEL = false;
+static constexpr int DEFAULT_LIBRARY_SORT = 0;
 #endif
 
 const char* ConfirmKeyIcon()
@@ -626,8 +629,12 @@ enum class NXTheme { Dark, Light, Anniversary };
 static constexpr const char* s_theme_names[] = {"DuckStation Dark", "DuckStation Light", "PlayStation 30th Anniversary"};
 static NXTheme s_theme;
 static bool s_animate_symbols;
+static bool s_startup_presentation;
+static double s_startup_time;
 static bool s_nx_quick_graphics = false;
 static void DrawSwitchShell(bool home);
+static void ResetDashboardMedia();
+static bool RestoreDashboardPage();
 static void CloseNXCard();
 }
 #endif
@@ -644,7 +651,9 @@ bool FullscreenUI::Initialize()
   s_theme = static_cast<NXTheme>(std::clamp(Host::GetBaseIntSettingValue("Main", "NXTheme",
     Host::GetBaseBoolSettingValue("Main", "UseLightFullscreenUITheme", false) ? 1 : 0), 0, 2));
   s_animate_symbols = Host::GetBaseBoolSettingValue("Main", "NXAnimateSymbols", true);
-  ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark);
+  s_startup_presentation = Host::GetBaseBoolSettingValue("Main", "NXStartupPresentation", true);
+  s_startup_time = -1.0;
+  ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark, s_theme == NXTheme::Anniversary);
 #else
   ImGuiFullscreen::SetTheme(Host::GetBaseBoolSettingValue("Main", "UseLightFullscreenUITheme", false));
 #endif
@@ -717,6 +726,8 @@ void FullscreenUI::OnSystemStarted()
 
 #ifdef __SWITCH__
   CloseNXCard();
+  ResetDashboardMedia();
+  s_startup_presentation = false;
 #endif
   s_current_main_window = MainWindowType::None;
   QueueResetFocus();
@@ -837,6 +848,7 @@ void FullscreenUI::Shutdown()
 {
 #ifdef __SWITCH__
   CloseNXCard();
+  ResetDashboardMedia();
 #endif
   Achievements::ClearUIState();
   CloseSaveStateSelector();
@@ -954,6 +966,10 @@ void FullscreenUI::InvalidateCoverCache()
 
 void FullscreenUI::ReturnToPreviousWindow()
 {
+#ifdef __SWITCH__
+  if (!System::IsValid() && RestoreDashboardPage())
+    return;
+#endif
   if (System::IsValid() && s_pause_menu_was_open)
   {
     s_current_main_window = MainWindowType::PauseMenu;
@@ -3200,13 +3216,15 @@ void FullscreenUI::DrawInterfaceSettingsPage()
       if (i < 0 || i > 2) return;
       s_theme = static_cast<NXTheme>(i);
       Host::SetBaseIntSettingValue("Main", "NXTheme", i);
-      ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark);
+      ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark, s_theme == NXTheme::Anniversary);
       SetSettingsChanged(nullptr);
     });
   }
   if (DrawToggleSetting(bsi, "Decorative animations", "Slowly fade the four symbols beneath the sidebar.",
                         "Main", "NXAnimateSymbols", true))
     s_animate_symbols = bsi->GetBoolValue("Main", "NXAnimateSymbols", true);
+  DrawToggleSetting(bsi, "Startup animation", "Show the DuckStation presentation when opening the launcher.",
+                    "Main", "NXStartupPresentation", true);
 #else
   if (DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_PAINT_BRUSH, "Use Light Theme"),
                         FSUI_CSTR("Uses a light coloured theme instead of the default dark theme."), "Main",
@@ -6393,7 +6411,7 @@ void FullscreenUI::DoSaveState(s32 slot, bool global)
 
 void FullscreenUI::PopulateGameListEntryList()
 {
-  const s32 sort = Host::GetBaseIntSettingValue("Main", "FullscreenUIGameSort", 0);
+  const s32 sort = Host::GetBaseIntSettingValue("Main", "FullscreenUIGameSort", DEFAULT_LIBRARY_SORT);
   const bool reverse = Host::GetBaseBoolSettingValue("Main", "FullscreenUIGameSortReverse", false);
 
   const u32 count = GameList::GetEntryCount();
@@ -7179,7 +7197,7 @@ void FullscreenUI::DrawGameListSettingsWindow()
                        "DefaultFullscreenUIGameView", 0, view_types, std::size(view_types), true);
     DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_SORT, "Sort By"),
                        FSUI_CSTR("Determines that field that the game list will be sorted by."), "Main",
-                       "FullscreenUIGameSort", 0, sort_types, std::size(sort_types), true);
+                       "FullscreenUIGameSort", DEFAULT_LIBRARY_SORT, sort_types, std::size(sort_types), true);
     DrawToggleSetting(
       bsi, FSUI_ICONSTR(ICON_FA_SORT_ALPHA_DOWN, "Sort Reversed"),
       FSUI_CSTR("Reverses the game list sort order from the default (usually ascending to descending)."), "Main",
