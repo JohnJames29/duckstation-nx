@@ -138,19 +138,19 @@ void DrawTrophyCollection()
   }
 
   // Compact source selector pills aligned cleanly in header space
-  if (Control("local", "Local", 538, 17, 92, 30, s_trophy_local && !s_trophy_unofficial, true, true, 14.0f, 7.0f))
+  if (Control("local", "Local", 492, 17, 88, 30, s_trophy_local && !s_trophy_unofficial, true, true, 14.0f, 7.0f))
   {
     s_trophy_local = true; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("account", "Account", 638, 17, 106, 30, !s_trophy_local, !account.empty(), true, 14.0f, 7.0f))
+  if (Control("account", "Account", 588, 17, 102, 30, !s_trophy_local, !account.empty(), true, 14.0f, 7.0f))
   {
     s_trophy_local = false; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("variants", "Unofficial", 752, 17, 112, 30, s_trophy_unofficial, true, true, 14.0f, 7.0f))
+  if (Control("variants", "Unofficial", 698, 17, 108, 30, s_trophy_unofficial, true, true, 14.0f, 7.0f))
   {
     s_trophy_unofficial = true; s_trophy_local = true; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("ra-configuration", ICON_FA_COG "  Setup", 872, 17, 104, 30, false, true, true, 14.0f, 7.0f))
+  if (Control("ra-configuration", ICON_FA_COG "  Setup", 814, 17, 96, 30, false, true, true, 14.0f, 7.0f))
   {
     SwitchToSettings();
     s_settings_page = SettingsPage::Achievements;
@@ -254,14 +254,19 @@ void DrawTrophyCollection()
         const std::string title_txt = t.earned ? t.title : "Hidden trophy";
         const std::string desc_txt = t.earned ? t.description : "Earn this achievement to reveal its details.";
         rdl->PushClipRect(p + Point(112, 6), p + ImVec2(row_w - LayoutScale(140), row_h - LayoutScale(6)), true);
-        rdl->AddText(g_large_font, LayoutScale(18), p + Point(112, 11), Ink(t.earned ? UIPrimaryTextColor : UIDisabledColor), title_txt.c_str());
-        rdl->AddText(g_medium_font, LayoutScale(14), p + Point(112, 36), Ink(UIDisabledColor), desc_txt.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(18.5f),
+                     ImVec2(std::floor(p.x + LayoutScale(112) + 0.5f), std::floor(p.y + LayoutScale(11) + 0.5f)),
+                     Ink(t.earned ? UIPrimaryTextColor : UIDisabledColor), title_txt.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(14.5f),
+                     ImVec2(std::floor(p.x + LayoutScale(112) + 0.5f), std::floor(p.y + LayoutScale(36) + 0.5f)),
+                     Ink(UIDisabledColor), desc_txt.c_str());
         rdl->PopClipRect();
 
         const std::string pts = fmt::format("{}   |   {} pts", NXTrophies::Names[static_cast<u8>(tier)], t.points);
-        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(14), FLT_MAX, 0.0f, pts.c_str());
-        rdl->AddText(g_medium_font, LayoutScale(14),
-                     ImVec2(p.x + row_w - ps.x - LayoutScale(18), p.y + (row_h - ps.y) * 0.5f),
+        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(14.5f), FLT_MAX, 0.0f, pts.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(14.5f),
+                     ImVec2(std::floor(p.x + row_w - ps.x - LayoutScale(18) + 0.5f),
+                            std::floor(p.y + (row_h - ps.y) * 0.5f + 0.5f)),
                      Ink(t.earned ? UIPrimaryTextColor : UIDisabledColor), pts.c_str());
 
         if (clicked)
@@ -363,19 +368,26 @@ void DrawTrophyCollection()
 
         // Title + [PS1] badge
         rdl->PushClipRect(p + Point(104, 6), p + Point(505, 40), true);
-        rdl->AddText(g_large_font, LayoutScale(19), p + Point(104, 12), Ink(UIPrimaryTextColor), g.title.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(19.0f),
+                     ImVec2(std::floor(p.x + LayoutScale(104) + 0.5f), std::floor(p.y + LayoutScale(11) + 0.5f)),
+                     Ink(UIPrimaryTextColor), g.title.c_str());
         rdl->PopClipRect();
 
         const ImVec2 ba = p + Point(104, 41);
-        const ImVec2 bb = p + Point(144, 60);
+        const ImVec2 bb = p + Point(148, 61);
         rdl->AddRectFilled(ba, bb, Ink(UIPrimaryDarkColor), LayoutScale(4));
         rdl->AddRect(ba, bb, Ink(UIPrimaryLineColor), LayoutScale(4));
-        rdl->AddText(g_medium_font, LayoutScale(12), p + Point(112, 44), Ink(UIDisabledColor), "PS1");
+        const ImVec2 ps1_sz = g_medium_font->CalcTextSizeA(LayoutScale(13.5f), FLT_MAX, 0.0f, "PS1");
+        rdl->AddText(g_medium_font, LayoutScale(13.5f),
+                     ImVec2(std::floor((ba.x + bb.x - ps1_sz.x) * 0.5f + 0.5f),
+                            std::floor((ba.y + bb.y - ps1_sz.y) * 0.5f + 0.5f)),
+                     Ink(UIDisabledColor), "PS1");
 
         // Percentage & sleek progress bar
         const std::string pct_str = g.required ? fmt::format("{:.0f}%", pct) : "N/A";
-        const ImVec2 ps = g_large_font->CalcTextSizeA(LayoutScale(17), FLT_MAX, 0.0f, pct_str.c_str());
-        rdl->AddText(g_large_font, LayoutScale(17), ImVec2(p.x + LayoutScale(650) - ps.x, p.y + LayoutScale(16)),
+        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(17.0f), FLT_MAX, 0.0f, pct_str.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(17.0f),
+                     ImVec2(std::floor(p.x + LayoutScale(650) - ps.x + 0.5f), std::floor(p.y + LayoutScale(15) + 0.5f)),
                      Ink(UIPrimaryTextColor), pct_str.c_str());
         const ImVec2 bar_a = p + Point(522, 44);
         const ImVec2 bar_b = p + Point(650, 50);
@@ -394,7 +406,8 @@ void DrawTrophyCollection()
           const int idx = 3 - k;
           const float tx = 702.0f + k * 80.0f;
           DrawTrophyEmblem(rdl, p + Point(tx, 37), 22.0f, tier_order[k], tc[idx] == 0);
-          rdl->AddText(g_large_font, LayoutScale(17), p + Point(tx + 17, 27),
+          rdl->AddText(g_medium_font, LayoutScale(17.0f),
+                       ImVec2(std::floor(p.x + LayoutScale(tx + 17) + 0.5f), std::floor(p.y + LayoutScale(26) + 0.5f)),
                        Ink(tc[idx] ? UIPrimaryTextColor : UIDisabledColor), fmt::format("{}", tc[idx]).c_str());
         }
 

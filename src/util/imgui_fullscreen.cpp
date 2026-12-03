@@ -135,6 +135,7 @@ static ImAnimatedVec2 s_menu_button_frame_max_animated;
 static bool s_had_hovered_menu_item = false;
 static bool s_has_hovered_menu_item = false;
 static bool s_rendered_menu_item_border = false;
+static ImGuiID s_hovered_menu_window_id = 0;
 
 namespace {
 struct FileSelectorItem
@@ -532,6 +533,8 @@ void ImGuiFullscreen::EndLayout()
 
   s_rendered_menu_item_border = false;
   s_had_hovered_menu_item = std::exchange(s_has_hovered_menu_item, false);
+  if (!s_had_hovered_menu_item)
+    s_hovered_menu_window_id = 0;
 }
 
 void ImGuiFullscreen::PushResetLayout()
@@ -862,7 +865,8 @@ void ImGuiFullscreen::DrawFullscreenFooter()
 
 void ImGuiFullscreen::PrerenderMenuButtonBorder()
 {
-  if (!s_had_hovered_menu_item || s_rendered_menu_item_border)
+  if (!s_had_hovered_menu_item || s_rendered_menu_item_border ||
+      s_hovered_menu_window_id != ImGui::GetCurrentWindow()->ID)
     return;
 
   // updating might finish the animation
@@ -1028,9 +1032,11 @@ void ImGuiFullscreen::DrawMenuButtonFrame(const ImVec2& p_min, const ImVec2& p_m
   ImVec2 frame_max = p_max;
 
   const ImGuiIO& io = ImGui::GetIO();
+  const ImGuiID current_window_id = ImGui::GetCurrentWindow()->ID;
+  const bool switched_window = (s_hovered_menu_window_id != current_window_id);
   if (io.NavVisible)
   {
-    if (!s_had_hovered_menu_item || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)
+    if (!s_had_hovered_menu_item || switched_window || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)
     {
       s_menu_button_frame_min_animated.Reset(frame_min);
       s_menu_button_frame_max_animated.Reset(frame_max);
@@ -1056,7 +1062,8 @@ void ImGuiFullscreen::DrawMenuButtonFrame(const ImVec2& p_min, const ImVec2& p_m
     }
   }
 
-  if (!s_rendered_menu_item_border)
+  s_hovered_menu_window_id = current_window_id;
+  if (!s_rendered_menu_item_border || switched_window)
   {
     s_rendered_menu_item_border = true;
     ImGui::RenderFrame(frame_min, frame_max, fill_col, border, rounding);
@@ -1152,7 +1159,17 @@ bool ImGuiFullscreen::ActiveButton(const char* title, bool is_active, bool enabl
   {
     ImVec2 pos, size;
     GetMenuButtonFrameBounds(height, &pos, &size);
+#ifdef __SWITCH__
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(pos, pos + size, ImGui::GetColorU32(ModAlpha(UISecondaryWeakColor, 0.42f)), LayoutScale(8.0f));
+    dl->AddRectFilled(ImVec2(pos.x + LayoutScale(2.0f), pos.y + LayoutScale(6.0f)),
+                      ImVec2(pos.x + LayoutScale(6.0f), pos.y + size.y - LayoutScale(6.0f)),
+                      ImGui::GetColorU32(UISecondaryStrongColor), LayoutScale(2.0f));
+    dl->AddRect(pos, pos + size, ImGui::GetColorU32(ModAlpha(UISecondaryStrongColor, 0.65f)), LayoutScale(8.0f), 0,
+                LayoutScale(1.0f));
+#else
     ImGui::RenderFrame(pos, pos + size, ImGui::GetColorU32(UIPrimaryColor), false);
+#endif
   }
 
   ImRect bb;
@@ -1694,13 +1711,23 @@ bool ImGuiFullscreen::MenuButtonWithValue(const char* title, const char* summary
     return false;
 
 #ifdef __SWITCH__
-  const ImVec2 value_size(font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, value));
+  ImFont* pill_font = g_medium_font ? g_medium_font : font;
+  float pill_font_size = LayoutScale(17.5f);
+  const float max_pill_w = (bb.Max.x - bb.Min.x) * 0.56f;
   const float pill_pad_x = LayoutScale(14.0f);
-  const float pill_pad_y = LayoutScale(5.0f);
-  const float pill_w = std::min(value_size.x + pill_pad_x * 2.0f, (bb.Max.x - bb.Min.x) * 0.48f);
-  const float pill_h = font->FontSize + pill_pad_y * 2.0f;
-  const float pill_y = bb.Min.y + ((bb.Max.y - bb.Min.y) - pill_h) * 0.5f;
-  const ImRect pill_bb(ImVec2(bb.Max.x - pill_w, pill_y), ImVec2(bb.Max.x, pill_y + pill_h));
+  const float pill_pad_y = LayoutScale(6.0f);
+  ImVec2 value_size(pill_font->CalcTextSizeA(pill_font_size, FLT_MAX, 0.0f, value));
+  const float max_text_w = std::max(LayoutScale(40.0f), max_pill_w - pill_pad_x * 2.0f);
+  if (value_size.x > max_text_w && value_size.x > 0.0f)
+  {
+    pill_font_size = std::max(LayoutScale(13.0f), pill_font_size * (max_text_w / value_size.x));
+    value_size = pill_font->CalcTextSizeA(pill_font_size, FLT_MAX, 0.0f, value);
+  }
+  const float pill_w = std::min(value_size.x + pill_pad_x * 2.0f, max_pill_w);
+  const float pill_h = std::max(font->FontSize + LayoutScale(8.0f), pill_font_size + pill_pad_y * 2.0f);
+  const float pill_y = std::floor(bb.Min.y + ((bb.Max.y - bb.Min.y) - pill_h) * 0.5f + 0.5f);
+  const ImRect pill_bb(ImVec2(std::floor(bb.Max.x - pill_w + 0.5f), pill_y),
+                       ImVec2(std::floor(bb.Max.x + 0.5f), pill_y + pill_h));
   const float midpoint = bb.Min.y + font->FontSize + LayoutScale(4.0f);
   const float text_end = pill_bb.Min.x - LayoutScale(14.0f);
 #else
@@ -1721,9 +1748,14 @@ bool ImGuiFullscreen::MenuButtonWithValue(const char* title, const char* summary
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(pill_bb.Min, pill_bb.Max, ImGui::GetColorU32(UIPrimaryDarkColor), LayoutScale(6.0f));
     dl->AddRect(pill_bb.Min, pill_bb.Max, ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(6.0f));
-    const ImRect value_inner(ImVec2(pill_bb.Min.x + pill_pad_x, pill_bb.Min.y),
-                             ImVec2(pill_bb.Max.x - pill_pad_x, pill_bb.Max.y));
-    ImGui::RenderTextClipped(value_inner.Min, value_inner.Max, value, nullptr, nullptr, ImVec2(0.5f, 0.5f), &value_inner);
+    const ImRect value_inner(ImVec2(pill_bb.Min.x + pill_pad_x * 0.65f, pill_bb.Min.y),
+                             ImVec2(pill_bb.Max.x - pill_pad_x * 0.65f, pill_bb.Max.y));
+    const float tx = std::floor(std::max(value_inner.Min.x, pill_bb.Min.x + (pill_w - value_size.x) * 0.5f) + 0.5f);
+    const float ty = std::floor(pill_bb.Min.y + (pill_h - value_size.y) * 0.5f + 0.5f);
+    dl->PushClipRect(value_inner.Min, value_inner.Max, true);
+    dl->AddText(pill_font, pill_font_size, ImVec2(tx, ty),
+                ImGui::GetColorU32(enabled ? UIPrimaryTextColor : UIDisabledColor), value);
+    dl->PopClipRect();
   }
 #else
   ImGui::RenderTextClipped(bb.Min, bb.Max, value, nullptr, nullptr, ImVec2(1.0f, 0.5f), &bb);
@@ -2358,13 +2390,28 @@ void ImGuiFullscreen::DrawChoiceDialog()
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.0f));
+#endif
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                       LayoutScale(LAYOUT_MENU_BUTTON_X_PADDING, LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
   ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBg, UIPrimaryDarkColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIPrimaryColor);
-
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f)
+                                                                 : ImVec4(0.03f, 0.05f, 0.10f, 0.56f));
+  const float width = LayoutScale(640.0f);
+  const float title_height =
+    g_large_font->FontSize + ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f;
+  const float height =
+    std::min(LayoutScale(520.0f),
+             title_height + LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY + (LAYOUT_MENU_BUTTON_Y_PADDING * 2.0f)) *
+                              static_cast<float>(s_choice_dialog_options.size()));
+#else
   const float width = LayoutScale(600.0f);
   const float title_height =
     g_large_font->FontSize + ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f;
@@ -2372,6 +2419,7 @@ void ImGuiFullscreen::DrawChoiceDialog()
     std::min(LayoutScale(480.0f),
              title_height + LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY + (LAYOUT_MENU_BUTTON_Y_PADDING * 2.0f)) *
                               static_cast<float>(s_choice_dialog_options.size()));
+#endif
   ImGui::SetNextWindowSize(ImVec2(width, height));
   ImGui::SetNextWindowPos((ImGui::GetIO().DisplaySize - LayoutScale(0.0f, LAYOUT_FOOTER_HEIGHT)) * 0.5f,
                           ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -2435,6 +2483,10 @@ void ImGuiFullscreen::DrawChoiceDialog()
 
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar(3);
+#ifdef __SWITCH__
+  ImGui::PopStyleColor(3);
+  ImGui::PopStyleVar(1);
+#endif
   ImGui::PopFont();
 
   if (choice >= 0)
@@ -3163,10 +3215,10 @@ void ImGuiFullscreen::SetTheme(bool light, bool anniversary)
   UIBackgroundColor = light ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0x0e1322, 0xff);
   UIBackgroundTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
   UIBackgroundLineColor = light ? HEX_TO_IMVEC4(0xc8cdd4, 0xff) : HEX_TO_IMVEC4(0x25304b, 0xff);
-  UIBackgroundHighlightColor = light ? HEX_TO_IMVEC4(0xc5defa, 0xff) : HEX_TO_IMVEC4(0x295be8, 0xff);
-  UIPopupBackgroundColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xfa) : HEX_TO_IMVEC4(0x151c2f, 0xfa);
+  UIBackgroundHighlightColor = light ? HEX_TO_IMVEC4(0xb4d3fa, 0xff) : HEX_TO_IMVEC4(0x295be8, 0xff);
+  UIPopupBackgroundColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x151c2f, 0xff);
   UIPrimaryColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x151c2f, 0xff);
-  UIPrimaryLightColor = light ? HEX_TO_IMVEC4(0xbad7f5, 0xff) : HEX_TO_IMVEC4(0x23335a, 0xff);
+  UIPrimaryLightColor = light ? HEX_TO_IMVEC4(0xa8ccf7, 0xff) : HEX_TO_IMVEC4(0x23335a, 0xff);
   UIPrimaryDarkColor = light ? HEX_TO_IMVEC4(0xe4e7ed, 0xff) : HEX_TO_IMVEC4(0x0b101d, 0xff);
   UIPrimaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
   UIDisabledColor = light ? HEX_TO_IMVEC4(0x626a75, 0xff) : HEX_TO_IMVEC4(0x92a1c0, 0xff);
@@ -3174,7 +3226,7 @@ void ImGuiFullscreen::SetTheme(bool light, bool anniversary)
   UIPrimaryLineColor = light ? HEX_TO_IMVEC4(0xc9cdd4, 0xff) : HEX_TO_IMVEC4(0x2c3959, 0xff);
   UISecondaryColor = light ? HEX_TO_IMVEC4(0xe7eaf0, 0xff) : HEX_TO_IMVEC4(0x1e2740, 0xff);
   UISecondaryStrongColor = light ? HEX_TO_IMVEC4(0x2777d9, 0xff) : HEX_TO_IMVEC4(0x2f6bff, 0xff);
-  UISecondaryWeakColor = light ? HEX_TO_IMVEC4(0xd5e7fb, 0xff) : HEX_TO_IMVEC4(0x192a56, 0xff);
+  UISecondaryWeakColor = light ? HEX_TO_IMVEC4(0xcfe3fc, 0xff) : HEX_TO_IMVEC4(0x192a56, 0xff);
   UISecondaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
   return;
 #endif

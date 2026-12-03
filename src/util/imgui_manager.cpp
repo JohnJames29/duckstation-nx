@@ -546,6 +546,11 @@ ImFont* ImGuiManager::AddTextFont(float size)
   };
 
   ImFontConfig cfg;
+#ifdef __SWITCH__
+  cfg.PixelSnapH = true;
+  cfg.OversampleH = 2;
+  cfg.OversampleV = 2;
+#endif
   cfg.FontDataOwnedByAtlas = false;
   return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(s_standard_font_data.data(),
                                                     static_cast<int>(s_standard_font_data.size()), size, &cfg,
@@ -555,6 +560,11 @@ ImFont* ImGuiManager::AddTextFont(float size)
 ImFont* ImGuiManager::AddFixedFont(float size)
 {
   ImFontConfig cfg;
+#ifdef __SWITCH__
+  cfg.PixelSnapH = true;
+  cfg.OversampleH = 2;
+  cfg.OversampleV = 2;
+#endif
   cfg.FontDataOwnedByAtlas = false;
   return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(s_fixed_font_data.data(),
                                                     static_cast<int>(s_fixed_font_data.size()), size, &cfg, nullptr);
@@ -593,7 +603,13 @@ bool ImGuiManager::AddIconFonts(float size)
     cfg.FontDataOwnedByAtlas = false;
 
     if (!ImGui::GetIO().Fonts->AddFontFromMemoryTTF(
-          s_icon_fa_font_data.data(), static_cast<int>(s_icon_fa_font_data.size()), size * 0.75f, &cfg, range_fa))
+          s_icon_fa_font_data.data(), static_cast<int>(s_icon_fa_font_data.size()),
+#ifdef __SWITCH__
+          size * 0.85f,
+#else
+          size * 0.75f,
+#endif
+          &cfg, range_fa))
     {
       return false;
     }

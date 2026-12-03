@@ -640,6 +640,7 @@ static void CloseNXCard();
 static void DrawGameListSettingsContent();
 static void DrawSwitchSymbol(ImDrawList* dl, int shape, float x, float y, float r, ImU32 col, float stroke);
 static void DrawSwitchControllersBar(ImDrawList* dl, float start_x);
+static float MeasureSwitchButtonHint(const char* key, const char* label);
 static float DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* key, const char* label);
 static void DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float rounding, bool focused);
 }
@@ -5462,8 +5463,8 @@ void FullscreenUI::DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const I
       dl->AddRectFilled(ImVec2(a.x + LayoutScale(2), a.y + LayoutScale(2) + j * h),
                         ImVec2(a.x + LayoutScale(7), a.y + LayoutScale(2) + (j + 1) * h),
                         ImGuiFullscreen::AnniversaryColors[j]);
-    if (focused)
-      dl->AddRect(a, b, ImGui::GetColorU32(UITextHighlightColor), LayoutScale(rounding), 0, LayoutScale(2.0f));
+    dl->AddRect(a, b, ImGui::GetColorU32(focused ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(rounding), 0,
+                LayoutScale(focused ? 2.0f : 1.0f));
     return;
   }
   const ImU32 left_col = s_theme == NXTheme::Light ? IM_COL32(33, 104, 204, 255) : IM_COL32(41, 92, 232, 255);
@@ -5477,64 +5478,118 @@ void FullscreenUI::DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const I
 
 void FullscreenUI::DrawSwitchControllersBar(ImDrawList* dl, float start_x)
 {
-  const auto pt = [](float px, float py) { return ImGuiFullscreen::LayoutScale(px, py); };
+  const auto px = [](float v) { return std::floor(LayoutScale(v) + 0.5f); };
+  const auto pt = [&px](float x, float y) { return ImVec2(px(x), px(y)); };
   const ImU32 color = ImGui::GetColorU32(UIBackgroundTextColor);
-  const ImU32 bg = ImGui::GetColorU32(UIBackgroundColor);
+  const ImU32 subtle = ImGui::GetColorU32(UIDisabledColor);
+  const ImU32 line = ImGui::GetColorU32(UIBackgroundLineColor);
+  const float stroke = std::max(1.5f, LayoutScale(1.8f));
+  const float cy = 690.5f;
+  ImFont* const num_font = g_medium_font ? g_medium_font : g_large_font;
+  const float num_px = LayoutScale(16.0f);
+
   float x = start_x;
   for (u32 p = 0; p < SwitchInputSource::NUM_CONTROLLERS; p++)
   {
     const u32 style = SwitchInputSource::PhysicalStyle(p);
-    if (!style) continue;
+    if (!style)
+      continue;
+
     if (x > start_x)
-      dl->AddLine(pt(x - 13, 675), pt(x - 13, 698), ImGui::GetColorU32(UIBackgroundLineColor));
+      dl->AddLine(pt(x - 12.0f, cy - 13.0f), pt(x - 12.0f, cy + 13.0f), line, std::max(1.0f, LayoutScale(1.2f)));
+
+    float icon_w = 0.0f;
     if (style & HidNpadStyleTag_NpadHandheld)
-      dl->AddText(g_large_font, LayoutScale(30), pt(x, 671), color, ICON_PF_NINTENDO_SWITCH);
+    {
+      icon_w = 44.0f;
+      dl->AddRect(pt(x, cy - 11.0f), pt(x + icon_w, cy + 11.0f), color, LayoutScale(4.5f), 0, stroke);
+      dl->AddLine(pt(x + 9.5f, cy - 10.5f), pt(x + 9.5f, cy + 10.5f), color, std::max(1.0f, LayoutScale(1.2f)));
+      dl->AddLine(pt(x + 34.5f, cy - 10.5f), pt(x + 34.5f, cy + 10.5f), color, std::max(1.0f, LayoutScale(1.2f)));
+      dl->AddRect(pt(x + 12.5f, cy - 8.0f), pt(x + 31.5f, cy + 8.0f), subtle, LayoutScale(1.5f), 0, std::max(1.0f, LayoutScale(1.1f)));
+      dl->AddCircleFilled(pt(x + 4.8f, cy - 4.0f), LayoutScale(2.0f), color, 12);
+      dl->AddCircleFilled(pt(x + 39.2f, cy + 3.5f), LayoutScale(2.0f), color, 12);
+    }
     else if (style & HidNpadStyleTag_NpadJoyDual)
     {
+      icon_w = 28.0f;
       for (int j = 0; j < 2; j++)
       {
-        const float a = x + j * 14;
-        dl->AddRect(pt(a, 676), pt(a + 10, 698), color, LayoutScale(4), 0, LayoutScale(1.5f));
-        dl->AddCircle(pt(a + 5, j == 0 ? 682.0f : 691.0f), LayoutScale(2), color, 8);
-        dl->AddCircleFilled(pt(a + 5, j == 0 ? 691.0f : 682.0f), LayoutScale(1.4f), color, 8);
+        const float jx = x + j * 16.0f;
+        dl->AddRect(pt(jx, cy - 12.0f), pt(jx + 12.0f, cy + 12.0f), color, LayoutScale(4.5f), 0, stroke);
+        dl->AddCircleFilled(pt(jx + 6.0f, j == 0 ? cy - 5.0f : cy + 5.0f), LayoutScale(2.1f), color, 12);
+        dl->AddCircleFilled(pt(jx + 6.0f, j == 0 ? cy + 4.5f : cy - 4.5f), LayoutScale(1.5f), color, 10);
       }
     }
     else if (style & (HidNpadStyleTag_NpadJoyLeft | HidNpadStyleTag_NpadJoyRight))
     {
+      icon_w = 34.0f;
       const bool left = (style & HidNpadStyleTag_NpadJoyLeft) != 0;
-      dl->AddRect(pt(x, 680), pt(x + 29, 693), color, LayoutScale(5), 0, LayoutScale(1.5f));
-      dl->AddCircle(pt(x + (left ? 8.0f : 21.0f), 686.5f), LayoutScale(2.6f), color, 10);
-      const float buttons = x + (left ? 21.0f : 8.0f);
-      for (const ImVec2 offset : {ImVec2(-2, 0), ImVec2(2, 0), ImVec2(0, -2), ImVec2(0, 2)})
-        dl->AddCircleFilled(pt(buttons + offset.x, 686.5f + offset.y), LayoutScale(1), color);
+      dl->AddRect(pt(x, cy - 8.5f), pt(x + icon_w, cy + 8.5f), color, LayoutScale(5.5f), 0, stroke);
+      dl->AddCircleFilled(pt(x + (left ? 9.5f : 24.5f), cy), LayoutScale(2.5f), color, 12);
+      const float bx = x + (left ? 24.0f : 10.0f);
+      for (const ImVec2 off : {ImVec2(-2.6f, 0.0f), ImVec2(2.6f, 0.0f), ImVec2(0.0f, -2.6f), ImVec2(0.0f, 2.6f)})
+        dl->AddCircleFilled(pt(bx + off.x, cy + off.y), LayoutScale(1.15f), color, 8);
     }
     else
     {
-      dl->AddText(g_large_font, LayoutScale(33), pt(x, 670), color,
-                  (style & HidNpadStyleTag_NpadFullKey) ? ICON_PF_GAMEPAD_ALT : ICON_PF_GAMEPAD);
+      icon_w = 34.0f;
+      dl->AddRect(pt(x + 2.0f, cy - 10.0f), pt(x + 32.0f, cy + 5.5f), color, LayoutScale(6.5f), 0, stroke);
+      dl->AddRect(pt(x + 1.0f, cy - 3.5f), pt(x + 11.0f, cy + 10.5f), color, LayoutScale(4.5f), 0, stroke);
+      dl->AddRect(pt(x + 23.0f, cy - 3.5f), pt(x + 33.0f, cy + 10.5f), color, LayoutScale(4.5f), 0, stroke);
+      dl->AddRectFilled(pt(x + 4.0f, cy - 8.0f), pt(x + 30.0f, cy + 3.5f), ImGui::GetColorU32(UIBackgroundColor), LayoutScale(4.5f));
+      dl->AddLine(pt(x + 7.5f, cy - 2.5f), pt(x + 13.5f, cy - 2.5f), color, std::max(1.2f, LayoutScale(1.5f)));
+      dl->AddLine(pt(x + 10.5f, cy - 5.5f), pt(x + 10.5f, cy + 0.5f), color, std::max(1.2f, LayoutScale(1.5f)));
+      dl->AddCircleFilled(pt(x + 22.0f, cy - 4.0f), LayoutScale(1.4f), color, 8);
+      dl->AddCircleFilled(pt(x + 25.5f, cy - 1.0f), LayoutScale(1.4f), color, 8);
     }
-    dl->AddCircleFilled(pt(x + 33, 696), LayoutScale(7), color);
+
     char num[2] = {static_cast<char>('1' + p), 0};
-    dl->AddText(g_large_font, LayoutScale(11), pt(x + 29.5f, 690), bg, num);
-    x += 62;
+    const ImVec2 ns = num_font->CalcTextSizeA(num_px, FLT_MAX, 0.0f, num);
+    const float nx = px(x + icon_w + 5.0f);
+    const float ny = std::floor(pt(0.0f, cy).y - ns.y * 0.5f + 0.5f);
+    dl->AddText(num_font, num_px, ImVec2(nx, ny), subtle, num);
+    x += icon_w + 30.0f;
   }
+}
+
+float FullscreenUI::MeasureSwitchButtonHint(const char* key, const char* label)
+{
+  (void)key;
+  ImFont* const font = g_medium_font ? g_medium_font : g_large_font;
+  const ImVec2 ls = font->CalcTextSizeA(LayoutScale(16.5f), FLT_MAX, 0.0f, label);
+  return 26.0f + 9.0f + ImGuiFullscreen::LayoutUnscale(ls.x) + 24.0f;
 }
 
 float FullscreenUI::DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* key, const char* label)
 {
-  const float r = LayoutScale(10.5f);
-  const ImVec2 center = ImGuiFullscreen::LayoutScale(x + 11.0f, y + 11.0f);
-  dl->AddCircleFilled(center, r, ImGui::GetColorU32(UIBackgroundTextColor), 24);
-  const float ksize = LayoutScale(13.0f);
-  const ImVec2 ks = g_large_font->CalcTextSizeA(ksize, FLT_MAX, 0.0f, key);
-  dl->AddText(g_large_font, ksize, ImVec2(center.x - ks.x * 0.5f, center.y - ks.y * 0.5f),
-              ImGui::GetColorU32(UIBackgroundColor), key);
+  ImFont* const font = g_medium_font ? g_medium_font : g_large_font;
+  const float r = LayoutScale(13.0f);
+  const float cx = std::floor(LayoutScale(x + 13.0f) + 0.5f);
+  const float cy = std::floor(LayoutScale(y + 12.5f) + 0.5f);
+  const ImU32 fg = ImGui::GetColorU32(UIBackgroundTextColor);
+  const ImU32 bg = ImGui::GetColorU32(UIBackgroundColor);
+  dl->AddCircleFilled(ImVec2(cx, cy), r, fg, 32);
 
-  const float lsize = LayoutScale(16.0f);
-  const ImVec2 ls = g_large_font->CalcTextSizeA(lsize, FLT_MAX, 0.0f, label);
-  dl->AddText(g_large_font, lsize, ImVec2(ImGuiFullscreen::LayoutScale(x + 28.0f, 0).x, center.y - ls.y * 0.5f),
-              ImGui::GetColorU32(UIBackgroundTextColor), label);
-  return 30.0f + ImGuiFullscreen::LayoutUnscale(ls.x) + 26.0f;
+  if (std::strcmp(key, "+") == 0)
+  {
+    const float arm = std::max(4.0f, std::floor(LayoutScale(5.6f) + 0.5f));
+    const float ht = std::max(1.0f, std::floor(LayoutScale(1.45f) + 0.5f));
+    dl->AddRectFilled(ImVec2(cx - arm, cy - ht), ImVec2(cx + arm, cy + ht), bg);
+    dl->AddRectFilled(ImVec2(cx - ht, cy - arm), ImVec2(cx + ht, cy + arm), bg);
+  }
+  else
+  {
+    const float ksize = LayoutScale(16.0f);
+    const ImVec2 ks = font->CalcTextSizeA(ksize, FLT_MAX, 0.0f, key);
+    dl->AddText(font, ksize, ImVec2(std::floor(cx - ks.x * 0.5f + 0.5f), std::floor(cy - ks.y * 0.5f + 0.5f)), bg, key);
+  }
+
+  const float lsize = LayoutScale(16.5f);
+  const ImVec2 ls = font->CalcTextSizeA(lsize, FLT_MAX, 0.0f, label);
+  const float lx = std::floor(cx + r + LayoutScale(9.0f) + 0.5f);
+  const float ly = std::floor(cy - ls.y * 0.5f + 0.5f);
+  dl->AddText(font, lsize, ImVec2(lx, ly), fg, label);
+  return MeasureSwitchButtonHint(key, label);
 }
 
 void FullscreenUI::DrawPauseMenu()
@@ -5554,8 +5609,10 @@ void FullscreenUI::DrawPauseMenu()
 
   // Header
   dl->AddImage(s_app_icon_texture.get(), pt(24, 16), pt(66, 58));
-  dl->AddText(g_large_font, LayoutScale(23), pt(76, 15), ink(UIBackgroundTextColor), "DuckStation");
-  dl->AddText(g_medium_font, LayoutScale(14), pt(77, 42), ink(UIDisabledColor), "Quick Menu");
+  dl->AddText(g_large_font, LayoutScale(24), ImVec2(std::floor(pt(76, 14).x + 0.5f), std::floor(pt(76, 14).y + 0.5f)),
+              ink(UIBackgroundTextColor), "DuckStation");
+  dl->AddText(g_medium_font, LayoutScale(15), ImVec2(std::floor(pt(77, 41).x + 0.5f), std::floor(pt(77, 41).y + 0.5f)),
+              ink(UIDisabledColor), "Quick Menu");
   static constexpr ImU32 ps_colors[4] = {
     IM_COL32(72, 209, 180, 255), IM_COL32(236, 108, 134, 255),
     IM_COL32(94, 168, 255, 255), IM_COL32(208, 132, 245, 255)};
@@ -5583,28 +5640,38 @@ void FullscreenUI::DrawPauseMenu()
     dl->AddRect(ca, cb, ink(UIPrimaryLineColor), LayoutScale(8));
 
     dl->PushClipRect(pt(570, 148), pt(820, 224), true);
-    dl->AddText(g_large_font, LayoutScale(21), pt(570, 152), ink(UIBackgroundTextColor), title.c_str(), nullptr, LayoutScale(246));
+    dl->AddText(g_large_font, LayoutScale(22), ImVec2(std::floor(pt(570, 152).x + 0.5f), std::floor(pt(570, 152).y + 0.5f)),
+                ink(UIBackgroundTextColor), title.c_str(), nullptr, LayoutScale(246));
     dl->PopClipRect();
 
-    const ImVec2 ba = pt(570, 212), bb = pt(612, 233);
+    const ImVec2 ba = pt(570, 212), bb = pt(616, 234);
     dl->AddRectFilled(ba, bb, ink(UIPrimaryDarkColor), LayoutScale(5));
     dl->AddRect(ba, bb, ink(UIPrimaryLineColor), LayoutScale(5));
-    dl->AddText(g_medium_font, LayoutScale(13), pt(579, 216), ink(UIDisabledColor), "PS1");
+    const ImVec2 ps1_sz = g_medium_font->CalcTextSizeA(LayoutScale(14), FLT_MAX, 0.0f, "PS1");
+    dl->AddText(g_medium_font, LayoutScale(14),
+                ImVec2(std::floor((ba.x + bb.x - ps1_sz.x) * 0.5f + 0.5f), std::floor((ba.y + bb.y - ps1_sz.y) * 0.5f + 0.5f)),
+                ink(UIDisabledColor), "PS1");
 
     dl->AddLine(pt(444, 278), pt(780, 278), ink(UIBackgroundLineColor));
 
     const std::time_t played = (serial.empty() ? 0 : GameList::GetCachedPlayedTimeForSerial(serial)) +
                                static_cast<std::time_t>(System::GetSessionPlayedTime());
     const std::string time_str = fmt::format("{:02}:{:02}:{:02}", played / 3600, played / 60 % 60, played % 60);
-    dl->AddText(g_large_font, LayoutScale(16), pt(444, 294), ink(UIDisabledColor), ICON_FA_CLOCK "   Play Time");
-    const ImVec2 ts = g_large_font->CalcTextSizeA(LayoutScale(16), FLT_MAX, 0.0f, time_str.c_str());
-    dl->AddText(g_large_font, LayoutScale(16), ImVec2(pt(780, 294).x - ts.x, pt(294, 294).y), ink(UIBackgroundTextColor), time_str.c_str());
+    dl->AddText(g_medium_font, LayoutScale(16.5f), ImVec2(std::floor(pt(444, 294).x + 0.5f), std::floor(pt(444, 294).y + 0.5f)),
+                ink(UIDisabledColor), ICON_FA_CLOCK "   Play Time");
+    const ImVec2 ts = g_medium_font->CalcTextSizeA(LayoutScale(16.5f), FLT_MAX, 0.0f, time_str.c_str());
+    dl->AddText(g_medium_font, LayoutScale(16.5f),
+                ImVec2(std::floor(pt(780, 294).x - ts.x + 0.5f), std::floor(pt(780, 294).y + 0.5f)),
+                ink(UIBackgroundTextColor), time_str.c_str());
 
     const auto [unlocked, total] = Achievements::GetCoreAchievementSummary();
     const std::string trophy_str = total ? fmt::format("{} / {} ({:.0f}%)", unlocked, total, 100.0 * unlocked / total) : "Not loaded";
-    dl->AddText(g_large_font, LayoutScale(16), pt(444, 330), ink(UIDisabledColor), ICON_FA_TROPHY "   Trophies");
-    const ImVec2 trs = g_large_font->CalcTextSizeA(LayoutScale(16), FLT_MAX, 0.0f, trophy_str.c_str());
-    dl->AddText(g_large_font, LayoutScale(16), ImVec2(pt(780, 330).x - trs.x, pt(330, 330).y), ink(UIBackgroundTextColor), trophy_str.c_str());
+    dl->AddText(g_medium_font, LayoutScale(16.5f), ImVec2(std::floor(pt(444, 330).x + 0.5f), std::floor(pt(444, 330).y + 0.5f)),
+                ink(UIDisabledColor), ICON_FA_TROPHY "   Trophies");
+    const ImVec2 trs = g_medium_font->CalcTextSizeA(LayoutScale(16.5f), FLT_MAX, 0.0f, trophy_str.c_str());
+    dl->AddText(g_medium_font, LayoutScale(16.5f),
+                ImVec2(std::floor(pt(780, 330).x - trs.x + 0.5f), std::floor(pt(780, 330).y + 0.5f)),
+                ink(UIBackgroundTextColor), trophy_str.c_str());
   }
 
   // Left Quick Menu list
@@ -5636,13 +5703,18 @@ void FullscreenUI::DrawPauseMenu()
         DrawSwitchActivePill(wdl, p, p + ImVec2(item_w, item_h), 8.0f, true);
 
       const ImVec4 tcol = !enabled ? UIDisabledColor : ((focused && !anniversary) ? ImVec4(1, 1, 1, 1) : UIBackgroundTextColor);
-      wdl->AddText(g_large_font, LayoutScale(17), ImVec2(p.x + LayoutScale(14), p.y + LayoutScale(11)), ink(tcol), icon);
-      wdl->AddText(g_large_font, LayoutScale(17), ImVec2(p.x + LayoutScale(46), p.y + LayoutScale(11)), ink(tcol), label);
+      const float lbl_px = LayoutScale(17.5f);
+      const float lbl_y = std::floor(p.y + (item_h - lbl_px) * 0.5f + 0.5f);
+      wdl->AddText(g_medium_font, lbl_px, ImVec2(std::floor(p.x + LayoutScale(14) + 0.5f), lbl_y), ink(tcol), icon);
+      wdl->AddText(g_medium_font, lbl_px, ImVec2(std::floor(p.x + LayoutScale(46) + 0.5f), lbl_y), ink(tcol), label);
       if (badge)
       {
-        const ImVec2 bs = g_medium_font->CalcTextSizeA(LayoutScale(14), FLT_MAX, 0.0f, badge);
+        const float bpx = LayoutScale(15.0f);
+        const ImVec2 bs = g_medium_font->CalcTextSizeA(bpx, FLT_MAX, 0.0f, badge);
         const ImVec4 bcol = (focused && !anniversary) ? ImVec4(0.88f, 0.94f, 1.0f, 1.0f) : UIDisabledColor;
-        wdl->AddText(g_medium_font, LayoutScale(14), ImVec2(p.x + item_w - bs.x - LayoutScale(14), p.y + LayoutScale(12)), ink(bcol), badge);
+        wdl->AddText(g_medium_font, bpx,
+                     ImVec2(std::floor(p.x + item_w - bs.x - LayoutScale(14) + 0.5f), std::floor(p.y + (item_h - bs.y) * 0.5f + 0.5f)),
+                     ink(bcol), badge);
       }
       return pressed;
     };
@@ -5823,7 +5895,11 @@ void FullscreenUI::DrawPauseMenu()
   const bool swapped = std::strcmp(ConfirmKeyIcon(), ICON_PF_BUTTON_B) == 0;
   const char* confirm_key = swapped ? "B" : "A";
   const char* cancel_key = swapped ? "A" : "B";
-  float hx = anniversary ? 690.0f : 760.0f;
+  const float right_x = anniversary ? 1154.0f : 1252.0f;
+  const float total_w = MeasureSwitchButtonHint("Y", "Controls") + MeasureSwitchButtonHint("X", "Options") +
+                        MeasureSwitchButtonHint(cancel_key, "Back") + MeasureSwitchButtonHint(confirm_key, "Confirm") -
+                        24.0f;
+  float hx = right_x - total_w;
   hx += DrawSwitchButtonHint(dl, hx, 678.0f, "Y", "Controls");
   hx += DrawSwitchButtonHint(dl, hx, 678.0f, "X", "Options");
   hx += DrawSwitchButtonHint(dl, hx, 678.0f, cancel_key, "Back");
@@ -7446,7 +7522,10 @@ void FullscreenUI::DrawGameListSettingsWindow()
     QueueResetFocus();
   }
 
-  DrawGameListSettingsContent();
+  {
+    auto lock = Host::GetSettingsLock();
+    DrawGameListSettingsContent();
+  }
 
   EndFullscreenWindow();
 
@@ -7455,7 +7534,6 @@ void FullscreenUI::DrawGameListSettingsWindow()
 
 void FullscreenUI::DrawGameListSettingsContent()
 {
-  auto lock = Host::GetSettingsLock();
   SettingsInterface* bsi = GetEditingSettingsInterface(false);
 
   BeginMenuButtons();

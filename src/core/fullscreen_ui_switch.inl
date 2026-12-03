@@ -19,6 +19,7 @@ bool s_index_dirty = true, s_dashboard_initialized = false;
 bool s_focus_sidebar = true, s_enter_content = false;
 int s_settings_category = 0;
 bool s_focus_category = false, s_enter_settings_panel = false, s_settings_caches_ready = false;
+bool s_was_in_settings_content = false, s_reset_settings_nav = false;
 std::string s_featured_path, s_featured_serial;
 std::unique_ptr<GPUTexture> s_featured_texture;
 std::future<std::optional<ExtendedSaveStateInfo>> s_featured_read;
@@ -27,6 +28,8 @@ std::unordered_map<std::string, bool> s_resume_available;
 extern bool s_trophy_refresh;
 void DashboardPageTo(DashboardPage page)
 {
+  if (s_dashboard_page == DashboardPage::Settings && page != DashboardPage::Settings)
+    CloseNXCard();
   if (page == DashboardPage::Home)
     SwitchToLanding();
   else
@@ -38,6 +41,32 @@ void DashboardPageTo(DashboardPage page)
   s_enter_content = false;
   s_focus_category = false;
   s_enter_settings_panel = false;
+  s_was_in_settings_content = false;
+  s_index_dirty = true;
+}
+
+void SelectDashboardPageFromSidebar(DashboardPage page)
+{
+  if (s_dashboard_page == page)
+    return;
+  if (s_dashboard_page == DashboardPage::Settings)
+  {
+    s_settings_caches_ready = false;
+    CloseNXCard();
+  }
+  s_dashboard_page = page;
+  s_current_main_window = (page == DashboardPage::Home) ? MainWindowType::Landing : MainWindowType::GameList;
+  if (page == DashboardPage::Library || page == DashboardPage::Recents)
+  {
+    auto lock = Host::GetSettingsLock();
+    PopulateGameListDirectoryCache(Host::Internal::GetBaseSettingsLayer());
+  }
+  if (page == DashboardPage::Achievements) s_trophy_refresh = true;
+  s_focus_sidebar = false;
+  s_enter_content = false;
+  s_focus_category = false;
+  s_enter_settings_panel = false;
+  s_was_in_settings_content = false;
   s_index_dirty = true;
 }
 
@@ -167,14 +196,24 @@ void UpdateDashboardIndex()
 }
 
 // Coordinates are in the reference layout's 1280 x 720 handheld space.
+ImFont* SwitchFontForSize(float size)
+{
+  return (size <= 19.5f && g_medium_font) ? g_medium_font : g_large_font;
+}
 ImVec2 Point(float x, float y) { return LayoutScale(x, y); }
+ImVec2 SnapPoint(float x, float y)
+{
+  const ImVec2 p = LayoutScale(x, y);
+  return ImVec2(std::floor(p.x + 0.5f), std::floor(p.y + 0.5f));
+}
 ImU32 Ink(const ImVec4& color) { return ImGui::GetColorU32(color); }
 void Label(float x, float y, float width, float size, const char* text, ImVec4 color, bool wrap = false)
 {
   auto* dl = ImGui::GetWindowDrawList();
-  const ImVec2 p = Point(x, y);
-  dl->PushClipRect(p, Point(x + width, y + size * (wrap ? 2.55f : 1.4f)), true);
-  dl->AddText(g_large_font, LayoutScale(size), p, Ink(color), text, nullptr, wrap ? LayoutScale(width) : 0.0f);
+  const ImVec2 p = SnapPoint(x, y);
+  ImFont* const font = SwitchFontForSize(size);
+  dl->PushClipRect(p, ImVec2(p.x + LayoutScale(width), p.y + LayoutScale(size * (wrap ? 2.55f : 1.45f))), true);
+  dl->AddText(font, LayoutScale(size), p, Ink(color), text, nullptr, wrap ? LayoutScale(width) : 0.0f);
   dl->PopClipRect();
 }
 
@@ -256,13 +295,14 @@ bool Control(const char* id, const char* text, float x, float y, float w, float 
 
   const ImVec4 text_col = enabled ? ((primary && s_theme != NXTheme::Anniversary) ? ImVec4(1, 1, 1, 1) : UIPrimaryTextColor) : UIDisabledColor;
   const float px = LayoutScale(font_size);
+  ImFont* const font = SwitchFontForSize(font_size);
   if (centered)
   {
-    const float tw = g_large_font->CalcTextSizeA(px, FLT_MAX, 0.0f, text).x;
-    const float tx = a.x + std::max(LayoutScale(6), (b.x - a.x - tw) * 0.5f);
-    const float ty = a.y + ((b.y - a.y) - px) * 0.5f;
+    const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, 0.0f, text);
+    const float tx = std::floor(a.x + std::max(LayoutScale(6), (b.x - a.x - ts.x) * 0.5f) + 0.5f);
+    const float ty = std::floor(a.y + ((b.y - a.y) - ts.y) * 0.5f + 0.5f);
     dl->PushClipRect(a, b, true);
-    dl->AddText(g_large_font, px, ImVec2(tx, ty), Ink(text_col), text);
+    dl->AddText(font, px, ImVec2(tx, ty), Ink(text_col), text);
     dl->PopClipRect();
   }
   else
@@ -290,7 +330,7 @@ void DrawChrome()
 
   dl->AddImage(s_app_icon_texture.get(), Point(22, 11), Point(66, 55));
   Label(75, 11, 175, 25, "DuckStation-NX", UIBackgroundTextColor);
-  Label(76, 37, 175, 14, "PlayStation\xC2\xAE Emulator", UIDisabledColor);
+  Label(76, 37, 175, 15, "PlayStation\xC2\xAE Emulator", UIDisabledColor);
 
   if (s_dashboard_page == DashboardPage::Settings)
   {
@@ -310,12 +350,41 @@ void DrawChrome()
   if (anniversary)
     Stripes(dl, 1174, 0, 60);
 
-  constexpr float coords[][2] = {{64, 492}, {132, 540}, {64, 594}, {136, 610}};
+  dl->PushClipRect(Point(0, 390), Point(204, 658), true);
+  constexpr struct {
+    float x_base;
+    float sway_amp;
+    float y_start;
+    float rise;
+    float period;
+    float phase;
+    float radius;
+    float peak_alpha;
+  } lava[] = {
+    {52.0f,  11.0f, 654.0f, 205.0f, 11.4f, 0.00f, 20.0f, 0.110f},
+    {142.0f, 13.0f, 662.0f, 228.0f, 14.3f, 0.27f, 22.0f, 0.095f},
+    {86.0f,  10.0f, 650.0f, 182.0f, 12.7f, 0.54f, 17.5f, 0.125f},
+    {154.0f,  9.5f, 658.0f, 214.0f, 15.8f, 0.79f, 20.5f, 0.100f},
+  };
+  constexpr float static_coords[][2] = {{64, 492}, {132, 540}, {64, 594}, {136, 610}};
+  const float t_now = static_cast<float>(ImGui::GetTime());
   for (int i = 0; i < 4; i++) {
     ImVec4 color = UIBackgroundTextColor;
-    color.w = s_animate_symbols ? 0.085f + 0.035f * std::sin(static_cast<float>(ImGui::GetTime()) * (0.79f + i * 0.04f) + i * 1.7f) : 0.09f;
-    Symbol(dl, i, coords[i][0], coords[i][1], i == 2 ? 17 : 22, Ink(color), 4.5f);
+    if (s_animate_symbols) {
+      const float u = std::fmod(t_now / lava[i].period + lava[i].phase, 1.0f);
+      const float ease = u * u * (3.0f - 2.0f * u);
+      const float sx = lava[i].x_base + lava[i].sway_amp * std::sin(u * 6.2831853f * 1.5f + i * 1.3f);
+      const float sy = lava[i].y_start - lava[i].rise * ease;
+      const float fade = std::pow(std::max(0.0f, std::sin(u * 3.14159265f)), 1.35f);
+      const float rad = lava[i].radius * (0.94f + 0.06f * std::sin(u * 6.2831853f + i));
+      color.w = lava[i].peak_alpha * fade;
+      Symbol(dl, i, sx, sy, rad, Ink(color), 4.2f);
+    } else {
+      color.w = 0.09f;
+      Symbol(dl, i, static_coords[i][0], static_coords[i][1], i == 2 ? 17.0f : 22.0f, Ink(color), 4.5f);
+    }
   }
+  dl->PopClipRect();
   if (anniversary) {
     ImVec4 watermark = UIDisabledColor;
     watermark.w = 0.65f;
@@ -327,7 +396,7 @@ void DrawChrome()
 
   static std::array<ImGuiID, 5> nav_ids{};
   int sidebar_target = -1;
-  if (!AreAnyDialogsOpen() && !s_focus_sidebar) {
+  if (!AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && !s_focus_sidebar) {
     const auto focus = ImGui::GetCurrentContext()->NavId;
     for (int i = 0; i < 5; i++) {
       if (!nav_ids[i] || focus != nav_ids[i]) continue;
@@ -338,6 +407,8 @@ void DrawChrome()
       break;
     }
   }
+  if (sidebar_target >= 0)
+    SelectDashboardPageFromSidebar(static_cast<DashboardPage>(sidebar_target));
 
   ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
   for (int i = 0; i < 5; i++) {
@@ -356,11 +427,16 @@ void DrawChrome()
       FocusDashboardItem();
       s_focus_sidebar = false;
     }
-    if (ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
-        ImGui::IsKeyPressed(ImGuiKey_RightArrow, false))) {
-      if (!active) DashboardPageTo(static_cast<DashboardPage>(i));
-      s_focus_sidebar = false;
-      s_enter_content = true;
+    if (ImGui::IsItemFocused()) {
+      if (sidebar_target < 0 && !s_focus_sidebar && !AreAnyDialogsOpen() &&
+          !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && !active) {
+        SelectDashboardPageFromSidebar(static_cast<DashboardPage>(i));
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
+          ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
+        SelectDashboardPageFromSidebar(static_cast<DashboardPage>(i));
+        s_enter_content = true;
+      }
     }
     const bool focus = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
     ImGui::PopID();
@@ -372,9 +448,12 @@ void DrawChrome()
       dl->AddRect(a, b, Ink(UITextHighlightColor), LayoutScale(9), 0, LayoutScale(2));
     }
     const ImVec4 text_color = (active && !anniversary) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focus ? UIBackgroundTextColor : UIDisabledColor));
-    Label(32, y + 9, 28, 22, page_icons[i], text_color);
-    Label(68, y + 10, 124, 19, page_names[i], text_color);
-    if (clicked) DashboardPageTo(static_cast<DashboardPage>(i));
+    Label(32, y + 10, 28, 19.0f, page_icons[i], text_color);
+    Label(68, y + 11, 124, 18.5f, page_names[i], text_color);
+    if (clicked) {
+      SelectDashboardPageFromSidebar(static_cast<DashboardPage>(i));
+      s_enter_content = true;
+    }
   }
   ImGui::PopStyleColor();
 }
@@ -408,9 +487,11 @@ void DrawDashboardFooter(bool home)
   else if (settings)
     hints = {{"Y", "Reset to Default"}, {"+", "Options"}, {cancel_key, "Back"}, {confirm_key, "Confirm"}};
 
-  float hx = s_theme == NXTheme::Anniversary ? 670.0f : 748.0f;
-  if (settings && s_theme != NXTheme::Anniversary)
-    hx = 650.0f;
+  const float right_x = s_theme == NXTheme::Anniversary ? 1154.0f : 1252.0f;
+  float total_w = -24.0f;
+  for (const auto& h : hints)
+    total_w += MeasureSwitchButtonHint(h.key, h.text);
+  float hx = right_x - total_w;
   for (const auto& h : hints)
     hx += DrawSwitchButtonHint(dl, hx, 678.0f, h.key, h.text);
 }
@@ -553,18 +634,20 @@ bool CanResume(const GameList::Entry& entry)
 
 void DrawRegionBadge(ImDrawList* dl, float x, float y, const char* text, float* out_width = nullptr)
 {
-  const float fsize = LayoutScale(13.0f);
-  const ImVec2 ts = g_large_font->CalcTextSizeA(fsize, FLT_MAX, 0.0f, text);
+  ImFont* const font = g_medium_font ? g_medium_font : g_large_font;
+  const float fsize = LayoutScale(14.5f);
+  const ImVec2 ts = font->CalcTextSizeA(fsize, FLT_MAX, 0.0f, text);
   const float pad_x = LayoutScale(8.0f);
   const float bw = ts.x + pad_x * 2.0f;
-  const float bh = LayoutScale(22.0f);
-  const ImVec2 a = Point(x, y);
-  const ImVec2 b(a.x + bw, a.y + bh);
+  const float bh = LayoutScale(23.0f);
+  const ImVec2 a = SnapPoint(x, y);
+  const ImVec2 b(std::floor(a.x + bw + 0.5f), std::floor(a.y + bh + 0.5f));
   dl->AddRectFilled(a, b, Ink(UIPrimaryDarkColor), LayoutScale(5));
   dl->AddRect(a, b, Ink(UIPrimaryLineColor), LayoutScale(5));
-  dl->AddText(g_large_font, fsize, ImVec2(a.x + pad_x, a.y + (bh - ts.y) * 0.5f), Ink(UIPrimaryTextColor), text);
+  dl->AddText(font, fsize, ImVec2(std::floor(a.x + pad_x + 0.5f), std::floor(a.y + (bh - ts.y) * 0.5f + 0.5f)),
+              Ink(UIPrimaryTextColor), text);
   if (out_width)
-    *out_width = bw / LayoutScale(1.0f);
+    *out_width = (b.x - a.x) / LayoutScale(1.0f);
 }
 
 void DrawGameStatusRow(float x, float y, const GameList::Entry& entry, bool compact = false)
@@ -573,10 +656,10 @@ void DrawGameStatusRow(float x, float y, const GameList::Entry& entry, bool comp
   const auto seconds = std::max<std::time_t>(0, entry.total_played_time);
   const std::string time_str = fmt::format(ICON_FA_CLOCK "  {:02}:{:02}:{:02}",
                                            seconds / 3600, seconds / 60 % 60, seconds % 60);
-  Label(x, y + 2, 72, compact ? 14.0f : 15.0f, ICON_FA_COMPACT_DISC "  PS1", UIPrimaryTextColor);
+  Label(x, y + 2, 74, compact ? 15.0f : 16.0f, ICON_FA_COMPACT_DISC "  PS1", UIPrimaryTextColor);
   float rw = 0.0f;
-  DrawRegionBadge(dl, x + (compact ? 64.0f : 76.0f), y, Settings::GetDiscRegionName(entry.region), &rw);
-  Label(x + (compact ? 76.0f : 94.0f) + rw, y + 2, 140, compact ? 14.0f : 15.0f, time_str.c_str(), UIPrimaryTextColor);
+  DrawRegionBadge(dl, x + (compact ? 66.0f : 78.0f), y, Settings::GetDiscRegionName(entry.region), &rw);
+  Label(x + (compact ? 78.0f : 96.0f) + rw, y + 2, 140, compact ? 15.0f : 16.0f, time_str.c_str(), UIPrimaryTextColor);
 }
 
 void DrawFeaturedBackdrop(const GameList::Entry& entry)
@@ -768,10 +851,13 @@ void DrawDashboardLibrary(bool recents)
           DrawCover(e, p, p + art, 8.0f);
           if (selected)
             dl->AddRect(p, p + art, Ink(UITextHighlightColor), LayoutScale(8), 0, LayoutScale(2.8f));
-          const float fsize = LayoutScale(13.5f);
+          const float fsize = LayoutScale(14.0f);
           const float tw = g_medium_font->CalcTextSizeA(fsize, width, 0.0f, e->title.c_str()).x;
-          ImVec2 title_pos(p.x + std::max(0.0f, (width - tw) * 0.5f), p.y + LayoutScale(117));
-          dl->PushClipRect(p + ImVec2(0, LayoutScale(115)), p + ImVec2(width, LayoutScale(147)), true);
+          ImVec2 title_pos(std::floor(p.x + std::max(0.0f, (width - tw) * 0.5f) + 0.5f),
+                           std::floor(p.y + LayoutScale(116) + 0.5f));
+          const float max_title_h = std::floor(fsize * 2.0f - LayoutScale(1.0f));
+          dl->PushClipRect(ImVec2(p.x, title_pos.y - LayoutScale(1.0f)),
+                           ImVec2(p.x + width, title_pos.y + max_title_h), true);
           dl->AddText(g_medium_font, fsize, title_pos, Ink(selected ? UIPrimaryTextColor : UIDisabledColor),
                       e->title.c_str(), nullptr, width);
           dl->PopClipRect();
@@ -781,13 +867,18 @@ void DrawDashboardLibrary(bool recents)
                       LayoutScale(selected ? 2.0f : 1.0f));
           DrawCover(e, p + Point(6, 5), p + Point(52, 51), 6.0f);
           dl->PushClipRect(p + Point(64, 4), p + ImVec2(width - LayoutScale(150), h - LayoutScale(4)), true);
-          dl->AddText(g_large_font, LayoutScale(17), p + Point(64, 9), Ink(UIPrimaryTextColor), e->title.c_str());
-          dl->AddText(g_medium_font, LayoutScale(13), p + Point(64, 31), Ink(UIDisabledColor), Metadata(*e).c_str());
+          dl->AddText(g_medium_font, LayoutScale(17.5f),
+                      ImVec2(std::floor(p.x + LayoutScale(64) + 0.5f), std::floor(p.y + LayoutScale(8) + 0.5f)),
+                      Ink(UIPrimaryTextColor), e->title.c_str());
+          dl->AddText(g_medium_font, LayoutScale(14.0f),
+                      ImVec2(std::floor(p.x + LayoutScale(64) + 0.5f), std::floor(p.y + LayoutScale(31) + 0.5f)),
+                      Ink(UIDisabledColor), Metadata(*e).c_str());
           dl->PopClipRect();
           const auto seconds = std::max<std::time_t>(0, e->total_played_time);
           const std::string played = fmt::format("{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
-          const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(14), FLT_MAX, 0.0f, played.c_str());
-          dl->AddText(g_medium_font, LayoutScale(14), ImVec2(p.x + width - ps.x - LayoutScale(16), p.y + LayoutScale(20)),
+          const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(15.0f), FLT_MAX, 0.0f, played.c_str());
+          dl->AddText(g_medium_font, LayoutScale(15.0f),
+                      ImVec2(std::floor(p.x + width - ps.x - LayoutScale(16) + 0.5f), std::floor(p.y + LayoutScale(19) + 0.5f)),
                       Ink(UIDisabledColor), played.c_str());
         }
         if (clicked) HandleGameListActivate(e);
@@ -864,6 +955,13 @@ void DrawDashboardSettings(bool achievements)
 
   // Middle Category Rail (Mockup 4)
   Panel(214, 70, 224, 580, 12.0f);
+  auto SetSettingsCategory = [](int cat) {
+    if (s_settings_category == cat)
+      return;
+    if (s_settings_category == 4)
+      CloseNXCard();
+    s_settings_category = cat;
+  };
   static std::array<ImGuiID, std::size(categories)> cat_ids{};
   int cat_target = -1;
   if (!AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) &&
@@ -873,10 +971,10 @@ void DrawDashboardSettings(bool achievements)
       if (nav != cat_ids[i]) continue;
       if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
         cat_target = std::min(i + 1, static_cast<int>(std::size(categories)) - 1);
-        s_settings_category = cat_target;
+        SetSettingsCategory(cat_target);
       } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
         cat_target = std::max(i - 1, 0);
-        s_settings_category = cat_target;
+        SetSettingsCategory(cat_target);
       } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
         s_focus_sidebar = true;
         ImGui::NavMoveRequestCancel();
@@ -905,6 +1003,10 @@ void DrawDashboardSettings(bool achievements)
       FocusDashboardItem();
       s_focus_category = false;
     }
+    if (ImGui::IsItemFocused() && !s_focus_category && cat_target < 0 && !s_focus_sidebar &&
+        !AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && s_settings_category != i) {
+      SetSettingsCategory(i);
+    }
     const bool focused = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
     ImGui::PopStyleColor(3);
     ImGui::PopID();
@@ -918,10 +1020,10 @@ void DrawDashboardSettings(bool achievements)
     }
 
     const ImVec4 tcol = (active && !anniversary) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focused ? UIBackgroundTextColor : UIDisabledColor));
-    Label(244, y + 13, 28, 21, categories[i].icon, tcol);
-    Label(280, y + 14, 138, 18, categories[i].name, tcol);
+    Label(244, y + 14, 28, 19.0f, categories[i].icon, tcol);
+    Label(280, y + 14, 138, 18.0f, categories[i].name, tcol);
     if (clicked) {
-      s_settings_category = i;
+      SetSettingsCategory(i);
       s_enter_settings_panel = true;
     }
   }
@@ -932,13 +1034,15 @@ void DrawDashboardSettings(bool achievements)
   const auto& cat = categories[std::clamp(s_settings_category, 0, static_cast<int>(std::size(categories)) - 1)];
   Label(476, 86, 36, 28, cat.icon, UIPrimaryTextColor);
   Label(516, 82, 680, 24, cat.name, UIPrimaryTextColor);
-  Label(516, 111, 700, 14.5f, cat.subtitle, UIDisabledColor);
+  Label(516, 111, 700, 15.5f, cat.subtitle, UIDisabledColor);
   dl->AddLine(Point(472, 140), Point(1234, 140), Ink(UIPrimaryLineColor));
 
   static int s_prev_settings_category = -1;
   if (s_prev_settings_category != s_settings_category) {
     ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
     s_prev_settings_category = s_settings_category;
+    s_reset_settings_nav = true;
+    s_was_in_settings_content = false;
   }
 
   ImGui::SetCursorScreenPos(Point(466, 146));
@@ -946,14 +1050,22 @@ void DrawDashboardSettings(bool achievements)
   if (ImGui::BeginChild("settings-content", Point(774, 496), 0, 0)) {
     if (s_enter_settings_panel) {
       s_enter_settings_panel = false;
-      ImGui::SetWindowFocus();
-      ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
+      ImGuiWindow* win = ImGui::GetCurrentWindow();
+      ImGui::FocusWindow(win);
+      if (win->NavLastIds[0] == 0 || std::exchange(s_reset_settings_nav, false))
+        ImGui::NavInitWindow(win, true);
+      ImGuiFullscreen::ForceKeyNavEnabled();
+      s_was_in_settings_content = true;
     }
+
+    if (ImGui::IsWindowFocused())
+      s_was_in_settings_content = true;
 
     if (ImGui::IsWindowFocused() &&
         !AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) &&
         (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))) {
       s_focus_category = true;
+      s_was_in_settings_content = false;
       ImGui::NavMoveRequestCancel();
     }
 
@@ -1037,25 +1149,76 @@ void DrawSwitchShell(bool home)
     const bool skip = ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
       ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
       ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false);
-    if (elapsed < 1.15f && !skip)
+    if (elapsed < 1.90f && !skip)
     {
       ImDrawList* dl = ImGui::GetForegroundDrawList();
-      const float t = std::clamp(elapsed / 0.32f, 0.0f, 1.0f);
-      const float spread = 12.0f * (1.0f - t) * (1.0f - t);
+      const float in_t = std::clamp(elapsed / 0.45f, 0.0f, 1.0f);
+      const float ease_in = 1.0f - (1.0f - in_t) * (1.0f - in_t) * (1.0f - in_t);
+      const float out_t = std::clamp((elapsed - 1.50f) / 0.40f, 0.0f, 1.0f);
+      const float ease_out = out_t * out_t * (3.0f - 2.0f * out_t);
+      const float alpha = ease_in * (1.0f - ease_out);
+      const float rise = (1.0f - ease_in) * 14.0f;
+
       const bool dark = s_theme == NXTheme::Dark;
-      dl->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, dark ? IM_COL32(14, 19, 34, 255) : IM_COL32(240, 241, 244, 255));
-      dl->AddImage(s_app_icon_texture.get(), Point(587, 237), Point(693, 343));
-      Symbol(dl, 0, 552 - spread, 242 - spread, 12, IM_COL32(26, 154, 110, 255), 3);
-      Symbol(dl, 1, 733 + spread, 244 - spread, 12, IM_COL32(205, 58, 70, 255), 3);
-      Symbol(dl, 2, 550 - spread, 334 + spread, 11, IM_COL32(57, 112, 179, 255), 3);
-      Symbol(dl, 3, 733 + spread, 334 + spread, 11, IM_COL32(207, 112, 155, 255), 3);
-      const auto centered = [dl](const char* label, float y, float size, ImU32 color) {
+      const bool anniversary = s_theme == NXTheme::Anniversary;
+      const ImU32 bg_top = dark ? IM_COL32(10, 15, 30, 255) : IM_COL32(236, 240, 246, 255);
+      const ImU32 bg_bot = dark ? IM_COL32(18, 26, 48, 255) : IM_COL32(223, 229, 240, 255);
+      const ImVec2 disp = ImGui::GetIO().DisplaySize;
+      dl->AddRectFilledMultiColor(ImVec2(0, 0), disp, bg_top, bg_top, bg_bot, bg_bot);
+
+      // Soft layered PlayStation radial glow behind emblem (zero hard outer circle edge)
+      const ImVec2 halo_center = Point(640.0f, 272.0f);
+      for (int g = 6; g >= 1; g--)
+      {
+        const float gr = LayoutScale((72.0f + g * 34.0f) * (0.92f + 0.08f * ease_in));
+        const int ga = static_cast<int>((dark ? 9.0f : 6.0f) * alpha);
+        const ImU32 gcol = dark ? IM_COL32(47, 107, 255, ga) : IM_COL32(39, 119, 217, ga);
+        dl->AddCircleFilled(halo_center, gr, gcol, 48);
+      }
+      dl->AddCircle(halo_center, LayoutScale(74.0f + 52.0f * ease_in),
+                    dark ? IM_COL32(112, 181, 255, static_cast<int>(52 * (1.0f - in_t * 0.65f) * (1.0f - ease_out)))
+                         : IM_COL32(39, 119, 217, static_cast<int>(40 * (1.0f - in_t * 0.65f) * (1.0f - ease_out))),
+                    48, LayoutScale(1.6f));
+      if (anniversary)
+        Stripes(dl, 1174, 0, 72);
+
+      // Centered DuckStation emblem
+      const ImU32 tint = IM_COL32(255, 255, 255, static_cast<int>(255 * alpha));
+      dl->AddImage(s_app_icon_texture.get(), Point(584, 214 + rise), Point(696, 326 + rise), {0, 0}, {1, 1}, tint);
+
+      // Staggered 4-color PlayStation geometric symbols above title
+      static constexpr ImU32 sym_rgb[4][3] = {{46, 204, 152}, {235, 95, 128}, {90, 165, 255}, {210, 125, 240}};
+      for (int i = 0; i < 4; i++)
+      {
+        const float st = std::clamp((elapsed - 0.02f - i * 0.025f) / 0.28f, 0.0f, 1.0f);
+        const float se = 1.0f - (1.0f - st) * (1.0f - st);
+        const float sa = se * (1.0f - ease_out);
+        const float sx = 571.0f + i * 46.0f;
+        const float sy = 352.0f + (1.0f - se) * 10.0f;
+        const ImU32 sc = IM_COL32(sym_rgb[i][0], sym_rgb[i][1], sym_rgb[i][2], static_cast<int>(245 * sa));
+        Symbol(dl, i, sx, sy, 9.5f, sc, 2.3f);
+      }
+
+      const auto centered = [dl](ImFont* font, const char* label, float y, float size, ImU32 color) {
         const float px = LayoutScale(size);
-        const float width = g_large_font->CalcTextSizeA(px, FLT_MAX, 0, label).x;
-        dl->AddText(g_large_font, px, ImVec2(Point(640, y).x - width * 0.5f, Point(640, y).y), color, label);
+        const ImVec2 sz = font->CalcTextSizeA(px, FLT_MAX, 0, label);
+        const float tx = std::floor(Point(640, y).x - sz.x * 0.5f + 0.5f);
+        const float ty = std::floor(Point(640, y).y + 0.5f);
+        dl->AddText(font, px, ImVec2(tx, ty), color, label);
       };
-      centered("DuckStation-NX", 365, 38, dark ? IM_COL32(244, 247, 255, 255) : IM_COL32(30, 34, 40, 255));
-      centered("PlayStation\xC2\xAE Emulator", 416, 20, dark ? IM_COL32(146, 161, 192, 255) : IM_COL32(85, 90, 98, 255));
+      const ImU32 title_col = dark ? IM_COL32(244, 247, 255, static_cast<int>(255 * alpha))
+                                   : IM_COL32(24, 28, 35, static_cast<int>(255 * alpha));
+      const ImU32 sub_col = dark ? IM_COL32(158, 174, 206, static_cast<int>(255 * alpha))
+                                 : IM_COL32(85, 92, 106, static_cast<int>(255 * alpha));
+      centered(g_large_font, "DuckStation-NX", 386.0f + rise * 0.75f, 38.0f, title_col);
+
+      const float rule_w = 115.0f * ease_in;
+      dl->AddLine(Point(640.0f - rule_w, 439.0f + rise * 0.5f), Point(640.0f + rule_w, 439.0f + rise * 0.5f),
+                  dark ? IM_COL32(112, 181, 255, static_cast<int>(150 * alpha))
+                       : IM_COL32(39, 119, 217, static_cast<int>(140 * alpha)),
+                  LayoutScale(1.6f));
+
+      centered(g_medium_font ? g_medium_font : g_large_font, "PlayStation\xC2\xAE Emulator", 452.0f + rise * 0.5f, 19.0f, sub_col);
       return;
     }
     s_startup_presentation = false;
@@ -1068,13 +1231,16 @@ void DrawSwitchShell(bool home)
   }
   if (home) s_dashboard_page = DashboardPage::Home;
   else if (s_dashboard_page == DashboardPage::Home) s_dashboard_page = DashboardPage::Library;
-  const bool is_home = s_dashboard_page == DashboardPage::Home;
   if (BeginFullscreenWindow(ImVec2(0, 0), ImGui::GetIO().DisplaySize, "nx-dashboard", UIBackgroundColor, 0, 0,
      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-    ResetFocusHere();
+    if (ResetFocusHere() && s_dashboard_page == DashboardPage::Settings && s_was_in_settings_content &&
+        !AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup)) {
+      s_enter_settings_panel = true;
+    }
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, LayoutScale(8));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, UIPrimaryColor);
     DrawChrome();
+    const bool is_home = s_dashboard_page == DashboardPage::Home;
     if (s_dashboard_page == DashboardPage::Settings || s_dashboard_page == DashboardPage::Achievements) {
       DrawDashboardSettings(s_dashboard_page == DashboardPage::Achievements);
     } else {
