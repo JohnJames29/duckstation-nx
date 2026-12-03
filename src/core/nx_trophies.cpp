@@ -111,6 +111,20 @@ u32 Game::Earned(bool hardcore_only) const
   }));
 }
 
+std::array<u32, 4> Game::TierCounts() const
+{
+  std::array<u32, 4> counts{};
+  for (const auto& t : trophies) {
+    if (!t.earned) continue;
+    const Tier tier = Classify(t.points);
+    if (tier != Tier::Unranked)
+      counts[static_cast<u8>(tier)]++;
+  }
+  if (Complete())
+    counts[static_cast<u8>(Tier::Platinum)]++;
+  return counts;
+}
+
 Collection ReadCollection(std::string data_root,std::string account,bool unofficial)
 {
   const bool local=account.empty();

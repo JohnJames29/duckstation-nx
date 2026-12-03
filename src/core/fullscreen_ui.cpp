@@ -632,10 +632,16 @@ static bool s_animate_symbols;
 static bool s_startup_presentation;
 static double s_startup_time;
 static bool s_nx_quick_graphics = false;
+static int s_nx_quick_slot = 1;
 static void DrawSwitchShell(bool home);
 static void ResetDashboardMedia();
 static bool RestoreDashboardPage();
 static void CloseNXCard();
+static void DrawGameListSettingsContent();
+static void DrawSwitchSymbol(ImDrawList* dl, int shape, float x, float y, float r, ImU32 col, float stroke);
+static void DrawSwitchControllersBar(ImDrawList* dl, float start_x);
+static float DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* key, const char* label);
+static void DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float rounding, bool focused);
 }
 #endif
 
@@ -5432,6 +5438,411 @@ void FullscreenUI::DrawAdvancedSettingsPage()
   EndMenuButtons();
 }
 
+#ifdef __SWITCH__
+void FullscreenUI::DrawSwitchSymbol(ImDrawList* dl, int shape, float x, float y, float r, ImU32 col, float stroke)
+{
+  const float t = LayoutScale(stroke);
+  const auto pt = [](float px, float py) { return ImGuiFullscreen::LayoutScale(px, py); };
+  switch (shape)
+  {
+    case 0: dl->AddTriangle(pt(x, y - r), pt(x + r, y + r * 0.78f), pt(x - r, y + r * 0.78f), col, t); break;
+    case 1: dl->AddCircle(pt(x, y), LayoutScale(r), col, 32, t); break;
+    case 2: dl->AddLine(pt(x - r, y - r), pt(x + r, y + r), col, t); dl->AddLine(pt(x - r, y + r), pt(x + r, y - r), col, t); break;
+    case 3: dl->AddRect(pt(x - r, y - r), pt(x + r, y + r), col, LayoutScale(1.5f), 0, t); break;
+  }
+}
+
+void FullscreenUI::DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float rounding, bool focused)
+{
+  if (s_theme == NXTheme::Anniversary)
+  {
+    dl->AddRectFilled(a, b, ImGui::GetColorU32(UIPrimaryColor), LayoutScale(rounding));
+    const float h = (b.y - a.y - LayoutScale(4)) * 0.25f;
+    for (int j = 0; j < 4; j++)
+      dl->AddRectFilled(ImVec2(a.x + LayoutScale(2), a.y + LayoutScale(2) + j * h),
+                        ImVec2(a.x + LayoutScale(7), a.y + LayoutScale(2) + (j + 1) * h),
+                        ImGuiFullscreen::AnniversaryColors[j]);
+    if (focused)
+      dl->AddRect(a, b, ImGui::GetColorU32(UITextHighlightColor), LayoutScale(rounding), 0, LayoutScale(2.0f));
+    return;
+  }
+  const ImU32 left_col = s_theme == NXTheme::Light ? IM_COL32(33, 104, 204, 255) : IM_COL32(41, 92, 232, 255);
+  const ImU32 right_col = s_theme == NXTheme::Light ? IM_COL32(58, 136, 240, 255) : IM_COL32(72, 128, 255, 255);
+  const ImU32 glow_col = s_theme == NXTheme::Light ? IM_COL32(39, 119, 217, 45) : IM_COL32(66, 132, 255, 52);
+  const ImU32 border_col = s_theme == NXTheme::Light ? IM_COL32(20, 82, 168, 255) : IM_COL32(128, 186, 255, 255);
+  dl->AddRectFilled(a - LayoutScale(2, 2), b + LayoutScale(2, 2), glow_col, LayoutScale(rounding + 2));
+  dl->AddRectFilledMultiColor(a, b, left_col, right_col, right_col, left_col);
+  dl->AddRect(a, b, border_col, LayoutScale(rounding), 0, LayoutScale(focused ? 2.0f : 1.3f));
+}
+
+void FullscreenUI::DrawSwitchControllersBar(ImDrawList* dl, float start_x)
+{
+  const auto pt = [](float px, float py) { return ImGuiFullscreen::LayoutScale(px, py); };
+  const ImU32 color = ImGui::GetColorU32(UIBackgroundTextColor);
+  const ImU32 bg = ImGui::GetColorU32(UIBackgroundColor);
+  float x = start_x;
+  for (u32 p = 0; p < SwitchInputSource::NUM_CONTROLLERS; p++)
+  {
+    const u32 style = SwitchInputSource::PhysicalStyle(p);
+    if (!style) continue;
+    if (x > start_x)
+      dl->AddLine(pt(x - 13, 675), pt(x - 13, 698), ImGui::GetColorU32(UIBackgroundLineColor));
+    if (style & HidNpadStyleTag_NpadHandheld)
+      dl->AddText(g_large_font, LayoutScale(30), pt(x, 671), color, ICON_PF_NINTENDO_SWITCH);
+    else if (style & HidNpadStyleTag_NpadJoyDual)
+    {
+      for (int j = 0; j < 2; j++)
+      {
+        const float a = x + j * 14;
+        dl->AddRect(pt(a, 676), pt(a + 10, 698), color, LayoutScale(4), 0, LayoutScale(1.5f));
+        dl->AddCircle(pt(a + 5, j == 0 ? 682.0f : 691.0f), LayoutScale(2), color, 8);
+        dl->AddCircleFilled(pt(a + 5, j == 0 ? 691.0f : 682.0f), LayoutScale(1.4f), color, 8);
+      }
+    }
+    else if (style & (HidNpadStyleTag_NpadJoyLeft | HidNpadStyleTag_NpadJoyRight))
+    {
+      const bool left = (style & HidNpadStyleTag_NpadJoyLeft) != 0;
+      dl->AddRect(pt(x, 680), pt(x + 29, 693), color, LayoutScale(5), 0, LayoutScale(1.5f));
+      dl->AddCircle(pt(x + (left ? 8.0f : 21.0f), 686.5f), LayoutScale(2.6f), color, 10);
+      const float buttons = x + (left ? 21.0f : 8.0f);
+      for (const ImVec2 offset : {ImVec2(-2, 0), ImVec2(2, 0), ImVec2(0, -2), ImVec2(0, 2)})
+        dl->AddCircleFilled(pt(buttons + offset.x, 686.5f + offset.y), LayoutScale(1), color);
+    }
+    else
+    {
+      dl->AddText(g_large_font, LayoutScale(33), pt(x, 670), color,
+                  (style & HidNpadStyleTag_NpadFullKey) ? ICON_PF_GAMEPAD_ALT : ICON_PF_GAMEPAD);
+    }
+    dl->AddCircleFilled(pt(x + 33, 696), LayoutScale(7), color);
+    char num[2] = {static_cast<char>('1' + p), 0};
+    dl->AddText(g_large_font, LayoutScale(11), pt(x + 29.5f, 690), bg, num);
+    x += 62;
+  }
+}
+
+float FullscreenUI::DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* key, const char* label)
+{
+  const float r = LayoutScale(10.5f);
+  const ImVec2 center = ImGuiFullscreen::LayoutScale(x + 11.0f, y + 11.0f);
+  dl->AddCircleFilled(center, r, ImGui::GetColorU32(UIBackgroundTextColor), 24);
+  const float ksize = LayoutScale(13.0f);
+  const ImVec2 ks = g_large_font->CalcTextSizeA(ksize, FLT_MAX, 0.0f, key);
+  dl->AddText(g_large_font, ksize, ImVec2(center.x - ks.x * 0.5f, center.y - ks.y * 0.5f),
+              ImGui::GetColorU32(UIBackgroundColor), key);
+
+  const float lsize = LayoutScale(16.0f);
+  const ImVec2 ls = g_large_font->CalcTextSizeA(lsize, FLT_MAX, 0.0f, label);
+  dl->AddText(g_large_font, lsize, ImVec2(ImGuiFullscreen::LayoutScale(x + 28.0f, 0).x, center.y - ls.y * 0.5f),
+              ImGui::GetColorU32(UIBackgroundTextColor), label);
+  return 28.0f + ls.x / LayoutScale(1.0f) + 26.0f;
+}
+
+void FullscreenUI::DrawPauseMenu()
+{
+  const bool dark = s_theme == NXTheme::Dark;
+  const bool anniversary = s_theme == NXTheme::Anniversary;
+  const ImVec2 display_size(ImGui::GetIO().DisplaySize);
+  const auto pt = [](float x, float y) { return ImGuiFullscreen::LayoutScale(x, y); };
+  const auto ink = [](const ImVec4& c) { return ImGui::GetColorU32(c); };
+
+  ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  const ImU32 bg_left = dark ? IM_COL32(11, 16, 32, 246) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.96f));
+  const ImU32 bg_mid = dark ? IM_COL32(14, 19, 34, 195) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.76f));
+  const ImU32 bg_right = dark ? IM_COL32(14, 19, 34, 64) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.28f));
+  dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(pt(520, 0).x, display_size.y), bg_left, bg_mid, bg_mid, bg_left);
+  dl->AddRectFilledMultiColor(ImVec2(pt(520, 0).x, 0), display_size, bg_mid, bg_right, bg_right, bg_mid);
+
+  // Header
+  dl->AddImage(s_app_icon_texture.get(), pt(24, 16), pt(66, 58));
+  dl->AddText(g_large_font, LayoutScale(23), pt(76, 15), ink(UIBackgroundTextColor), "DuckStation");
+  dl->AddText(g_medium_font, LayoutScale(14), pt(77, 42), ink(UIDisabledColor), "Quick Menu");
+  static constexpr ImU32 ps_colors[4] = {
+    IM_COL32(72, 209, 180, 255), IM_COL32(236, 108, 134, 255),
+    IM_COL32(94, 168, 255, 255), IM_COL32(208, 132, 245, 255)};
+  for (int i = 0; i < 4; i++)
+    DrawSwitchSymbol(dl, i, 568.0f + i * 44.0f, 34.0f, 10.5f, ps_colors[i], 2.2f);
+  if (anniversary)
+    ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 0), LayoutScale(60));
+
+  const bool has_game = System::IsValid() && !System::GetGameSerial().empty();
+  const std::string& title = System::GetGameTitle();
+  const std::string& serial = System::GetGameSerial();
+
+  // Center-right game info card beside vertical divider
+  dl->AddLine(pt(418, 128), pt(418, 628), ink(UIBackgroundLineColor));
+  {
+    GPUTexture* const cover = GetCoverForCurrentGame();
+    const ImVec2 ca = pt(444, 148), cb = pt(554, 258);
+    dl->AddRectFilled(ca, cb, ink(UIPrimaryDarkColor), LayoutScale(8));
+    if (cover)
+    {
+      const ImRect fit = CenterImage(ImRect(ca, cb), ImVec2(static_cast<float>(cover->GetWidth()),
+                                                           static_cast<float>(cover->GetHeight())));
+      dl->AddImageRounded(cover, fit.Min, fit.Max, {0, 0}, {1, 1}, IM_COL32_WHITE, LayoutScale(8));
+    }
+    dl->AddRect(ca, cb, ink(UIPrimaryLineColor), LayoutScale(8));
+
+    dl->PushClipRect(pt(570, 148), pt(820, 224), true);
+    dl->AddText(g_large_font, LayoutScale(21), pt(570, 152), ink(UIBackgroundTextColor), title.c_str(), nullptr, LayoutScale(246));
+    dl->PopClipRect();
+
+    const ImVec2 ba = pt(570, 212), bb = pt(612, 233);
+    dl->AddRectFilled(ba, bb, ink(UIPrimaryDarkColor), LayoutScale(5));
+    dl->AddRect(ba, bb, ink(UIPrimaryLineColor), LayoutScale(5));
+    dl->AddText(g_medium_font, LayoutScale(13), pt(579, 216), ink(UIDisabledColor), "PS1");
+
+    dl->AddLine(pt(444, 278), pt(780, 278), ink(UIBackgroundLineColor));
+
+    const std::time_t played = (serial.empty() ? 0 : GameList::GetCachedPlayedTimeForSerial(serial)) +
+                               static_cast<std::time_t>(System::GetSessionPlayedTime());
+    const std::string time_str = fmt::format("{:02}:{:02}:{:02}", played / 3600, played / 60 % 60, played % 60);
+    dl->AddText(g_large_font, LayoutScale(16), pt(444, 294), ink(UIDisabledColor), ICON_FA_CLOCK "   Play Time");
+    const ImVec2 ts = g_large_font->CalcTextSizeA(LayoutScale(16), FLT_MAX, 0.0f, time_str.c_str());
+    dl->AddText(g_large_font, LayoutScale(16), ImVec2(pt(780, 294).x - ts.x, pt(294, 294).y), ink(UIBackgroundTextColor), time_str.c_str());
+
+    const auto [unlocked, total] = Achievements::GetCoreAchievementSummary();
+    const std::string trophy_str = total ? fmt::format("{} / {} ({:.0f}%)", unlocked, total, 100.0 * unlocked / total) : "Not loaded";
+    dl->AddText(g_large_font, LayoutScale(16), pt(444, 330), ink(UIDisabledColor), ICON_FA_TROPHY "   Trophies");
+    const ImVec2 trs = g_large_font->CalcTextSizeA(LayoutScale(16), FLT_MAX, 0.0f, trophy_str.c_str());
+    dl->AddText(g_large_font, LayoutScale(16), ImVec2(pt(780, 330).x - trs.x, pt(330, 330).y), ink(UIBackgroundTextColor), trophy_str.c_str());
+  }
+
+  // Left Quick Menu list
+  if (BeginFullscreenWindow(pt(24, 118), pt(382, 526), "pause_menu", ImVec4(0, 0, 0, 0), 0.0f, 8.0f,
+                            ImGuiWindowFlags_NoBackground))
+  {
+    const bool just_focused = ResetFocusHere();
+    auto* wdl = ImGui::GetWindowDrawList();
+    const float item_w = LayoutScale(362);
+    const float item_h = LayoutScale(40);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(4)));
+
+    auto qbtn = [&](const char* icon, const char* label, const char* badge = nullptr, bool enabled = true, bool default_focus = false) -> bool {
+      ImGui::BeginDisabled(!enabled);
+      ImGui::PushID(label);
+      const ImVec2 p = ImGui::GetCursorScreenPos();
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
+      const bool pressed = ImGui::Button("##qitem", ImVec2(item_w, item_h));
+      if (just_focused && default_focus)
+        ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+      const bool focused = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+      ImGui::PopStyleColor(3);
+      ImGui::PopID();
+      ImGui::EndDisabled();
+
+      if (focused && enabled)
+        DrawSwitchActivePill(wdl, p, p + ImVec2(item_w, item_h), 8.0f, true);
+
+      const ImVec4 tcol = !enabled ? UIDisabledColor : ((focused && !anniversary) ? ImVec4(1, 1, 1, 1) : UIBackgroundTextColor);
+      wdl->AddText(g_large_font, LayoutScale(17), ImVec2(p.x + LayoutScale(14), p.y + LayoutScale(11)), ink(tcol), icon);
+      wdl->AddText(g_large_font, LayoutScale(17), ImVec2(p.x + LayoutScale(46), p.y + LayoutScale(11)), ink(tcol), label);
+      if (badge)
+      {
+        const ImVec2 bs = g_medium_font->CalcTextSizeA(LayoutScale(14), FLT_MAX, 0.0f, badge);
+        const ImVec4 bcol = (focused && !anniversary) ? ImVec4(0.88f, 0.94f, 1.0f, 1.0f) : UIDisabledColor;
+        wdl->AddText(g_medium_font, LayoutScale(14), ImVec2(p.x + item_w - bs.x - LayoutScale(14), p.y + LayoutScale(12)), ink(bcol), badge);
+      }
+      return pressed;
+    };
+
+    auto qdiv = [&]() {
+      const ImVec2 p = ImGui::GetCursorScreenPos();
+      ImGui::Dummy(ImVec2(item_w, LayoutScale(8)));
+      wdl->AddLine(ImVec2(p.x + LayoutScale(12), p.y + LayoutScale(4)),
+                   ImVec2(p.x + item_w - LayoutScale(12), p.y + LayoutScale(4)), ink(UIBackgroundLineColor));
+    };
+
+    switch (s_current_pause_submenu)
+    {
+      case PauseSubMenu::None:
+      {
+        const bool no_hardcore = has_game && !Achievements::IsHardcoreModeActive();
+        const TinyString slot_label = TinyString::from_format("Slot {}", s_nx_quick_slot);
+        if (qbtn(ICON_FA_PLAY, "Resume Game", nullptr, true, true) || (!AreAnyDialogsOpen() && !s_save_state_selector_open && WantsToCloseMenu()))
+          ClosePauseMenu();
+        if (qbtn(ICON_FA_SYNC, "Restart"))
+        {
+          ImGuiFullscreen::OpenConfirmMessageDialog("Restart Game", "Restart the running PlayStation game?", [](bool yes) {
+            if (yes) { ClosePauseMenu(); DoReset(); }
+          });
+        }
+        if (qbtn(ICON_FA_SAVE, "Save State", slot_label.c_str(), no_hardcore))
+        {
+          DoSaveState(s_nx_quick_slot, false);
+          ClosePauseMenu();
+        }
+        if (qbtn(ICON_FA_UPLOAD, "Load State", slot_label.c_str(), no_hardcore))
+        {
+          const std::string path = System::GetGameSaveStateFileName(serial, s_nx_quick_slot);
+          if (FileSystem::FileExists(path.c_str()))
+          {
+            DoLoadState(path);
+            ClosePauseMenu();
+          }
+          else if (OpenSaveStateSelector(true))
+          {
+            s_current_main_window = MainWindowType::None;
+          }
+        }
+        if (qbtn(ICON_FA_RETWEET, "Slot Management", nullptr, has_game))
+        {
+          ImGuiFullscreen::ChoiceDialogOptions opts = {
+            {"Save to slot...", false}, {"Load from slot...", false},
+            {fmt::format("Set quick slot (currently Slot {})...", s_nx_quick_slot), false}};
+          OpenChoiceDialog("Slot Management", false, std::move(opts), [](s32 i, const std::string&, bool) {
+            CloseChoiceDialog();
+            if (i == 0 && OpenSaveStateSelector(false)) s_current_main_window = MainWindowType::None;
+            else if (i == 1 && OpenSaveStateSelector(true)) s_current_main_window = MainWindowType::None;
+            else if (i == 2)
+            {
+              ImGuiFullscreen::ChoiceDialogOptions slots;
+              for (int s = 1; s <= 10; s++)
+                slots.emplace_back(fmt::format("Slot {}", s), s == s_nx_quick_slot);
+              OpenChoiceDialog("Active Quick Slot", false, std::move(slots), [](s32 idx, const std::string&, bool) {
+                CloseChoiceDialog();
+                if (idx >= 0) s_nx_quick_slot = idx + 1;
+              });
+            }
+          });
+        }
+        qdiv();
+        if (qbtn(ICON_FA_SLIDERS_H, "Game Settings", nullptr, has_game))
+          SwitchToGameSettings();
+        if (qbtn(ICON_FA_PALETTE, "Graphics Settings", nullptr, has_game))
+        {
+          SwitchToGameSettings();
+          s_nx_quick_graphics = true;
+          s_settings_page = SettingsPage::Display;
+        }
+        qdiv();
+        if (qbtn(ICON_FA_TROPHY, "Achievements", nullptr, Achievements::HasAchievementsOrLeaderboards()))
+        {
+          if (!Achievements::HasLeaderboards())
+            OpenAchievementsWindow();
+          else
+            OpenPauseSubMenu(PauseSubMenu::Achievements);
+        }
+        if (qbtn(ICON_FA_INFO_CIRCLE, "Game Information", nullptr, has_game))
+        {
+          std::string info = fmt::format("Title: {}\nSerial: {}\nDisc: {}", title, serial, Path::GetFileName(System::GetDiscPath()));
+          const auto lock = Achievements::GetLock();
+          if (Achievements::IsActive() && !Achievements::GetRichPresenceString().empty())
+            info += "\n\n" + Achievements::GetRichPresenceString();
+          ImGuiFullscreen::OpenInfoMessageDialog(title, std::move(info));
+        }
+        qdiv();
+        if (qbtn(ICON_FA_POWER_OFF, "Exit to Menu"))
+        {
+          if (!has_game) DoShutdown(false);
+          else OpenPauseSubMenu(PauseSubMenu::Exit);
+        }
+      }
+      break;
+
+      case PauseSubMenu::More:
+      {
+        if (qbtn(ICON_FA_UNDO, "Back to Quick Menu", nullptr, true, true) || (!AreAnyDialogsOpen() && WantsToCloseMenu()))
+          OpenPauseSubMenu(PauseSubMenu::None);
+        if (qbtn(ICON_PF_SOUND, "Audio Settings", nullptr, has_game))
+        {
+          SwitchToGameSettings();
+          s_settings_page = SettingsPage::Audio;
+        }
+        if (qbtn(ICON_FA_GAMEPAD, "Connect Controllers"))
+          Host::RunOnCPUThread([]() { SwitchInputSource::ConnectControllers(true); });
+        if (qbtn(ICON_FA_COMPACT_DISC, "Change Disc"))
+        {
+          s_current_main_window = MainWindowType::None;
+          DoChangeDisc();
+        }
+        if (qbtn(ICON_FA_FAST_FORWARD, "Toggle Fast Forward"))
+        {
+          ClosePauseMenu();
+          DoToggleFastForward();
+        }
+        if (qbtn(ICON_FA_FROWN_OPEN, "Cheat List", nullptr, !serial.empty() && g_settings.enable_cheats))
+        {
+          s_current_main_window = MainWindowType::None;
+          DoCheatsMenu();
+        }
+        if (qbtn(ICON_FA_GAMEPAD, "Toggle Analog"))
+        {
+          ClosePauseMenu();
+          DoToggleAnalogMode();
+        }
+        if (qbtn(ICON_FA_CAMERA, "Save Screenshot"))
+        {
+          System::SaveScreenshot();
+          ClosePauseMenu();
+        }
+        if (qbtn(ICON_FA_COG, "Global Settings"))
+          SwitchToSettings();
+      }
+      break;
+
+      case PauseSubMenu::Exit:
+      {
+        if (qbtn(ICON_FA_UNDO, "Back to Quick Menu", nullptr, true, true) || (!AreAnyDialogsOpen() && WantsToCloseMenu()))
+          OpenPauseSubMenu(PauseSubMenu::None);
+        if (qbtn(ICON_FA_SYNC, "Reset System"))
+        {
+          ClosePauseMenu();
+          DoReset();
+        }
+        if (qbtn(ICON_FA_SAVE, "Exit and Save State"))
+          DoShutdown(true);
+        if (qbtn(ICON_FA_POWER_OFF, "Exit Without Saving"))
+          DoShutdown(false);
+      }
+      break;
+
+      case PauseSubMenu::Achievements:
+      {
+        if (qbtn(ICON_FA_UNDO, "Back to Quick Menu", nullptr, true, true) || (!AreAnyDialogsOpen() && WantsToCloseMenu()))
+          OpenPauseSubMenu(PauseSubMenu::None);
+        if (qbtn(ICON_FA_TROPHY, "Achievements"))
+          OpenAchievementsWindow();
+        if (qbtn(ICON_FA_STOPWATCH, "Leaderboards"))
+          OpenLeaderboardsWindow();
+      }
+      break;
+    }
+    ImGui::PopStyleVar();
+    EndFullscreenWindow();
+  }
+
+  Achievements::DrawPauseMenuOverlays();
+
+  // Switch Quick Menu Footer
+  dl->AddLine(pt(0, 661), pt(1280, 661), ink(UIBackgroundLineColor));
+  DrawSwitchControllersBar(dl, 31.0f);
+  if (anniversary)
+    ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 662), LayoutScale(58));
+  const bool swapped = std::strcmp(ConfirmKeyIcon(), ICON_PF_BUTTON_B) == 0;
+  const char* confirm_key = swapped ? "B" : "A";
+  const char* cancel_key = swapped ? "A" : "B";
+  float hx = anniversary ? 690.0f : 760.0f;
+  hx += DrawSwitchButtonHint(dl, hx, 678.0f, "Y", "Controls");
+  hx += DrawSwitchButtonHint(dl, hx, 678.0f, "X", "Options");
+  hx += DrawSwitchButtonHint(dl, hx, 678.0f, cancel_key, "Back");
+  DrawSwitchButtonHint(dl, hx, 678.0f, confirm_key, "Confirm");
+
+  if (!AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && !s_save_state_selector_open)
+  {
+    if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadInput, false))
+    {
+      if (has_game) { SwitchToGameSettings(); s_settings_page = SettingsPage::Controller; }
+      else { SwitchToSettings(); s_settings_page = SettingsPage::Controller; }
+    }
+    else if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadMenu, false))
+    {
+      OpenPauseSubMenu(s_current_pause_submenu == PauseSubMenu::More ? PauseSubMenu::None : PauseSubMenu::More);
+    }
+  }
+}
+#else
 void FullscreenUI::DrawPauseMenu()
 {
   SmallString buffer;
@@ -5776,6 +6187,7 @@ void FullscreenUI::DrawPauseMenu()
       std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")), std::make_pair(ICON_PF_ESC, FSUI_VSTR("Return To Game"))});
   }
 }
+#endif
 
 void FullscreenUI::InitializePlaceholderSaveStateListEntry(SaveStateListEntry* li, const std::string& serial, s32 slot,
                                                            bool global)
@@ -7034,6 +7446,15 @@ void FullscreenUI::DrawGameListSettingsWindow()
     QueueResetFocus();
   }
 
+  DrawGameListSettingsContent();
+
+  EndFullscreenWindow();
+
+  SetStandardSelectionFooterText(true);
+}
+
+void FullscreenUI::DrawGameListSettingsContent()
+{
   auto lock = Host::GetSettingsLock();
   SettingsInterface* bsi = GetEditingSettingsInterface(false);
 
@@ -7233,10 +7654,6 @@ void FullscreenUI::DrawGameListSettingsWindow()
   }
 
   EndMenuButtons();
-
-  EndFullscreenWindow();
-
-  SetStandardSelectionFooterText(true);
 }
 
 void FullscreenUI::SwitchToGameList()

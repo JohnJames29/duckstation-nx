@@ -404,6 +404,11 @@ bool Achievements::HasRichPresence()
   return s_has_rich_presence;
 }
 
+std::pair<u32, u32> Achievements::GetCoreAchievementSummary()
+{
+  return {s_game_summary.num_unlocked_achievements, s_game_summary.num_core_achievements};
+}
+
 const std::string& Achievements::GetGameTitle()
 {
   return s_game_title;

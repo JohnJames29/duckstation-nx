@@ -873,7 +873,13 @@ void ImGuiFullscreen::PrerenderMenuButtonBorder()
   const float t = static_cast<float>(std::min(std::abs(std::sin(ImGui::GetTime() * 0.75) * 1.1), 1.0));
   ImGui::PushStyleColor(ImGuiCol_Border, ImGui::GetColorU32(ImGuiCol_Border, t));
 
-  ImGui::RenderFrame(min, max, col, true, 0.0f);
+  ImGui::RenderFrame(min, max, col, true,
+#ifdef __SWITCH__
+                     LayoutScale(8.0f)
+#else
+                     0.0f
+#endif
+  );
 
   ImGui::PopStyleColor();
 
@@ -886,7 +892,11 @@ void ImGuiFullscreen::BeginMenuButtons(u32 num_items, float y_align, float x_pad
   s_menu_button_index = 0;
 
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(x_padding, y_padding));
+#ifdef __SWITCH__
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, LayoutScale(8.0f));
+#else
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+#endif
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, LayoutScale(1.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
 
@@ -987,7 +997,13 @@ bool ImGuiFullscreen::MenuButtonFrame(const char* str_id, bool enabled, float he
       const float t = static_cast<float>(std::min(std::abs(std::sin(ImGui::GetTime() * 0.75) * 1.1), 1.0));
       ImGui::PushStyleColor(ImGuiCol_Border, ImGui::GetColorU32(ImGuiCol_Border, t));
 
-      DrawMenuButtonFrame(bb->Min, bb->Max, col, true, 0.0f);
+      DrawMenuButtonFrame(bb->Min, bb->Max, col, true,
+#ifdef __SWITCH__
+                          LayoutScale(8.0f)
+#else
+                          0.0f
+#endif
+      );
 
       ImGui::PopStyleColor();
     }
@@ -1413,7 +1429,12 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
   }
   else
   {
+#ifdef __SWITCH__
+    const ImVec4 off_color = s_light_theme ? HEX_TO_IMVEC4(0x9BA4B5, 0xff) : HEX_TO_IMVEC4(0x465169, 0xff);
+    col_bg = ImGui::GetColorU32(ImLerp(off_color, UISecondaryStrongColor, t));
+#else
     col_bg = ImGui::GetColorU32(ImLerp(HEX_TO_IMVEC4(0x8C8C8C, 0xff), UISecondaryStrongColor, t));
+#endif
     col_knob = IM_COL32(255, 255, 255, 255);
   }
 
@@ -1663,9 +1684,19 @@ bool ImGuiFullscreen::MenuButtonWithValue(const char* title, const char* summary
     return false;
 
   const ImVec2 value_size(ImGui::CalcTextSize(value));
-
+#ifdef __SWITCH__
+  const float pill_pad_x = LayoutScale(12.0f);
+  const float pill_pad_y = LayoutScale(5.0f);
+  const float pill_w = std::min(value_size.x + pill_pad_x * 2.0f, (bb.Max.x - bb.Min.x) * 0.44f);
+  const float pill_h = font->FontSize + pill_pad_y * 2.0f;
+  const float pill_y = bb.Min.y + ((bb.Max.y - bb.Min.y) - pill_h) * 0.5f;
+  const ImRect pill_bb(ImVec2(bb.Max.x - pill_w, pill_y), ImVec2(bb.Max.x, pill_y + pill_h));
+  const float midpoint = bb.Min.y + font->FontSize + LayoutScale(4.0f);
+  const float text_end = pill_bb.Min.x - LayoutScale(12.0f);
+#else
   const float midpoint = bb.Min.y + font->FontSize + LayoutScale(4.0f);
   const float text_end = bb.Max.x - value_size.x;
+#endif
   const ImRect title_bb(bb.Min, ImVec2(text_end, midpoint));
   const ImRect summary_bb(ImVec2(bb.Min.x, midpoint), ImVec2(text_end, bb.Max.y));
 
@@ -1674,7 +1705,18 @@ bool ImGuiFullscreen::MenuButtonWithValue(const char* title, const char* summary
 
   ImGui::PushFont(font);
   ImGui::RenderTextClipped(title_bb.Min, title_bb.Max, title, nullptr, nullptr, ImVec2(0.0f, 0.0f), &title_bb);
+#ifdef __SWITCH__
+  {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(pill_bb.Min, pill_bb.Max, ImGui::GetColorU32(UIPrimaryDarkColor), LayoutScale(6.0f));
+    dl->AddRect(pill_bb.Min, pill_bb.Max, ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(6.0f));
+    const ImRect value_inner(ImVec2(pill_bb.Min.x + pill_pad_x, pill_bb.Min.y),
+                             ImVec2(pill_bb.Max.x - pill_pad_x, pill_bb.Max.y));
+    ImGui::RenderTextClipped(value_inner.Min, value_inner.Max, value, nullptr, nullptr, ImVec2(0.5f, 0.5f), &value_inner);
+  }
+#else
   ImGui::RenderTextClipped(bb.Min, bb.Max, value, nullptr, nullptr, ImVec2(1.0f, 0.5f), &bb);
+#endif
   ImGui::PopFont();
 
   if (summary)
@@ -3107,22 +3149,22 @@ void ImGuiFullscreen::SetTheme(bool light, bool anniversary)
   s_anniversary_theme = anniversary;
 #ifdef __SWITCH__
   // Shared surface roles for every fullscreen page, dialog and notification.
-  UIBackgroundColor = light ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0x202329, 0xff);
-  UIBackgroundTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf3f4f6, 0xff);
-  UIBackgroundLineColor = light ? HEX_TO_IMVEC4(0xc8cdd4, 0xff) : HEX_TO_IMVEC4(0x40464f, 0xff);
-  UIBackgroundHighlightColor = light ? HEX_TO_IMVEC4(0xc5defa, 0xff) : HEX_TO_IMVEC4(0x324f72, 0xff);
-  UIPopupBackgroundColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x292d34, 0xff);
-  UIPrimaryColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x272b32, 0xff);
-  UIPrimaryLightColor = light ? HEX_TO_IMVEC4(0xbad7f5, 0xff) : HEX_TO_IMVEC4(0x3a506e, 0xff);
-  UIPrimaryDarkColor = light ? HEX_TO_IMVEC4(0xe4e7ed, 0xff) : HEX_TO_IMVEC4(0x1c1f24, 0xff);
-  UIPrimaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf3f4f6, 0xff);
-  UIDisabledColor = light ? HEX_TO_IMVEC4(0x626a75, 0xff) : HEX_TO_IMVEC4(0xa3aab4, 0xff);
-  UITextHighlightColor = light ? HEX_TO_IMVEC4(0x135ba5, 0xff) : HEX_TO_IMVEC4(0x73bcff, 0xff);
-  UIPrimaryLineColor = light ? HEX_TO_IMVEC4(0xc9cdd4, 0xff) : HEX_TO_IMVEC4(0x464b54, 0xff);
-  UISecondaryColor = light ? HEX_TO_IMVEC4(0xe7eaf0, 0xff) : HEX_TO_IMVEC4(0x343a42, 0xff);
-  UISecondaryStrongColor = light ? HEX_TO_IMVEC4(0x2777d9, 0xff) : HEX_TO_IMVEC4(0x337ed3, 0xff);
-  UISecondaryWeakColor = light ? HEX_TO_IMVEC4(0xd5e7fb, 0xff) : HEX_TO_IMVEC4(0x293749, 0xff);
-  UISecondaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf3f4f6, 0xff);
+  UIBackgroundColor = light ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0x0e1322, 0xff);
+  UIBackgroundTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
+  UIBackgroundLineColor = light ? HEX_TO_IMVEC4(0xc8cdd4, 0xff) : HEX_TO_IMVEC4(0x25304b, 0xff);
+  UIBackgroundHighlightColor = light ? HEX_TO_IMVEC4(0xc5defa, 0xff) : HEX_TO_IMVEC4(0x295be8, 0xff);
+  UIPopupBackgroundColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xfa) : HEX_TO_IMVEC4(0x151c2f, 0xfa);
+  UIPrimaryColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x151c2f, 0xff);
+  UIPrimaryLightColor = light ? HEX_TO_IMVEC4(0xbad7f5, 0xff) : HEX_TO_IMVEC4(0x23335a, 0xff);
+  UIPrimaryDarkColor = light ? HEX_TO_IMVEC4(0xe4e7ed, 0xff) : HEX_TO_IMVEC4(0x0b101d, 0xff);
+  UIPrimaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
+  UIDisabledColor = light ? HEX_TO_IMVEC4(0x626a75, 0xff) : HEX_TO_IMVEC4(0x92a1c0, 0xff);
+  UITextHighlightColor = light ? HEX_TO_IMVEC4(0x135ba5, 0xff) : HEX_TO_IMVEC4(0x70b5ff, 0xff);
+  UIPrimaryLineColor = light ? HEX_TO_IMVEC4(0xc9cdd4, 0xff) : HEX_TO_IMVEC4(0x2c3959, 0xff);
+  UISecondaryColor = light ? HEX_TO_IMVEC4(0xe7eaf0, 0xff) : HEX_TO_IMVEC4(0x1e2740, 0xff);
+  UISecondaryStrongColor = light ? HEX_TO_IMVEC4(0x2777d9, 0xff) : HEX_TO_IMVEC4(0x2f6bff, 0xff);
+  UISecondaryWeakColor = light ? HEX_TO_IMVEC4(0xd5e7fb, 0xff) : HEX_TO_IMVEC4(0x192a56, 0xff);
+  UISecondaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
   return;
 #endif
 

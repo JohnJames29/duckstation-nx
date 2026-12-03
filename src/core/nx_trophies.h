@@ -30,6 +30,7 @@ struct Game {
   std::vector<Trophy> trophies;
   u32 Earned(bool hardcore_only = false) const;
   bool Complete(bool hardcore_only = false) const { return required && Earned(hardcore_only) == required; }
+  std::array<u32, 4> TierCounts() const;
 };
 struct Recent { std::time_t when; Tier tier; std::string game, title; };
 struct Collection {

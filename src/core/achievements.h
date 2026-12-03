@@ -118,6 +118,9 @@ bool HasLeaderboards();
 /// Returns true if the game supports rich presence.
 bool HasRichPresence();
 
+/// Returns {unlocked_core, total_core} for the active game.
+std::pair<u32, u32> GetCoreAchievementSummary();
+
 /// Returns the current rich presence string.
 /// Should be called with the lock held.
 const std::string& GetRichPresenceString();
