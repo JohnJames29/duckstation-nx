@@ -87,6 +87,9 @@ const GameList::Entry* FindTrophyGameEntry(const std::string& trophy_title)
     if (e->title.size() >= 5 && std::search(clean.begin(), clean.end(), e->title.begin(), e->title.end(),
         [](char a, char b) { return StringUtil::Strncasecmp(&a, &b, 1) == 0; }) != clean.end())
       return e;
+    if (clean.size() >= 4 && std::search(e->title.begin(), e->title.end(), clean.begin(), clean.end(),
+        [](char a, char b) { return StringUtil::Strncasecmp(&a, &b, 1) == 0; }) != e->title.end())
+      return e;
   }
   return nullptr;
 }
@@ -135,19 +138,19 @@ void DrawTrophyCollection()
   }
 
   // Compact source selector pills aligned cleanly in header space
-  if (Control("local", "Local", 516, 17, 94, 30, s_trophy_local && !s_trophy_unofficial, true, true, 14.0f, 7.0f))
+  if (Control("local", "Local", 538, 17, 92, 30, s_trophy_local && !s_trophy_unofficial, true, true, 14.0f, 7.0f))
   {
     s_trophy_local = true; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("account", "Account", 618, 17, 108, 30, !s_trophy_local, !account.empty(), true, 14.0f, 7.0f))
+  if (Control("account", "Account", 638, 17, 106, 30, !s_trophy_local, !account.empty(), true, 14.0f, 7.0f))
   {
     s_trophy_local = false; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("variants", "Unofficial", 734, 17, 114, 30, s_trophy_unofficial, true, true, 14.0f, 7.0f))
+  if (Control("variants", "Unofficial", 752, 17, 112, 30, s_trophy_unofficial, true, true, 14.0f, 7.0f))
   {
     s_trophy_unofficial = true; s_trophy_local = true; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("ra-configuration", ICON_FA_COG "  Setup", 856, 17, 108, 30, false, true, true, 14.0f, 7.0f))
+  if (Control("ra-configuration", ICON_FA_COG "  Setup", 872, 17, 104, 30, false, true, true, 14.0f, 7.0f))
   {
     SwitchToSettings();
     s_settings_page = SettingsPage::Achievements;
@@ -288,7 +291,7 @@ void DrawTrophyCollection()
   Panel(226, 78, 1024, 92, 12.0f);
   const u64 total_trophies = static_cast<u64>(collection.counts[0]) + collection.counts[1] +
                              collection.counts[2] + collection.counts[3];
-  DrawTrophyEmblem(dl, Point(282, 124), 48.0f, NXTrophies::Tier::Platinum, total_trophies == 0);
+  DrawTrophyEmblem(dl, Point(282, 124), 48.0f, NXTrophies::Tier::Platinum, false);
   Label(326, 98, 145, 29, fmt::format("{}", total_trophies).c_str(), UIPrimaryTextColor);
   Label(326, 130, 145, 14, fmt::format("Total Trophies  ·  Lv.{}", 1 + collection.xp / 100).c_str(), UIDisabledColor);
   dl->AddLine(Point(488, 96), Point(488, 152), Ink(UIPrimaryLineColor));
@@ -299,7 +302,7 @@ void DrawTrophyCollection()
   {
     const int idx = 3 - k;
     const float tx = 540.0f + k * 176.0f;
-    DrawTrophyEmblem(dl, Point(tx, 124), 30.0f, tier_order[k], collection.counts[idx] == 0);
+    DrawTrophyEmblem(dl, Point(tx, 124), 30.0f, tier_order[k], false);
     Label(tx + 24, 110, 126, 24, fmt::format("{}", collection.counts[idx]).c_str(), UIPrimaryTextColor);
   }
 
@@ -307,6 +310,7 @@ void DrawTrophyCollection()
   ImGui::BeginChild("Trophy collections", Point(1024, 464), 0, ImGuiWindowFlags_NavFlattened);
   if (collection.games.empty())
   {
+    s_enter_content = false;
     const float w = ImGui::GetContentRegionAvail().x;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::GetWindowDrawList()->AddRectFilled(p, p + ImVec2(w, LayoutScale(120)), Ink(UIPrimaryColor), LayoutScale(12));

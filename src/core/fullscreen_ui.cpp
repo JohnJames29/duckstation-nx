@@ -5534,7 +5534,7 @@ float FullscreenUI::DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const
   const ImVec2 ls = g_large_font->CalcTextSizeA(lsize, FLT_MAX, 0.0f, label);
   dl->AddText(g_large_font, lsize, ImVec2(ImGuiFullscreen::LayoutScale(x + 28.0f, 0).x, center.y - ls.y * 0.5f),
               ImGui::GetColorU32(UIBackgroundTextColor), label);
-  return 28.0f + ls.x / LayoutScale(1.0f) + 26.0f;
+  return 30.0f + ImGuiFullscreen::LayoutUnscale(ls.x) + 26.0f;
 }
 
 void FullscreenUI::DrawPauseMenu()
@@ -5546,11 +5546,11 @@ void FullscreenUI::DrawPauseMenu()
   const auto ink = [](const ImVec4& c) { return ImGui::GetColorU32(c); };
 
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
-  const ImU32 bg_left = dark ? IM_COL32(11, 16, 32, 246) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.96f));
-  const ImU32 bg_mid = dark ? IM_COL32(14, 19, 34, 195) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.76f));
-  const ImU32 bg_right = dark ? IM_COL32(14, 19, 34, 64) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.28f));
-  dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(pt(520, 0).x, display_size.y), bg_left, bg_mid, bg_mid, bg_left);
-  dl->AddRectFilledMultiColor(ImVec2(pt(520, 0).x, 0), display_size, bg_mid, bg_right, bg_right, bg_mid);
+  const ImU32 bg_left = dark ? IM_COL32(11, 16, 32, 248) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.97f));
+  const ImU32 bg_mid = dark ? IM_COL32(14, 19, 34, 215) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.84f));
+  const ImU32 bg_right = dark ? IM_COL32(14, 19, 34, 52) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.24f));
+  dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(pt(560, 0).x, display_size.y), bg_left, bg_mid, bg_mid, bg_left);
+  dl->AddRectFilledMultiColor(ImVec2(pt(560, 0).x, 0), display_size, bg_mid, bg_right, bg_right, bg_mid);
 
   // Header
   dl->AddImage(s_app_icon_texture.get(), pt(24, 16), pt(66, 58));

@@ -862,7 +862,7 @@ void ImGuiFullscreen::DrawFullscreenFooter()
 
 void ImGuiFullscreen::PrerenderMenuButtonBorder()
 {
-  if (!s_had_hovered_menu_item)
+  if (!s_had_hovered_menu_item || s_rendered_menu_item_border)
     return;
 
   // updating might finish the animation
@@ -1378,9 +1378,21 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
   if (!visible)
     return false;
 
+  const float toggle_width = LayoutScale(50.0f);
+  const float toggle_height = LayoutScale(25.0f);
+  const float toggle_x = LayoutScale(8.0f);
+  const float toggle_y = (LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT) - toggle_height) * 0.5f;
+  const float toggle_radius = toggle_height * 0.5f;
+  const ImVec2 toggle_pos(bb.Max.x - toggle_width - toggle_x, bb.Min.y + toggle_y);
+
   const float midpoint = bb.Min.y + font->FontSize + LayoutScale(4.0f);
-  const ImRect title_bb(bb.Min, ImVec2(bb.Max.x, midpoint));
-  const ImRect summary_bb(ImVec2(bb.Min.x, midpoint), bb.Max);
+#ifdef __SWITCH__
+  const float text_max_x = toggle_pos.x - LayoutScale(14.0f);
+#else
+  const float text_max_x = bb.Max.x;
+#endif
+  const ImRect title_bb(bb.Min, ImVec2(text_max_x, midpoint));
+  const ImRect summary_bb(ImVec2(bb.Min.x, midpoint), ImVec2(text_max_x, bb.Max.y));
 
   if (!enabled)
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
@@ -1399,13 +1411,6 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
 
   if (!enabled)
     ImGui::PopStyleColor();
-
-  const float toggle_width = LayoutScale(50.0f);
-  const float toggle_height = LayoutScale(25.0f);
-  const float toggle_x = LayoutScale(8.0f);
-  const float toggle_y = (LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT) - toggle_height) * 0.5f;
-  const float toggle_radius = toggle_height * 0.5f;
-  const ImVec2 toggle_pos(bb.Max.x - toggle_width - toggle_x, bb.Min.y + toggle_y);
 
   if (pressed)
     *v = !*v;
@@ -1457,9 +1462,21 @@ bool ImGuiFullscreen::ThreeWayToggleButton(const char* title, const char* summar
   if (!visible)
     return false;
 
+  const float toggle_width = LayoutScale(50.0f);
+  const float toggle_height = LayoutScale(25.0f);
+  const float toggle_x = LayoutScale(8.0f);
+  const float toggle_y = (LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT) - toggle_height) * 0.5f;
+  const float toggle_radius = toggle_height * 0.5f;
+  const ImVec2 toggle_pos(bb.Max.x - toggle_width - toggle_x, bb.Min.y + toggle_y);
+
   const float midpoint = bb.Min.y + font->FontSize + LayoutScale(4.0f);
-  const ImRect title_bb(bb.Min, ImVec2(bb.Max.x, midpoint));
-  const ImRect summary_bb(ImVec2(bb.Min.x, midpoint), bb.Max);
+#ifdef __SWITCH__
+  const float text_max_x = toggle_pos.x - LayoutScale(14.0f);
+#else
+  const float text_max_x = bb.Max.x;
+#endif
+  const ImRect title_bb(bb.Min, ImVec2(text_max_x, midpoint));
+  const ImRect summary_bb(ImVec2(bb.Min.x, midpoint), ImVec2(text_max_x, bb.Max.y));
 
   if (!enabled)
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
@@ -1478,13 +1495,6 @@ bool ImGuiFullscreen::ThreeWayToggleButton(const char* title, const char* summar
 
   if (!enabled)
     ImGui::PopStyleColor();
-
-  const float toggle_width = LayoutScale(50.0f);
-  const float toggle_height = LayoutScale(25.0f);
-  const float toggle_x = LayoutScale(8.0f);
-  const float toggle_y = (LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT) - toggle_height) * 0.5f;
-  const float toggle_radius = toggle_height * 0.5f;
-  const ImVec2 toggle_pos(bb.Max.x - toggle_width - toggle_x, bb.Min.y + toggle_y);
 
   if (pressed)
   {
@@ -1683,17 +1693,18 @@ bool ImGuiFullscreen::MenuButtonWithValue(const char* title, const char* summary
   if (!visible)
     return false;
 
-  const ImVec2 value_size(ImGui::CalcTextSize(value));
 #ifdef __SWITCH__
-  const float pill_pad_x = LayoutScale(12.0f);
+  const ImVec2 value_size(font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, value));
+  const float pill_pad_x = LayoutScale(14.0f);
   const float pill_pad_y = LayoutScale(5.0f);
-  const float pill_w = std::min(value_size.x + pill_pad_x * 2.0f, (bb.Max.x - bb.Min.x) * 0.44f);
+  const float pill_w = std::min(value_size.x + pill_pad_x * 2.0f, (bb.Max.x - bb.Min.x) * 0.48f);
   const float pill_h = font->FontSize + pill_pad_y * 2.0f;
   const float pill_y = bb.Min.y + ((bb.Max.y - bb.Min.y) - pill_h) * 0.5f;
   const ImRect pill_bb(ImVec2(bb.Max.x - pill_w, pill_y), ImVec2(bb.Max.x, pill_y + pill_h));
   const float midpoint = bb.Min.y + font->FontSize + LayoutScale(4.0f);
-  const float text_end = pill_bb.Min.x - LayoutScale(12.0f);
+  const float text_end = pill_bb.Min.x - LayoutScale(14.0f);
 #else
+  const ImVec2 value_size(ImGui::CalcTextSize(value));
   const float midpoint = bb.Min.y + font->FontSize + LayoutScale(4.0f);
   const float text_end = bb.Max.x - value_size.x;
 #endif

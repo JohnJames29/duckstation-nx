@@ -227,7 +227,10 @@ bool Control(const char* id, const char* text, float x, float y, float w, float 
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
   const bool clicked = ImGui::Button("##action", Point(w, h));
-  if (s_enter_content && enabled && (s_dashboard_page != DashboardPage::Library && s_dashboard_page != DashboardPage::Recents))
+  if (s_enter_content && enabled &&
+      s_dashboard_page != DashboardPage::Library &&
+      s_dashboard_page != DashboardPage::Recents &&
+      s_dashboard_page != DashboardPage::Achievements)
   {
     FocusDashboardItem();
     s_enter_content = false;
@@ -297,8 +300,9 @@ void DrawChrome()
   }
   else if (s_dashboard_page == DashboardPage::Achievements)
   {
-    Label(228, 22, 30, 24, ICON_FA_TROPHY, UIDisabledColor);
-    Label(262, 19, 260, 27, "Achievements", UIBackgroundTextColor);
+    dl->AddLine(Point(254, 18), Point(254, 48), Ink(UIBackgroundLineColor), LayoutScale(1.5f));
+    Label(272, 20, 32, 24, ICON_FA_TROPHY, UIDisabledColor);
+    Label(306, 17, 230, 27, "Achievements", UIBackgroundTextColor);
   }
 
   for (int i = 0; i < 4; i++)
@@ -321,11 +325,12 @@ void DrawChrome()
     Label(36, 550, 140, 21, "Anniversary", watermark);
   }
 
+  static std::array<ImGuiID, 5> nav_ids{};
   int sidebar_target = -1;
   if (!AreAnyDialogsOpen() && !s_focus_sidebar) {
     const auto focus = ImGui::GetCurrentContext()->NavId;
     for (int i = 0; i < 5; i++) {
-      if (focus != ImGui::GetID(page_names[i])) continue;
+      if (!nav_ids[i] || focus != nav_ids[i]) continue;
       if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow))
         sidebar_target = std::min(i + 1, 4);
       else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow))
@@ -340,10 +345,12 @@ void DrawChrome()
     const float sidebar_width = 186.f;
     const bool active = i == static_cast<int>(s_dashboard_page);
     ImGui::SetCursorScreenPos(Point(14, y));
+    ImGui::PushID(i);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
-    const bool clicked = ImGui::Button(page_names[i], Point(sidebar_width, 42));
+    const bool clicked = ImGui::Button("##nav", Point(sidebar_width, 42));
+    nav_ids[i] = ImGui::GetItemID();
     ImGui::PopStyleColor(3);
     if ((active && s_focus_sidebar) || i == sidebar_target) {
       FocusDashboardItem();
@@ -356,6 +363,7 @@ void DrawChrome()
       s_enter_content = true;
     }
     const bool focus = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+    ImGui::PopID();
     const ImVec2 a = Point(14, y), b = Point(14 + sidebar_width, y + 42);
     if (active) {
       DrawActivePill(dl, a, b, 9.0f, focus);
@@ -373,6 +381,8 @@ void DrawChrome()
 
 void DrawDashboardFooter(bool home)
 {
+  if (AreAnyDialogsOpen() || ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup))
+    return;
   auto* dl = ImGui::GetWindowDrawList();
   dl->AddLine(Point(0, 661), Point(1280, 661), Ink(UIBackgroundLineColor), LayoutScale(1.0f));
   DrawSwitchControllersBar(dl, 31.0f);
@@ -398,9 +408,9 @@ void DrawDashboardFooter(bool home)
   else if (settings)
     hints = {{"Y", "Reset to Default"}, {"+", "Options"}, {cancel_key, "Back"}, {confirm_key, "Confirm"}};
 
-  float hx = s_theme == NXTheme::Anniversary ? 690.0f : 760.0f;
+  float hx = s_theme == NXTheme::Anniversary ? 670.0f : 748.0f;
   if (settings && s_theme != NXTheme::Anniversary)
-    hx = 695.0f;
+    hx = 650.0f;
   for (const auto& h : hints)
     hx += DrawSwitchButtonHint(dl, hx, 678.0f, h.key, h.text);
 }
@@ -597,18 +607,18 @@ void DrawFeaturedBackdrop(const GameList::Entry& entry)
     if (!image || s_cover_image_map[entry.path].empty())
       return;
   }
-  const ImVec2 a = Point(610, 75), b = Point(1253, 311);
+  const ImVec2 a = Point(816, 75), b = Point(1253, 311);
   const float ratio = ((b.x - a.x) / (b.y - a.y)) * image->GetHeight() / image->GetWidth();
   const ImVec2 uv(std::min(1.0f, ratio), std::min(1.0f, 1.0f / ratio));
   const ImVec2 center(0.5f, 0.5f);
   auto* dl = ImGui::GetWindowDrawList();
   dl->AddImageRounded(image, a, b, center - uv * 0.5f, center + uv * 0.5f, IM_COL32_WHITE, LayoutScale(11));
   ImVec4 mid = UIPrimaryColor;
-  mid.w = 0.72f;
+  mid.w = 0.58f;
   ImVec4 end = UIPrimaryColor;
-  end.w = 0.14f;
-  dl->AddRectFilledMultiColor(a, Point(840, 311), Ink(UIPrimaryColor), Ink(mid), Ink(mid), Ink(UIPrimaryColor));
-  dl->AddRectFilledMultiColor(Point(840, 75), b, Ink(mid), Ink(end), Ink(end), Ink(mid));
+  end.w = 0.12f;
+  dl->AddRectFilledMultiColor(a, Point(936, 311), Ink(UIPrimaryColor), Ink(mid), Ink(mid), Ink(UIPrimaryColor));
+  dl->AddRectFilledMultiColor(Point(936, 75), b, Ink(mid), Ink(end), Ink(end), Ink(mid));
 }
 
 void DrawShelf(const char* id, const std::vector<const GameList::Entry*>& entries, float y, const char* empty)
@@ -654,8 +664,8 @@ void DrawDashboardHome()
     Label(468, 102, 740, 32, e.title.c_str(), UIPrimaryTextColor);
     Label(468, 145, 740, 16, Metadata(e).c_str(), UIDisabledColor);
     const bool can_resume = CanResume(e);
-    if (Control("resume", ICON_FA_PLAY "   Resume", 468, 190, 162, 42, true, can_resume, true, 17.0f, 8.0f)) ResumeEntry(e);
-    if (Control("play", ICON_FA_PLAY "   Play", 646, 190, 162, 42, false, true, true, 17.0f, 8.0f)) DoStartPath(e.path);
+    if (Control("resume", ICON_FA_PLAY "   Resume", 468, 190, 162, 42, can_resume, can_resume, true, 17.0f, 8.0f)) ResumeEntry(e);
+    if (Control("play", ICON_FA_PLAY "   Play", 646, 190, 162, 42, !can_resume, true, true, 17.0f, 8.0f)) DoStartPath(e.path);
     ImGui::GetWindowDrawList()->AddLine(Point(468, 248), Point(808, 248), Ink(UIPrimaryLineColor));
     DrawGameStatusRow(468, 262, e, false);
   } else {
@@ -673,14 +683,14 @@ void DrawGameDetails(const GameList::Entry& e)
   DrawCover(&e, Point(1016, 86), Point(1226, 268), 8.0f);
   Label(1004, 278, 234, e.title.size() > 34 ? 18.0f : 21.0f, e.title.c_str(), UIPrimaryTextColor, true);
   Label(1004, 326, 234, 13.5f, Metadata(e).c_str(), UIDisabledColor, true);
-  DrawGameStatusRow(1004, 355, e, true);
-  ImGui::GetWindowDrawList()->AddLine(Point(1004, 386), Point(1238, 386), Ink(UIPrimaryLineColor));
-  if (Control("play", ICON_FA_PLAY "    Play", 1004, 396, 234, 38, true, true, false, 16.0f, 8.0f)) DoStartPath(e.path);
-  if (Control("resume", ICON_FA_PLAY "    Resume", 1004, 442, 234, 38, false, CanResume(e), false, 16.0f, 8.0f)) ResumeEntry(e);
-  if (Control("settings", ICON_FA_COG "    Game Settings", 1004, 488, 234, 38, false, !e.serial.empty(), false, 16.0f, 8.0f)) SwitchToGameSettings(&e);
+  DrawGameStatusRow(1004, 360, e, true);
+  ImGui::GetWindowDrawList()->AddLine(Point(1004, 390), Point(1238, 390), Ink(UIPrimaryLineColor));
+  if (Control("play", ICON_FA_PLAY "    Play", 1004, 398, 234, 38, true, true, false, 16.0f, 8.0f)) DoStartPath(e.path);
+  if (Control("resume", ICON_FA_PLAY "    Resume", 1004, 444, 234, 38, false, CanResume(e), false, 16.0f, 8.0f)) ResumeEntry(e);
+  if (Control("settings", ICON_FA_COG "    Game Settings", 1004, 490, 234, 38, false, !e.serial.empty(), false, 16.0f, 8.0f)) SwitchToGameSettings(&e);
   if (Control("favorite", InList(s_favorites, e.path) ? ICON_FA_STAR "    Remove Favorite" : ICON_FA_STAR "    Add to Favorites",
-              1004, 534, 234, 38, false, true, false, 16.0f, 8.0f)) ToggleMembership("GameList", "NXFavorites", e.path, s_favorites);
-  if (Control("shortcut", ICON_FA_HOME "    Create HOME Shortcut", 1004, 580, 234, 38, false, true, false, 15.5f, 8.0f))
+              1004, 536, 234, 38, false, true, false, 16.0f, 8.0f)) ToggleMembership("GameList", "NXFavorites", e.path, s_favorites);
+  if (Control("shortcut", ICON_FA_HOME "    Create HOME Shortcut", 1004, 582, 234, 38, false, true, false, 15.5f, 8.0f))
     OpenSwitchShortcut(e.path, e.serial, e.title, GameList::GetCoverImagePathForEntry(&e));
 }
 
@@ -729,11 +739,11 @@ void DrawDashboardLibrary(bool recents)
   }
 
   ImGui::SetCursorScreenPos(Point(230, 170));
-  ImGui::BeginChild(recents ? "recent-games" : "library-games", Point(730, 470), 0, ImGuiWindowFlags_NavFlattened);
+  ImGui::BeginChild(recents ? "recent-games" : "library-games", Point(730, 466), 0, ImGuiWindowFlags_NavFlattened);
   const int cols = grid ? 5 : 1;
   const float gap = LayoutScale(12);
   const float width = grid ? (ImGui::GetContentRegionAvail().x - gap * (cols - 1)) / cols : ImGui::GetContentRegionAvail().x;
-  const float h = LayoutScale(grid ? 150 : 56);
+  const float h = LayoutScale(grid ? 151 : 56);
   const float row_height = h + ImGui::GetStyle().ItemSpacing.y;
   ImGuiListClipper clip;
   clip.Begin(static_cast<int>((entries.size() + cols - 1) / cols), row_height);
@@ -761,7 +771,7 @@ void DrawDashboardLibrary(bool recents)
           const float fsize = LayoutScale(13.5f);
           const float tw = g_medium_font->CalcTextSizeA(fsize, width, 0.0f, e->title.c_str()).x;
           ImVec2 title_pos(p.x + std::max(0.0f, (width - tw) * 0.5f), p.y + LayoutScale(117));
-          dl->PushClipRect(p, p + ImVec2(width, h), true);
+          dl->PushClipRect(p + ImVec2(0, LayoutScale(115)), p + ImVec2(width, LayoutScale(147)), true);
           dl->AddText(g_medium_font, fsize, title_pos, Ink(selected ? UIPrimaryTextColor : UIDisabledColor),
                       e->title.c_str(), nullptr, width);
           dl->PopClipRect();
@@ -940,7 +950,7 @@ void DrawDashboardSettings(bool achievements)
       ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
     }
 
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+    if (ImGui::IsWindowFocused() &&
         !AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) &&
         (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))) {
       s_focus_category = true;
