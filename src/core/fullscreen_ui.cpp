@@ -28,6 +28,7 @@
 #include "util/input_manager.h"
 #include "util/postprocessing.h"
 #ifdef __SWITCH__
+#include "nx_artwork.h"
 #include "nx_trophies.h"
 #include "nx_compatibility.h"
 #include "nx_card_storage.h"
@@ -336,6 +337,20 @@ static void DoChangeDisc();
 static void DoRequestExit();
 static void DoDesktopMode();
 static void DoToggleFullscreen();
+#ifdef __SWITCH__
+static bool IsNXCheatManagerOpen();
+static void OpenNXCheatManagerModal(const std::string& serial, const std::string& raw_title,
+                                    const std::string& display_title, bool in_game);
+static void DrawNXCheatManagerModal();
+static bool IsNXArtworkOrForwarderModalOpen();
+static void OpenNXArtworkModal(const GameList::Entry& e);
+static void OpenNXForwarderModal(const std::string& path, const std::string& serial, const std::string& title,
+                                 const std::string& cover);
+static void OpenNXForwarderManagerModal();
+static void OpenNXSteamGridDBKeyDialog();
+static void StartNXBatchArtworkDownload();
+static void DrawNXArtworkModals();
+#endif
 static void DoCheatsMenu();
 static void DoToggleAnalogMode();
 
@@ -558,11 +573,15 @@ void FullscreenUI::GetStandardSelectionFooterText(SmallStringBase& dest, bool ba
 {
   if (IsGamepadInputSource())
   {
+#ifdef __SWITCH__
+    dest.format("D-Pad: Navigate   |   A: Select   |   B: {}", back_instead_of_cancel ? "Back" : "Cancel");
+#else
     ImGuiFullscreen::CreateFooterTextString(
       dest,
       std::array{std::make_pair(ICON_PF_XBOX_DPAD_UP_DOWN, FSUI_VSTR("Change Selection")),
                  std::make_pair(ConfirmKeyIcon(), FSUI_VSTR("Select")),
                  std::make_pair(CancelKeyIcon(), back_instead_of_cancel ? FSUI_VSTR("Back") : FSUI_VSTR("Cancel"))});
+#endif
   }
   else
   {
@@ -737,7 +756,11 @@ bool FullscreenUI::HasActiveWindow()
 bool FullscreenUI::AreAnyDialogsOpen()
 {
   return (s_save_state_selector_open || s_about_window_open ||
-          s_input_binding_type != InputBindingInfo::Type::Unknown || ImGuiFullscreen::IsChoiceDialogOpen() ||
+          s_input_binding_type != InputBindingInfo::Type::Unknown ||
+#ifdef __SWITCH__
+          IsNXCheatManagerOpen() || IsNXArtworkOrForwarderModalOpen() ||
+#endif
+          ImGuiFullscreen::IsChoiceDialogOpen() ||
           ImGuiFullscreen::IsFileSelectorOpen() || ImGuiFullscreen::IsInputDialogOpen() ||
           ImGuiFullscreen::IsMessageBoxDialogOpen());
 }
@@ -976,6 +999,12 @@ void FullscreenUI::Render()
 
   if (s_input_binding_type != InputBindingInfo::Type::Unknown)
     DrawInputBindingWindow();
+
+#ifdef __SWITCH__
+  if (IsNXCheatManagerOpen())
+    DrawNXCheatManagerModal();
+  DrawNXArtworkModals();
+#endif
 
   ImGuiFullscreen::EndLayout();
 
@@ -6085,6 +6114,7 @@ void FullscreenUI::DrawPauseMenu()
     const float item_w = LayoutScale(366);
     const float item_h = LayoutScale(37);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(3)));
+    ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
     float q_active_y = -1.0f;
     struct QDraw { ImVec2 p; const char* icon; const char* label; const char* badge; bool enabled; bool focused; };
     std::vector<QDraw> qdraws;
@@ -6237,8 +6267,12 @@ void FullscreenUI::DrawPauseMenu()
         if (qbtn(ICON_FA_WRENCH, "Mods & Cheats", enabled_cheats ? cheat_badge.c_str() : nullptr, has_game))
         {
           SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+#ifdef __SWITCH__
+          OpenNXCheatManagerModal(System::GetGameSerial(), System::GetGameTitle(), System::GetGameTitle(), true);
+#else
           s_current_main_window = MainWindowType::None;
           DoCheatsMenu();
+#endif
         }
         if (qbtn(ICON_FA_TROPHY, "Achievements & Trophies", nullptr, Achievements::HasAchievementsOrLeaderboards()))
         {
@@ -6286,8 +6320,12 @@ void FullscreenUI::DrawPauseMenu()
         }
         if (qbtn(ICON_FA_FROWN_OPEN, "Cheat List", nullptr, !serial.empty() && g_settings.enable_cheats))
         {
+#ifdef __SWITCH__
+          OpenNXCheatManagerModal(System::GetGameSerial(), System::GetGameTitle(), System::GetGameTitle(), true);
+#else
           s_current_main_window = MainWindowType::None;
           DoCheatsMenu();
+#endif
         }
         if (qbtn(ICON_FA_GAMEPAD, "Toggle Analog"))
         {
@@ -6332,6 +6370,7 @@ void FullscreenUI::DrawPauseMenu()
       break;
     }
     flush_qdraws();
+    ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     EndFullscreenWindow();
   }
@@ -7877,6 +7916,8 @@ static void OpenSwitchShortcut(std::string entry_path, std::string entry_serial,
       }, "Create / Update", "Cancel");
   });
 }
+#include "fullscreen_ui_cheats.inl"
+#include "fullscreen_ui_artwork.inl"
 #include "fullscreen_ui_switch.inl"
 #endif
 
@@ -8172,6 +8213,93 @@ void FullscreenUI::DrawGameListSettingsContent()
     {
       Host::OnCoverDownloaderOpenRequested();
     }
+#ifdef __SWITCH__
+    MenuHeading("Artwork & SteamGridDB");
+    const std::string masked_key = NXArtwork::MaskApiKey(NXArtwork::LoadApiKey());
+    if (MenuButtonWithValue(ICON_FA_KEY "  SteamGridDB API Key",
+                            "Use your own API key (stored locally on SD, never logged).",
+                            masked_key.c_str()))
+    {
+      OpenNXSteamGridDBKeyDialog();
+    }
+    const std::string batch_val = s_batch_art.active
+                                    ? fmt::format("{}/{}", s_batch_art.index, s_batch_art.queue.size())
+                                    : "Ready";
+    if (MenuButtonWithValue(ICON_FA_DOWNLOAD "  Batch Download Missing Artwork",
+                            s_batch_art.active ? "Select to cancel running download."
+                                               : "Fetch missing covers only; existing custom artwork is preserved.",
+                            batch_val.c_str()))
+    {
+      StartNXBatchArtworkDownload();
+    }
+    if (MenuButton(ICON_FA_IMAGE "  Manage Game Artwork...",
+                   "Import local images, search SteamGridDB, or crop/zoom/pan covers."))
+    {
+      ImGuiFullscreen::ChoiceDialogOptions choices;
+      std::vector<std::string> paths;
+      {
+        auto glock = GameList::GetLock();
+        for (u32 i = 0; i < GameList::GetEntryCount(); i++)
+        {
+          if (const GameList::Entry* e = GameList::GetEntryByIndex(i))
+          {
+            choices.emplace_back(e->title, false);
+            paths.push_back(e->path);
+          }
+        }
+      }
+      if (!choices.empty())
+      {
+        OpenChoiceDialog("Choose Game for Artwork", false, std::move(choices),
+                         [paths = std::move(paths)](s32 idx, const std::string&, bool) {
+                           CloseChoiceDialog();
+                           if (idx < 0 || static_cast<size_t>(idx) >= paths.size())
+                             return;
+                           auto glock = GameList::GetLock();
+                           if (const GameList::Entry* e = GameList::GetEntryForPath(paths[idx].c_str()))
+                             OpenNXArtworkModal(*e);
+                         });
+      }
+    }
+
+    MenuHeading("HOME Forwarders");
+    const size_t fwd_count = SwitchShortcuts::List().size();
+    if (MenuButtonWithValue(ICON_FA_HOME "  Manage HOME Forwarders...",
+                            "Review, edit, recreate, or remove forwarder records safely.",
+                            fmt::format("{} saved", fwd_count).c_str()))
+    {
+      OpenNXForwarderManagerModal();
+    }
+    if (MenuButton(ICON_FA_PLUS_SQUARE "  Create HOME Forwarder...",
+                   "Pick a library game to customize its HOME title and 256x256 icon."))
+    {
+      ImGuiFullscreen::ChoiceDialogOptions choices;
+      std::vector<std::string> paths;
+      {
+        auto glock = GameList::GetLock();
+        for (u32 i = 0; i < GameList::GetEntryCount(); i++)
+        {
+          if (const GameList::Entry* e = GameList::GetEntryByIndex(i))
+          {
+            choices.emplace_back(e->title, false);
+            paths.push_back(e->path);
+          }
+        }
+      }
+      if (!choices.empty())
+      {
+        OpenChoiceDialog("Choose Game for HOME Forwarder", false, std::move(choices),
+                         [paths = std::move(paths)](s32 idx, const std::string&, bool) {
+                           CloseChoiceDialog();
+                           if (idx < 0 || static_cast<size_t>(idx) >= paths.size())
+                             return;
+                           auto glock = GameList::GetLock();
+                           if (const GameList::Entry* e = GameList::GetEntryForPath(paths[idx].c_str()))
+                             OpenNXForwarderModal(e->path, e->serial, e->title, GameList::GetCoverImagePathForEntry(e));
+                         });
+      }
+    }
+#endif
   }
 
   MenuHeading(FSUI_CSTR("Operations"));

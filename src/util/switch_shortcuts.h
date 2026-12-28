@@ -2,8 +2,17 @@
 #pragma once
 #include <string>
 #include <string_view>
+#include <vector>
 class Error;
 namespace SwitchShortcuts {
+struct Record
+{
+  std::string key;
+  std::string path;
+  std::string serial;
+  std::string title;
+  std::string cover;
+};
 inline constexpr const char* InstallationPath="sdmc:/switch/duckstation-nx/duckstation.nro";
 constexpr bool ValidKey(std::string_view key) {
   if(key.size()!=64) return false;
@@ -30,4 +39,6 @@ bool PromptTitle(const std::string& path, const std::string& serial, std::string
 bool Create(const std::string& path,const std::string& serial,const std::string& title,
             const std::string& cover,Error* error);
 bool Resolve(std::string_view key,std::string* path,Error* error);
+std::vector<Record> List();
+bool RemoveRecord(std::string_view key, Error* error);
 }

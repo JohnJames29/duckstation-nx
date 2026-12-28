@@ -81,6 +81,7 @@ bool Create(const std::string& path,const std::string& serial,const std::string&
     config.SetStringValue("Shortcut","Path",path.c_str());
     config.SetStringValue("Shortcut","Serial",serial.c_str());
     config.SetStringValue("Shortcut","Title",title.c_str());
+    if(!cover.empty()) config.SetStringValue("Shortcut","Cover",cover.c_str());
     if(!config.Save(error)) return false;
   }
   // Back up before installing: lack of SD space cannot replace a working icon
@@ -110,6 +111,54 @@ bool Resolve(std::string_view key,std::string* path,Error* error)
     Error::SetStringFmt(error,"Game missing or moved: {}. Select the current game or M3U playlist in the library and choose Create / Update HOME Shortcut. Your saves and mappings remain in DuckStation.",*path);
     path->clear(); return false;
   }
+  return true;
+}
+std::vector<Record> List()
+{
+  std::vector<Record> out;
+  FileSystem::FindResultsArray results;
+  if(!FileSystem::FindFiles(RecordDirectory,"*.ini",FILESYSTEM_FIND_FILES,&results))
+    return out;
+  for(const FILESYSTEM_FIND_DATA& fd:results) {
+    const std::string stem=std::string(Path::GetFileTitle(fd.FileName));
+    if(!ValidKey(stem)) continue;
+    INISettingsInterface config(fd.FileName);
+    if(!config.Load()||config.GetUIntValue("Shortcut","Version",0u)!=1) continue;
+    Record r;
+    r.key=stem;
+    r.path=config.GetStringValue("Shortcut","Path");
+    r.serial=config.GetStringValue("Shortcut","Serial");
+    r.title=config.GetStringValue("Shortcut","Title");
+    r.cover=config.GetStringValue("Shortcut","Cover");
+    out.push_back(std::move(r));
+  }
+  std::sort(out.begin(),out.end(),[](const Record& a,const Record& b){ return a.title<b.title; });
+  return out;
+}
+bool RemoveRecord(std::string_view key, Error* error)
+{
+  if(!ValidKey(key)) {
+    Error::SetString(error,"Invalid shortcut record key.");
+    return false;
+  }
+  const std::string base=Path::Combine(RecordDirectory,std::string(key)+".ini");
+  const std::string pending=base+".pending";
+  const std::string backup=base+".backup";
+  bool removed=false;
+  if(FileSystem::FileExists(base.c_str())) {
+    if(!FileSystem::DeleteFile(base.c_str())) {
+      Error::SetString(error,"Could not remove shortcut record file from SD card.");
+      return false;
+    }
+    removed=true;
+  }
+  if(FileSystem::FileExists(pending.c_str())) FileSystem::DeleteFile(pending.c_str());
+  if(FileSystem::FileExists(backup.c_str())) FileSystem::DeleteFile(backup.c_str());
+  if(!removed) {
+    Error::SetString(error,"Shortcut record was already removed.");
+    return false;
+  }
+  fsdevCommitDevice("sdmc");
   return true;
 }
 }

@@ -207,6 +207,14 @@ bool HTTPDownloaderCurl::StartRequest(HTTPDownloader::Request* request)
     curl_easy_setopt(req->handle, CURLOPT_POSTFIELDS, request->post_data.c_str());
   }
 
+  if (!request->headers.empty())
+  {
+    for (const std::string& h : request->headers)
+      req->header_list = curl_slist_append(req->header_list, h.c_str());
+    if (req->header_list)
+      curl_easy_setopt(req->handle, CURLOPT_HTTPHEADER, req->header_list);
+  }
+
   Log_DevPrintf("Started HTTP request for '%s'", HTTPDownloader::GetSafeURL(req->url).c_str());
   req->state.store(Request::State::Started, std::memory_order_release);
   req->start_time = Common::Timer::GetCurrentValue();
@@ -216,6 +224,8 @@ bool HTTPDownloaderCurl::StartRequest(HTTPDownloader::Request* request)
   {
     Log_ErrorFmt("curl_multi_add_handle() returned {}", static_cast<int>(err));
     req->callback(HTTP_STATUS_ERROR, std::string(), req->data);
+    if (req->header_list)
+      curl_slist_free_all(req->header_list);
     curl_easy_cleanup(req->handle);
     delete req;
     return false;
@@ -229,6 +239,8 @@ void HTTPDownloaderCurl::CloseRequest(HTTPDownloader::Request* request)
   Request* req = static_cast<Request*>(request);
   DebugAssert(req->handle);
   curl_multi_remove_handle(m_multi_handle, req->handle);
+  if (req->header_list)
+    curl_slist_free_all(req->header_list);
   curl_easy_cleanup(req->handle);
   delete req;
 }

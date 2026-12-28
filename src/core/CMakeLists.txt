@@ -9,6 +9,8 @@ add_library(core
   nx_card_storage.cpp
   nx_compatibility_trace.cpp
   nx_compatibility.cpp
+  nx_artwork.cpp
+  nx_artwork.h
   nx_trophies.cpp
   nx_trophies.h
   offline_achievements.cpp

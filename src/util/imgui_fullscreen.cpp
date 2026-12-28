@@ -1432,10 +1432,8 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
     ImGui::PushFont(summary_font);
 #ifdef __SWITCH__
     ImDrawList* sdl = ImGui::GetWindowDrawList();
-    sdl->PushClipRect(summary_bb.Min, summary_bb.Max, true);
-    sdl->AddText(summary_font, summary_font->FontSize, summary_bb.Min, ImGui::GetColorU32(ImGuiCol_Text), summary,
-                 nullptr, summary_bb.GetWidth());
-    sdl->PopClipRect();
+    ImGui::RenderTextEllipsis(sdl, summary_bb.Min, summary_bb.Max, summary_bb.Max.x, summary_bb.Max.x, summary,
+                              nullptr, nullptr);
 #else
     ImGui::RenderTextClipped(summary_bb.Min, summary_bb.Max, summary, nullptr, nullptr, ImVec2(0.0f, 0.0f),
                              &summary_bb);
@@ -3259,21 +3257,64 @@ void ImGuiFullscreen::DrawNotifications(ImVec2& position, float spacing)
       }
     }
 
-    const ImVec2 box_min(position.x, actual_y);
+    const bool is_trophy = notif.key.starts_with("achievement_unlock_") || notif.key == "achievement_mastery" ||
+                           notif.title.find(ICON_FA_TROPHY) != std::string::npos;
+    float slide_offset_x = 0.0f;
+    if (is_trophy && !s_reduce_animations)
+    {
+      if (time_passed < NOTIFICATION_FADE_IN_TIME)
+        slide_offset_x = (1.0f - Easing::OutExpo(time_passed / NOTIFICATION_FADE_IN_TIME)) * LayoutScale(64.0f);
+      else if (time_passed > (notif.duration - NOTIFICATION_FADE_OUT_TIME))
+        slide_offset_x = (1.0f - std::min((notif.duration - time_passed) / NOTIFICATION_FADE_OUT_TIME, 1.0f)) * LayoutScale(36.0f);
+    }
+
+    const ImVec2 box_min(position.x + slide_offset_x, actual_y);
     const ImVec2 box_max(box_min.x + box_width, box_min.y + box_height);
+    const float card_rounding = is_trophy ? LayoutScale(12.0f) : rounding;
     const u32 background_color = (toast_background_color & ~IM_COL32_A_MASK) | (opacity << IM_COL32_A_SHIFT);
-    const u32 border_color = (toast_border_color & ~IM_COL32_A_MASK) | (opacity << IM_COL32_A_SHIFT);
+    u32 border_color = (toast_border_color & ~IM_COL32_A_MASK) | (opacity << IM_COL32_A_SHIFT);
+
+    u32 tier_accent = IM_COL32(106, 174, 255, opacity);
+    if (is_trophy)
+    {
+      if (notif.title.find("Platinum") != std::string::npos)
+        tier_accent = IM_COL32(137, 196, 255, opacity);
+      else if (notif.title.find("Gold") != std::string::npos)
+        tier_accent = IM_COL32(242, 201, 76, opacity);
+      else if (notif.title.find("Silver") != std::string::npos)
+        tier_accent = IM_COL32(203, 213, 225, opacity);
+      else if (notif.title.find("Bronze") != std::string::npos)
+        tier_accent = IM_COL32(217, 138, 84, opacity);
+      border_color = (tier_accent & ~IM_COL32_A_MASK) | (((opacity * 175u) / 255u) << IM_COL32_A_SHIFT);
+    }
 
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     dl->AddRectFilled(ImVec2(box_min.x + shadow_size, box_min.y + shadow_size),
                       ImVec2(box_max.x + shadow_size, box_max.y + shadow_size),
-                      IM_COL32(20, 20, 20, (180 * opacity) / 255u), rounding, ImDrawFlags_RoundCornersAll);
-    dl->AddRectFilled(box_min, box_max, background_color, rounding, ImDrawFlags_RoundCornersAll);
-    dl->AddRect(box_min, box_max, border_color, rounding, ImDrawFlags_RoundCornersAll,
-                ImGuiFullscreen::LayoutScale(1.0f));
+                      IM_COL32(10, 14, 24, (190 * opacity) / 255u), card_rounding, ImDrawFlags_RoundCornersAll);
+    dl->AddRectFilled(box_min, box_max, background_color, card_rounding, ImDrawFlags_RoundCornersAll);
+    if (is_trophy)
+    {
+      // Metallic PlayStation-style tier accent bar on the left edge
+      const float bar_w = LayoutScale(6.0f);
+      dl->AddRectFilled(box_min, ImVec2(box_min.x + bar_w, box_max.y), tier_accent, card_rounding,
+                        ImDrawFlags_RoundCornersLeft);
+    }
+    dl->AddRect(box_min, box_max, border_color, card_rounding, ImDrawFlags_RoundCornersAll,
+                ImGuiFullscreen::LayoutScale(is_trophy ? 1.6f : 1.0f));
 
     const ImVec2 badge_min(box_min.x + horizontal_padding, box_min.y + vertical_padding);
     const ImVec2 badge_max(badge_min.x + badge_size, badge_min.y + badge_size);
+    if (is_trophy)
+    {
+      dl->AddRectFilled(ImVec2(badge_min.x - LayoutScale(2.0f), badge_min.y - LayoutScale(2.0f)),
+                        ImVec2(badge_max.x + LayoutScale(2.0f), badge_max.y + LayoutScale(2.0f)),
+                        IM_COL32(0, 0, 0, (110 * opacity) / 255u), LayoutScale(8.0f));
+      dl->AddRect(ImVec2(badge_min.x - LayoutScale(2.0f), badge_min.y - LayoutScale(2.0f)),
+                  ImVec2(badge_max.x + LayoutScale(2.0f), badge_max.y + LayoutScale(2.0f)),
+                  (tier_accent & ~IM_COL32_A_MASK) | (((opacity * 190u) / 255u) << IM_COL32_A_SHIFT),
+                  LayoutScale(8.0f), 0, LayoutScale(1.2f));
+    }
     if (!notif.badge_path.empty())
     {
       GPUTexture* tex = GetCachedTexture(notif.badge_path.c_str());

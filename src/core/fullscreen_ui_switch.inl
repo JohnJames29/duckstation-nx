@@ -381,7 +381,7 @@ bool Control(const char* id, const char* text, float x, float y, float w, float 
                 LayoutScale((focused || hovered) ? 2.2f : 1.0f));
   }
 
-  const ImVec4 text_col = enabled ? ((primary && s_theme != NXTheme::Anniversary) ? ImVec4(1, 1, 1, 1) : UIPrimaryTextColor) : UIDisabledColor;
+  const ImVec4 text_col = enabled ? ((primary && s_theme != NXTheme::Anniversary && (focused || hovered || s_theme != NXTheme::Light)) ? ImVec4(1, 1, 1, 1) : UIPrimaryTextColor) : UIDisabledColor;
   const float px = LayoutScale(font_size);
   ImFont* const font = SwitchFontForSize(font_size);
   if (centered)
@@ -552,7 +552,7 @@ void DrawChrome(bool can_enter_content)
       dl->AddRectFilled(a, b, Ink(UIPrimaryLightColor), LayoutScale(9));
       dl->AddRect(a, b, Ink(UITextHighlightColor), LayoutScale(9), 0, LayoutScale(2));
     }
-    const ImVec4 text_color = (active && !anniversary) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focus ? UIBackgroundTextColor : UIDisabledColor));
+    const ImVec4 text_color = (active && !anniversary && (s_focus_zone == FocusZone::Sidebar || s_theme != NXTheme::Light)) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focus ? UIBackgroundTextColor : UIDisabledColor));
     Label(32, y + 10, 28, 19.0f, page_icons[i], text_color);
     Label(68, y + 11, 124, 18.5f, page_names[i], text_color);
     if (clicked && !ModalActive()) {
@@ -1007,9 +1007,9 @@ void DrawDashboardHome()
 int NextInspectorIdx(int cur, int dir, bool can_resume, bool has_serial)
 {
   const auto valid = [can_resume, has_serial](int i) {
-    return i == 0 || (i == 1 && can_resume) || (i == 2 && has_serial) || i == 3 || i == 4;
+    return i == 0 || (i == 1 && can_resume) || (i == 2 && has_serial) || i == 3 || i == 4 || i == 5;
   };
-  for (int i = cur + dir; i >= 0 && i <= 4; i += dir)
+  for (int i = cur + dir; i >= 0 && i <= 5; i += dir)
   {
     if (valid(i))
       return i;
@@ -1023,7 +1023,7 @@ void DrawGameDetails(const GameList::Entry& e)
   const bool has_serial = !e.serial.empty();
   if ((s_lib_inspector_idx == 1 && !can_resume) || (s_lib_inspector_idx == 2 && !has_serial))
     s_lib_inspector_idx = NextInspectorIdx(s_lib_inspector_idx, -1, can_resume, has_serial);
-  s_lib_inspector_idx = std::clamp(s_lib_inspector_idx, 0, 4);
+  s_lib_inspector_idx = std::clamp(s_lib_inspector_idx, 0, 5);
 
   if (s_focus_zone == FocusZone::LibInspector)
   {
@@ -1054,43 +1054,48 @@ void DrawGameDetails(const GameList::Entry& e)
     s_inspector_fade = s_reduce_animations ? 1.0f : 0.30f;
   }
   const std::string clean_title = CleanDisplayTitle(e.title);
-  DrawCover(&e, Point(1016, 86), Point(1226, 268), 8.0f);
-  Label(1004, 278, 234, clean_title.size() > 30 ? 18.0f : 21.0f, clean_title.c_str(), UIPrimaryTextColor, true);
-  Label(1004, 326, 234, 14.0f, Metadata(e).c_str(), UIDisabledColor, true);
-  DrawGameStatusRow(1004, 360, e, true);
-  ImGui::GetWindowDrawList()->AddLine(Point(1004, 390), Point(1238, 390), Ink(UIPrimaryLineColor));
+  DrawCover(&e, Point(1036, 82), Point(1206, 250), 8.0f);
+  Label(1004, 260, 234, clean_title.size() > 30 ? 17.5f : 20.0f, clean_title.c_str(), UIPrimaryTextColor, true);
+  Label(1004, 306, 234, 13.5f, Metadata(e).c_str(), UIDisabledColor, true);
+  DrawGameStatusRow(1004, 340, e, true);
+  ImGui::GetWindowDrawList()->AddLine(Point(1004, 370), Point(1238, 370), Ink(UIPrimaryLineColor));
   if (s_inspector_fade < 1.0f)
   {
     s_inspector_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_inspector_fade + ImGui::GetIO().DeltaTime * 8.5f);
     ImVec4 iv = UIPrimaryColor;
     iv.w = (1.0f - s_inspector_fade) * 0.65f;
-    ImGui::GetWindowDrawList()->AddRectFilled(Point(994, 76), Point(1248, 386), Ink(iv), LayoutScale(10));
+    ImGui::GetWindowDrawList()->AddRectFilled(Point(994, 76), Point(1248, 366), Ink(iv), LayoutScale(10));
   }
-  if (Control("play", ICON_FA_PLAY "    Play", 1004, 398, 234, 38, true, true, false, 16.0f, 8.0f, insp_focus(0)))
+  if (Control("play", ICON_FA_PLAY "    Play", 1004, 380, 234, 35, true, true, false, 15.5f, 8.0f, insp_focus(0)))
   {
     s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 0;
     DoStartPath(e.path);
   }
-  if (Control("resume", ICON_FA_PLAY "    Resume", 1004, 444, 234, 38, false, can_resume, false, 16.0f, 8.0f, insp_focus(1)))
+  if (Control("resume", ICON_FA_PLAY "    Resume", 1004, 421, 234, 35, false, can_resume, false, 15.5f, 8.0f, insp_focus(1)))
   {
     s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 1;
     ResumeEntry(e);
   }
-  if (Control("settings", ICON_FA_COG "    Game Settings", 1004, 490, 234, 38, false, has_serial, false, 16.0f, 8.0f, insp_focus(2)))
+  if (Control("settings", ICON_FA_COG "    Game Settings", 1004, 462, 234, 35, false, has_serial, false, 15.5f, 8.0f, insp_focus(2)))
   {
     s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 2;
     SwitchToGameSettings(&e);
   }
   if (Control("favorite", InList(s_favorites, e.path) ? ICON_FA_STAR "    Remove Favorite" : ICON_FA_STAR "    Add to Favorites",
-              1004, 536, 234, 38, false, true, false, 16.0f, 8.0f, insp_focus(3)))
+              1004, 503, 234, 35, false, true, false, 15.5f, 8.0f, insp_focus(3)))
   {
     s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 3;
     ToggleMembership("GameList", "NXFavorites", e.path, s_favorites);
   }
-  if (Control("shortcut", ICON_FA_HOME "    Create HOME Shortcut", 1004, 582, 234, 38, false, true, false, 15.5f, 8.0f, insp_focus(4)))
+  if (Control("artwork", ICON_FA_IMAGE "    Manage Artwork", 1004, 544, 234, 35, false, true, false, 15.5f, 8.0f, insp_focus(4)))
   {
     s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 4;
-    OpenSwitchShortcut(e.path, e.serial, e.title, GameList::GetCoverImagePathForEntry(&e));
+    OpenNXArtworkModal(e);
+  }
+  if (Control("shortcut", ICON_FA_HOME "    HOME Shortcut", 1004, 585, 234, 35, false, true, false, 15.5f, 8.0f, insp_focus(5)))
+  {
+    s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 5;
+    OpenNXForwarderModal(e.path, e.serial, clean_title, GameList::GetCoverImagePathForEntry(&e));
   }
 }
 
@@ -1314,7 +1319,7 @@ void DrawDashboardLibrary(bool recents)
           FocusDashboardItem();
           s_apply_zone_focus = false;
         }
-        if (IsGamepadInputSource() ? (ImGui::IsItemFocused() || clicked) : clicked)
+        if (clicked)
         {
           s_selected_path = e->path;
           s_lib_grid_idx = static_cast<int>(index);
@@ -1470,11 +1475,45 @@ void DrawNXModsAndCheatsPage()
       "is active. Always keep backups in Save Manager before enabling game-modifying codes.");
   }
   ImGuiFullscreen::MenuHeading("Manage Library Game Cheats");
-  if (ImGuiFullscreen::MenuButton(ICON_FA_LIST "  Open Cheat Manager...",
-        "Select a game by serial/region to view, add, edit, import, or toggle cheat codes."))
+  const bool hardcore_cfg = bsi->GetBoolValue("Cheevos", "ChallengeMode", false);
+  if (hardcore_cfg)
   {
-    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
-    ShowToast("Cheat Manager", "Full interactive editor arriving in the next step.");
+    ImGuiFullscreen::MenuButton(ICON_FA_LOCK "  Hardcore Mode Active in Settings",
+                                "Cheats you save here remain stored but will not run while Hardcore mode is enabled.");
+  }
+  {
+    auto glock = GameList::GetLock();
+    const u32 gcount = GameList::GetEntryCount();
+    if (gcount == 0)
+    {
+      ImGuiFullscreen::MenuButton(ICON_FA_LIST "  No Scanned Games",
+                                  "Add games in Manage Games to configure per-game cheat codes.", false);
+    }
+    else
+    {
+      for (u32 i = 0; i < gcount; i++)
+      {
+        const GameList::Entry* e = GameList::GetEntryByIndex(i);
+        if (!e)
+          continue;
+        const std::string clean = CleanDisplayTitle(e->title);
+        const std::string title_cht = Path::Combine(EmuFolders::Cheats, fmt::format("{}.cht", e->title));
+        const std::string serial_cht = e->serial.empty() ? std::string()
+                                                         : Path::Combine(EmuFolders::Cheats, fmt::format("{}.cht", e->serial));
+        const bool has_custom = FileSystem::FileExists(title_cht.c_str()) ||
+                                (!serial_cht.empty() && FileSystem::FileExists(serial_cht.c_str()));
+        const std::string summary = fmt::format("{}  |  {}{}",
+                                                e->serial.empty() ? "No Serial" : e->serial.c_str(),
+                                                Settings::GetDiscRegionDisplayName(e->region),
+                                                has_custom ? "  |  Custom file" : "");
+        const std::string label = fmt::format(ICON_FA_WRENCH "  {}##cheat_{}", clean, i);
+        if (ImGuiFullscreen::MenuButtonWithValue(label.c_str(), summary.c_str(),
+                                                 has_custom ? "Custom" : "DB / Add"))
+        {
+          OpenNXCheatManagerModal(e->serial, e->title, clean, false);
+        }
+      }
+    }
   }
   ImGuiFullscreen::EndMenuButtons();
 }
@@ -1586,7 +1625,7 @@ void DrawDashboardSettings(bool achievements)
       dl->AddRect(a, b, Ink(UITextHighlightColor), LayoutScale(8), 0, LayoutScale(2.0f));
     }
 
-    const ImVec4 tcol = (active && !anniversary) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focused ? UIBackgroundTextColor : UIDisabledColor));
+    const ImVec4 tcol = (active && !anniversary && (s_focus_zone == FocusZone::SettingsCats || s_theme != NXTheme::Light)) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focused ? UIBackgroundTextColor : UIDisabledColor));
     Label(240, y + 12, 26, 17.5f, categories[i].icon, tcol);
     Label(272, y + 13, 148, 16.5f, categories[i].name, tcol);
     if (clicked && !ModalActive()) {
@@ -1757,8 +1796,10 @@ void DrawSwitchShell(bool home)
     }
     if (home) s_dashboard_page = DashboardPage::Home;
     else if (s_dashboard_page == DashboardPage::Home) s_dashboard_page = DashboardPage::Library;
+    const ImGuiWindowFlags dash_flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                        (ModalActive() ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs) : 0);
     if (BeginFullscreenWindow(ImVec2(0, 0), ImGui::GetIO().DisplaySize, "nx-dashboard", UIBackgroundColor, 0, 0,
-       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+       dash_flags)) {
       if (ResetFocusHere() && s_dashboard_page == DashboardPage::Settings && s_was_in_settings_content &&
           !ModalActive()) {
         EnterZone(FocusZone::SettingsContent);

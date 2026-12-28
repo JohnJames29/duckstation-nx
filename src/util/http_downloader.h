@@ -53,6 +53,7 @@ public:
     std::string url;
     std::string post_data;
     std::string content_type;
+    std::vector<std::string> headers;
     Data data;
     u64 start_time;
     s32 status_code = 0;
@@ -74,6 +75,8 @@ public:
   size_t GetMaxResponseSize() const { return m_max_response_size; }
 
   void CreateRequest(std::string url, Request::Callback callback, ProgressCallback* progress = nullptr);
+  void CreateRequestWithHeaders(std::string url, std::vector<std::string> headers, Request::Callback callback,
+                                ProgressCallback* progress = nullptr);
   void CreatePostRequest(std::string url, std::string post_data, Request::Callback callback,
                          ProgressCallback* progress = nullptr);
   void PollRequests();
