@@ -278,7 +278,12 @@ using ChoiceDialogOptions = std::vector<std::pair<std::string, bool>>;
 bool IsChoiceDialogOpen();
 void OpenChoiceDialog(std::string_view title, bool checkable, ChoiceDialogOptions options,
                       ChoiceDialogCallback callback);
+void OpenAnchoredChoiceDialog(std::string_view title, const ImRect& anchor, bool checkable, ChoiceDialogOptions options,
+                              ChoiceDialogCallback callback);
 void CloseChoiceDialog();
+void SetReduceAnimations(bool reduce);
+bool GetReduceAnimations();
+void SetBackgroundProgressSuppressed(bool suppressed);
 
 using InputStringDialogCallback = std::function<void(std::string text)>;
 bool IsInputDialogOpen();

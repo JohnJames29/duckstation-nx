@@ -111,6 +111,10 @@ static bool s_choice_dialog_checkable = false;
 static std::string s_choice_dialog_title;
 static ChoiceDialogOptions s_choice_dialog_options;
 static ChoiceDialogCallback s_choice_dialog_callback;
+static std::optional<ImRect> s_choice_dialog_anchor;
+static float s_choice_dialog_open_t = 1.0f;
+static bool s_reduce_animations = false;
+static bool s_suppress_background_progress = false;
 static ImGuiID s_enum_choice_button_id = 0;
 static s32 s_enum_choice_button_value = 0;
 static bool s_enum_choice_button_set = false;
@@ -1404,7 +1408,7 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
 
   const float midpoint = bb.Min.y + font->FontSize + LayoutScale(4.0f);
 #ifdef __SWITCH__
-  const float text_max_x = toggle_pos.x - LayoutScale(14.0f);
+  const float text_max_x = toggle_pos.x - LayoutScale(20.0f);
 #else
   const float text_max_x = bb.Max.x;
 #endif
@@ -1421,8 +1425,16 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
   if (summary)
   {
     ImGui::PushFont(summary_font);
+#ifdef __SWITCH__
+    ImDrawList* sdl = ImGui::GetWindowDrawList();
+    sdl->PushClipRect(summary_bb.Min, summary_bb.Max, true);
+    sdl->AddText(summary_font, summary_font->FontSize, summary_bb.Min, ImGui::GetColorU32(ImGuiCol_Text), summary,
+                 nullptr, summary_bb.GetWidth());
+    sdl->PopClipRect();
+#else
     ImGui::RenderTextClipped(summary_bb.Min, summary_bb.Max, summary, nullptr, nullptr, ImVec2(0.0f, 0.0f),
                              &summary_bb);
+#endif
     ImGui::PopFont();
   }
 
@@ -1432,15 +1444,17 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
   if (pressed)
     *v = !*v;
 
-  float t = *v ? 1.0f : 0.0f;
+  const ImGuiID toggle_id = ImGui::GetCurrentWindow()->GetID(title);
+  static std::unordered_map<ImGuiID, float> s_toggle_anim;
+  const float target = *v ? 1.0f : 0.0f;
+  float& t = s_toggle_anim.try_emplace(toggle_id, target).first->second;
+  if (s_reduce_animations)
+    t = target;
+  else
+    t += (target - t) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
+  if (std::fabs(target - t) < 0.005f)
+    t = target;
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImGuiContext& g = *GImGui;
-  if (g.LastActiveId == g.CurrentWindow->GetID(title)) // && g.LastActiveIdTimer < ANIM_SPEED)
-  {
-    static constexpr const float ANIM_SPEED = 0.08f;
-    float t_anim = ImSaturate(g.LastActiveIdTimer / ANIM_SPEED);
-    t = *v ? (t_anim) : (1.0f - t_anim);
-  }
 
   ImU32 col_bg;
   ImU32 col_knob;
@@ -1604,9 +1618,19 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, s32* v
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, LayoutScale(26.0f));
+#endif
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(ImGuiFullscreen::LAYOUT_MENU_BUTTON_X_PADDING,
                                                               ImGuiFullscreen::LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f)
+                                                                 : ImVec4(0.03f, 0.05f, 0.10f, 0.56f));
+#endif
 
   if (ImGui::BeginPopupModal(title, nullptr,
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
@@ -1622,6 +1646,10 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, s32* v
     ImGui::EndPopup();
   }
 
+#ifdef __SWITCH__
+  ImGui::PopStyleColor(3);
+  ImGui::PopStyleVar(2);
+#endif
   ImGui::PopStyleVar(3);
   ImGui::PopFont();
 
@@ -1677,9 +1705,19 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, float*
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, LayoutScale(26.0f));
+#endif
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(ImGuiFullscreen::LAYOUT_MENU_BUTTON_X_PADDING,
                                                               ImGuiFullscreen::LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f)
+                                                                 : ImVec4(0.03f, 0.05f, 0.10f, 0.56f));
+#endif
 
   if (ImGui::BeginPopupModal(title, nullptr,
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
@@ -1695,6 +1733,10 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, float*
     ImGui::EndPopup();
   }
 
+#ifdef __SWITCH__
+  ImGui::PopStyleColor(3);
+  ImGui::PopStyleVar(2);
+#endif
   ImGui::PopStyleVar(3);
   ImGui::PopFont();
 
@@ -2256,12 +2298,21 @@ void ImGuiFullscreen::DrawFileSelector()
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.0f));
+#endif
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                       LayoutScale(LAYOUT_MENU_BUTTON_X_PADDING, LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
   ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBg, UIPrimaryDarkColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIPrimaryColor);
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f)
+                                                                 : ImVec4(0.03f, 0.05f, 0.10f, 0.56f));
+#endif
 
   bool is_open = !WantsToCloseMenu();
   bool directory_selected = false;
@@ -2304,6 +2355,10 @@ void ImGuiFullscreen::DrawFileSelector()
 
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar(3);
+#ifdef __SWITCH__
+  ImGui::PopStyleColor(3);
+  ImGui::PopStyleVar(1);
+#endif
   ImGui::PopFont();
 
   if (is_open)
@@ -2351,6 +2406,21 @@ void ImGuiFullscreen::DrawFileSelector()
   }
 }
 
+void ImGuiFullscreen::SetReduceAnimations(bool reduce)
+{
+  s_reduce_animations = reduce;
+}
+
+bool ImGuiFullscreen::GetReduceAnimations()
+{
+  return s_reduce_animations;
+}
+
+void ImGuiFullscreen::SetBackgroundProgressSuppressed(bool suppressed)
+{
+  s_suppress_background_progress = suppressed;
+}
+
 bool ImGuiFullscreen::IsChoiceDialogOpen()
 {
   return s_choice_dialog_open;
@@ -2367,7 +2437,16 @@ void ImGuiFullscreen::OpenChoiceDialog(std::string_view title, bool checkable, C
   s_choice_dialog_title = fmt::format("{}##choice_dialog", title);
   s_choice_dialog_options = std::move(options);
   s_choice_dialog_callback = std::move(callback);
+  s_choice_dialog_anchor.reset();
+  s_choice_dialog_open_t = s_reduce_animations ? 1.0f : 0.0f;
   QueueResetFocus();
+}
+
+void ImGuiFullscreen::OpenAnchoredChoiceDialog(std::string_view title, const ImRect& anchor, bool checkable,
+                                               ChoiceDialogOptions options, ChoiceDialogCallback callback)
+{
+  OpenChoiceDialog(title, checkable, std::move(options), std::move(callback));
+  s_choice_dialog_anchor = anchor;
 }
 
 void ImGuiFullscreen::CloseChoiceDialog()
@@ -2377,6 +2456,8 @@ void ImGuiFullscreen::CloseChoiceDialog()
 
   s_choice_dialog_open = false;
   s_choice_dialog_checkable = false;
+  s_choice_dialog_anchor.reset();
+  s_choice_dialog_open_t = 1.0f;
   std::string().swap(s_choice_dialog_title);
   ChoiceDialogOptions().swap(s_choice_dialog_options);
   ChoiceDialogCallback().swap(s_choice_dialog_callback);
@@ -2388,6 +2469,13 @@ void ImGuiFullscreen::DrawChoiceDialog()
   if (!s_choice_dialog_open)
     return;
 
+  if (s_reduce_animations)
+    s_choice_dialog_open_t = 1.0f;
+  else
+    s_choice_dialog_open_t = std::min(1.0f, s_choice_dialog_open_t + ImGui::GetIO().DeltaTime * 9.5f);
+  const float ease = 1.0f - (1.0f - s_choice_dialog_open_t) * (1.0f - s_choice_dialog_open_t) *
+                              (1.0f - s_choice_dialog_open_t);
+
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
 #ifdef __SWITCH__
@@ -2396,22 +2484,61 @@ void ImGuiFullscreen::DrawChoiceDialog()
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                       LayoutScale(LAYOUT_MENU_BUTTON_X_PADDING, LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(0.25f, ease));
   ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBg, UIPrimaryDarkColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIPrimaryColor);
 #ifdef __SWITCH__
+  const bool anchored = s_choice_dialog_anchor.has_value();
   ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
   ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
-  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f)
-                                                                 : ImVec4(0.03f, 0.05f, 0.10f, 0.56f));
-  const float width = LayoutScale(640.0f);
-  const float title_height =
-    g_large_font->FontSize + ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f;
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg,
+                        anchored ? (s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.18f * ease)
+                                                  : ImVec4(0.03f, 0.05f, 0.10f, 0.30f * ease))
+                                 : (s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f * ease)
+                                                  : ImVec4(0.03f, 0.05f, 0.10f, 0.56f * ease)));
+  float width = LayoutScale(640.0f);
+  const float title_height = anchored ? LayoutScale(16.0f)
+    : (g_large_font->FontSize + ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f);
+  if (anchored)
+  {
+    float max_label = LayoutScale(180.0f);
+    for (const auto& opt : s_choice_dialog_options)
+    {
+      const float lw = g_large_font->CalcTextSizeA(g_large_font->FontSize, FLT_MAX, 0.0f, opt.first.c_str()).x;
+      max_label = std::max(max_label, lw);
+    }
+    width = std::clamp(max_label + LayoutScale(92.0f), LayoutScale(260.0f), LayoutScale(520.0f));
+  }
   const float height =
-    std::min(LayoutScale(520.0f),
+    std::min(LayoutScale(anchored ? 390.0f : 520.0f),
              title_height + LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY + (LAYOUT_MENU_BUTTON_Y_PADDING * 2.0f)) *
-                              static_cast<float>(s_choice_dialog_options.size()));
+                              static_cast<float>(std::max<size_t>(1, s_choice_dialog_options.size())));
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  ImVec2 pos = (display - LayoutScale(0.0f, LAYOUT_FOOTER_HEIGHT)) * 0.5f;
+  ImVec2 pivot(0.5f, 0.5f);
+  if (anchored)
+  {
+    const ImRect& a = *s_choice_dialog_anchor;
+    const float margin = LayoutScale(14.0f);
+    const float max_y = display.y - LayoutScale(LAYOUT_FOOTER_HEIGHT + 16.0f) - height;
+    float px = a.Max.x - width;
+    px = std::clamp(px, margin, std::max(margin, display.x - width - margin));
+    float py = a.Max.y + LayoutScale(6.0f);
+    if (py > max_y && (a.Min.y - height - LayoutScale(6.0f)) >= margin)
+      py = a.Min.y - height - LayoutScale(6.0f);
+    py = std::clamp(py, margin, std::max(margin, max_y));
+    pos = ImVec2(std::floor(px + 0.5f), std::floor(py + (1.0f - ease) * LayoutScale(8.0f) + 0.5f));
+    pivot = ImVec2(0.0f, 0.0f);
+  }
+  else
+  {
+    pos.y += (1.0f - ease) * LayoutScale(10.0f);
+  }
+  ImGui::SetNextWindowSize(ImVec2(width, height));
+  ImGui::SetNextWindowPos(pos, ImGuiCond_Always, pivot);
 #else
+  const bool anchored = false;
   const float width = LayoutScale(600.0f);
   const float title_height =
     g_large_font->FontSize + ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f;
@@ -2419,18 +2546,29 @@ void ImGuiFullscreen::DrawChoiceDialog()
     std::min(LayoutScale(480.0f),
              title_height + LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY + (LAYOUT_MENU_BUTTON_Y_PADDING * 2.0f)) *
                               static_cast<float>(s_choice_dialog_options.size()));
-#endif
   ImGui::SetNextWindowSize(ImVec2(width, height));
   ImGui::SetNextWindowPos((ImGui::GetIO().DisplaySize - LayoutScale(0.0f, LAYOUT_FOOTER_HEIGHT)) * 0.5f,
                           ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+#endif
   ImGui::OpenPopup(s_choice_dialog_title.c_str());
 
   bool is_open = !WantsToCloseMenu();
   s32 choice = -1;
+  const ImGuiWindowFlags flags =
+    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+    (anchored ? ImGuiWindowFlags_NoTitleBar : 0);
 
-  if (ImGui::BeginPopupModal(s_choice_dialog_title.c_str(), &is_open,
-                             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+  if (ImGui::BeginPopupModal(s_choice_dialog_title.c_str(), &is_open, flags))
   {
+#ifdef __SWITCH__
+    if (anchored && ImGui::IsMouseClicked(0))
+    {
+      const ImVec2 wmin = ImGui::GetWindowPos();
+      const ImVec2 wmax = wmin + ImGui::GetWindowSize();
+      if (!ImGui::IsMouseHoveringRect(wmin, wmax, false))
+        is_open = false;
+    }
+#endif
     ImGui::PushStyleColor(ImGuiCol_Text, UIBackgroundTextColor);
 
     BeginMenuButtons();
@@ -2482,7 +2620,7 @@ void ImGuiFullscreen::DrawChoiceDialog()
   }
 
   ImGui::PopStyleColor(3);
-  ImGui::PopStyleVar(3);
+  ImGui::PopStyleVar(4);
 #ifdef __SWITCH__
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar(1);
@@ -2712,12 +2850,21 @@ void ImGuiFullscreen::DrawMessageDialog()
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.0f));
+#endif
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                       LayoutScale(LAYOUT_MENU_BUTTON_X_PADDING, LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
   ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBg, UIPrimaryDarkColor);
   ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIPrimaryColor);
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f)
+                                                                 : ImVec4(0.03f, 0.05f, 0.10f, 0.56f));
+#endif
 
   bool is_open = !s_message_dialog_scrollable || !WantsToCloseMenu();
   const u32 flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
@@ -2772,6 +2919,10 @@ void ImGuiFullscreen::DrawMessageDialog()
 
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar(4);
+#ifdef __SWITCH__
+  ImGui::PopStyleColor(3);
+  ImGui::PopStyleVar(1);
+#endif
   ImGui::PopFont();
 
   if (!is_open || result.has_value())
@@ -2893,6 +3044,8 @@ void ImGuiFullscreen::CloseBackgroundProgressDialog(const char* str_id)
 
 void ImGuiFullscreen::DrawBackgroundProgressDialogs(ImVec2& position, float spacing)
 {
+  if (s_suppress_background_progress)
+    return;
   std::unique_lock<std::mutex> lock(s_background_progress_lock);
   if (s_background_progress_dialogs.empty())
     return;
@@ -3212,22 +3365,25 @@ void ImGuiFullscreen::SetTheme(bool light, bool anniversary)
   s_anniversary_theme = anniversary;
 #ifdef __SWITCH__
   // Shared surface roles for every fullscreen page, dialog and notification.
-  UIBackgroundColor = light ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0x0e1322, 0xff);
-  UIBackgroundTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
-  UIBackgroundLineColor = light ? HEX_TO_IMVEC4(0xc8cdd4, 0xff) : HEX_TO_IMVEC4(0x25304b, 0xff);
-  UIBackgroundHighlightColor = light ? HEX_TO_IMVEC4(0xb4d3fa, 0xff) : HEX_TO_IMVEC4(0x295be8, 0xff);
-  UIPopupBackgroundColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x151c2f, 0xff);
-  UIPrimaryColor = light ? HEX_TO_IMVEC4(0xf6f7fa, 0xff) : HEX_TO_IMVEC4(0x151c2f, 0xff);
-  UIPrimaryLightColor = light ? HEX_TO_IMVEC4(0xa8ccf7, 0xff) : HEX_TO_IMVEC4(0x23335a, 0xff);
-  UIPrimaryDarkColor = light ? HEX_TO_IMVEC4(0xe4e7ed, 0xff) : HEX_TO_IMVEC4(0x0b101d, 0xff);
-  UIPrimaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
-  UIDisabledColor = light ? HEX_TO_IMVEC4(0x626a75, 0xff) : HEX_TO_IMVEC4(0x92a1c0, 0xff);
-  UITextHighlightColor = light ? HEX_TO_IMVEC4(0x135ba5, 0xff) : HEX_TO_IMVEC4(0x70b5ff, 0xff);
-  UIPrimaryLineColor = light ? HEX_TO_IMVEC4(0xc9cdd4, 0xff) : HEX_TO_IMVEC4(0x2c3959, 0xff);
-  UISecondaryColor = light ? HEX_TO_IMVEC4(0xe7eaf0, 0xff) : HEX_TO_IMVEC4(0x1e2740, 0xff);
-  UISecondaryStrongColor = light ? HEX_TO_IMVEC4(0x2777d9, 0xff) : HEX_TO_IMVEC4(0x2f6bff, 0xff);
-  UISecondaryWeakColor = light ? HEX_TO_IMVEC4(0xcfe3fc, 0xff) : HEX_TO_IMVEC4(0x192a56, 0xff);
-  UISecondaryTextColor = light ? HEX_TO_IMVEC4(0x181c23, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
+  UIBackgroundColor = light ? (anniversary ? HEX_TO_IMVEC4(0xe5e8ee, 0xff) : HEX_TO_IMVEC4(0xdde1e9, 0xff))
+                            : HEX_TO_IMVEC4(0x0e1322, 0xff);
+  UIBackgroundTextColor = light ? HEX_TO_IMVEC4(0x161a22, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
+  UIBackgroundLineColor = light ? HEX_TO_IMVEC4(0xb8c0cc, 0xff) : HEX_TO_IMVEC4(0x25304b, 0xff);
+  UIBackgroundHighlightColor = light ? HEX_TO_IMVEC4(0xaacdfb, 0xff) : HEX_TO_IMVEC4(0x295be8, 0xff);
+  UIPopupBackgroundColor = light ? (anniversary ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0xe7ebf1, 0xff))
+                                 : HEX_TO_IMVEC4(0x151c2f, 0xff);
+  UIPrimaryColor = light ? (anniversary ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0xe7ebf1, 0xff))
+                         : HEX_TO_IMVEC4(0x151c2f, 0xff);
+  UIPrimaryLightColor = light ? HEX_TO_IMVEC4(0xb5d4fb, 0xff) : HEX_TO_IMVEC4(0x23335a, 0xff);
+  UIPrimaryDarkColor = light ? HEX_TO_IMVEC4(0xd2d7e0, 0xff) : HEX_TO_IMVEC4(0x0b101d, 0xff);
+  UIPrimaryTextColor = light ? HEX_TO_IMVEC4(0x161a22, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
+  UIDisabledColor = light ? HEX_TO_IMVEC4(0x5b6370, 0xff) : HEX_TO_IMVEC4(0x92a1c0, 0xff);
+  UITextHighlightColor = light ? HEX_TO_IMVEC4(0x1258a0, 0xff) : HEX_TO_IMVEC4(0x70b5ff, 0xff);
+  UIPrimaryLineColor = light ? HEX_TO_IMVEC4(0xb9c1cd, 0xff) : HEX_TO_IMVEC4(0x2c3959, 0xff);
+  UISecondaryColor = light ? HEX_TO_IMVEC4(0xd8dde6, 0xff) : HEX_TO_IMVEC4(0x1e2740, 0xff);
+  UISecondaryStrongColor = light ? HEX_TO_IMVEC4(0x2472d4, 0xff) : HEX_TO_IMVEC4(0x2f6bff, 0xff);
+  UISecondaryWeakColor = light ? HEX_TO_IMVEC4(0xc8defa, 0xff) : HEX_TO_IMVEC4(0x192a56, 0xff);
+  UISecondaryTextColor = light ? HEX_TO_IMVEC4(0x161a22, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
   return;
 #endif
 

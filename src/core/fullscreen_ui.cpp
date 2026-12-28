@@ -199,6 +199,7 @@ using ImGuiFullscreen::MulAlpha;
 using ImGuiFullscreen::NavButton;
 using ImGuiFullscreen::NavTab;
 using ImGuiFullscreen::NavTitle;
+using ImGuiFullscreen::OpenAnchoredChoiceDialog;
 using ImGuiFullscreen::OpenChoiceDialog;
 using ImGuiFullscreen::OpenConfirmMessageDialog;
 using ImGuiFullscreen::OpenFileSelector;
@@ -629,8 +630,12 @@ enum class NXTheme { Dark, Light, Anniversary };
 static constexpr const char* s_theme_names[] = {"DuckStation Dark", "DuckStation Light", "PlayStation 30th Anniversary"};
 static NXTheme s_theme;
 static bool s_animate_symbols;
+static bool s_reduce_animations;
 static bool s_startup_presentation;
 static double s_startup_time;
+static float s_theme_fade = 1.0f;
+static float s_quick_open_t = 1.0f;
+static float s_quick_pill_y = -1.0f;
 static bool s_nx_quick_graphics = false;
 static int s_nx_quick_slot = 1;
 static void DrawSwitchShell(bool home);
@@ -658,8 +663,10 @@ bool FullscreenUI::Initialize()
   s_theme = static_cast<NXTheme>(std::clamp(Host::GetBaseIntSettingValue("Main", "NXTheme",
     Host::GetBaseBoolSettingValue("Main", "UseLightFullscreenUITheme", false) ? 1 : 0), 0, 2));
   s_animate_symbols = Host::GetBaseBoolSettingValue("Main", "NXAnimateSymbols", true);
+  s_reduce_animations = Host::GetBaseBoolSettingValue("Main", "NXReduceAnimations", false);
   s_startup_presentation = Host::GetBaseBoolSettingValue("Main", "NXStartupPresentation", true);
   s_startup_time = -1.0;
+  ImGuiFullscreen::SetReduceAnimations(s_reduce_animations);
   ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark, s_theme == NXTheme::Anniversary);
 #else
   ImGuiFullscreen::SetTheme(Host::GetBaseBoolSettingValue("Main", "UseLightFullscreenUITheme", false));
@@ -709,7 +716,8 @@ bool FullscreenUI::AreAnyDialogsOpen()
 {
   return (s_save_state_selector_open || s_about_window_open ||
           s_input_binding_type != InputBindingInfo::Type::Unknown || ImGuiFullscreen::IsChoiceDialogOpen() ||
-          ImGuiFullscreen::IsFileSelectorOpen());
+          ImGuiFullscreen::IsFileSelectorOpen() || ImGuiFullscreen::IsInputDialogOpen() ||
+          ImGuiFullscreen::IsMessageBoxDialogOpen());
 }
 
 void FullscreenUI::CheckForConfigChanges(const Settings& old_settings)
@@ -805,6 +813,10 @@ void FullscreenUI::OpenPauseMenu()
   PauseForMenuOpen(true);
   s_current_main_window = MainWindowType::PauseMenu;
   s_current_pause_submenu = PauseSubMenu::None;
+#ifdef __SWITCH__
+  s_quick_open_t = s_reduce_animations ? 1.0f : 0.0f;
+  s_quick_pill_y = -1.0f;
+#endif
   QueueResetFocus();
   ForceKeyNavEnabled();
   FixStateIfPaused();
@@ -1528,6 +1540,112 @@ void FullscreenUI::DrawLandingWindow()
 
 void FullscreenUI::DrawStartGameWindow()
 {
+#ifdef __SWITCH__
+  const ImVec2 disp = ImGui::GetIO().DisplaySize;
+  const auto pt = [](float x, float y) { return ImGuiFullscreen::LayoutScale(x, y); };
+  const auto px = [](float x, float y) {
+    const ImVec2 v = ImGuiFullscreen::LayoutScale(x, y);
+    return ImVec2(std::floor(v.x + 0.5f), std::floor(v.y + 0.5f));
+  };
+  const auto ink = [](const ImVec4& c) { return ImGui::GetColorU32(c); };
+  const bool dark = s_theme == NXTheme::Dark;
+  const bool anniversary = s_theme == NXTheme::Anniversary;
+
+  if (BeginFullscreenWindow(ImVec2(0.0f, 0.0f), disp, "switch_start_game", UIBackgroundColor, 0.0f, 0.0f,
+                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+  {
+    const bool focus_reset = ResetFocusHere();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddImage(s_app_icon_texture.get(), pt(22, 11), pt(66, 55));
+    dl->AddText(g_large_font, LayoutScale(25), px(75, 11), ink(UIBackgroundTextColor), "DuckStation-NX");
+    dl->AddText(g_medium_font, LayoutScale(15), px(76, 37), ink(UIDisabledColor), "Start Game / BIOS");
+    for (int i = 0; i < 4; i++)
+      DrawSwitchSymbol(dl, i, (anniversary ? 988.f : 1094.f) + 46 * i, 31.0f, 11.5f, ink(UIDisabledColor), 2.2f);
+    if (anniversary)
+      ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 0), LayoutScale(60));
+
+    const ImVec2 ca = pt(310, 134), cb = pt(970, 560);
+    dl->AddRectFilled(ca, cb, ink(UIPrimaryColor), LayoutScale(14.0f));
+    dl->AddRect(ca, cb, ink(UIPrimaryLineColor), LayoutScale(14.0f), 0, LayoutScale(1.0f));
+    dl->AddText(g_large_font, LayoutScale(26), px(346, 158), ink(UIPrimaryTextColor), "Start PlayStation");
+    dl->AddText(g_medium_font, LayoutScale(15.5f), px(346, 192), ink(UIDisabledColor),
+                "Launch a disc image directly, boot the PlayStation BIOS, or resume a state.");
+    dl->AddLine(pt(346, 226), pt(934, 226), ink(UIPrimaryLineColor), LayoutScale(1.0f));
+
+    struct Item { const char* icon; const char* title; const char* sub; };
+    static constexpr Item items[] = {
+      {ICON_FA_COMPACT_DISC, "Start Disc Image / File", "Browse your SD card for .cue, .chd, .bin, or .pbp images."},
+      {ICON_FA_HDD, "Start PlayStation BIOS", "Boot to the console shell without a disc inserted."},
+      {ICON_FA_SAVE, "Load Global Save State", "Resume from an existing global save state slot."},
+      {ICON_FA_UNDO, "Back", "Return to the DuckStation-NX dashboard."},
+    };
+    int triggered = -1;
+    for (int i = 0; i < 4; i++)
+    {
+      const float y = 244.0f + i * 74.0f;
+      const ImVec2 ba = pt(346, y), bb = pt(934, y + 62.0f);
+      ImGui::SetCursorScreenPos(ba);
+      ImGui::PushID(i);
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
+      if (ImGui::Button("##start_item", bb - ba))
+        triggered = i;
+      if (focus_reset && i == 0)
+        ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+      const bool focused = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+      ImGui::PopStyleColor(3);
+      ImGui::PopID();
+
+      if (focused)
+        DrawSwitchActivePill(dl, ba, bb, 10.0f, true);
+      else
+      {
+        dl->AddRectFilled(ba, bb, ink(UISecondaryColor), LayoutScale(10.0f));
+        dl->AddRect(ba, bb, ink(UIPrimaryLineColor), LayoutScale(10.0f));
+      }
+      const ImVec4 tcol = (focused && !anniversary) ? ImVec4(1, 1, 1, 1) : UIPrimaryTextColor;
+      const ImVec4 scol = (focused && !anniversary) ? ImVec4(0.86f, 0.93f, 1.0f, 1.0f) : UIDisabledColor;
+      dl->AddText(g_medium_font, LayoutScale(20.0f), px(368, y + 19), ink(tcol), items[i].icon);
+      dl->AddText(g_medium_font, LayoutScale(18.5f), px(406, y + 11), ink(tcol), items[i].title);
+      dl->AddText(g_medium_font, LayoutScale(14.5f), px(406, y + 36), ink(scol), items[i].sub);
+    }
+
+    dl->AddLine(pt(0, 661), pt(1280, 661), ink(UIBackgroundLineColor), LayoutScale(1.0f));
+    DrawSwitchControllersBar(dl, 31.0f);
+    if (anniversary)
+      ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 662), LayoutScale(58));
+    const bool swapped = std::strcmp(ConfirmKeyIcon(), ICON_PF_BUTTON_B) == 0;
+    const char* confirm_key = swapped ? "B" : "A";
+    const char* cancel_key = swapped ? "A" : "B";
+    const float right_x = anniversary ? 1154.0f : 1252.0f;
+    const float total_w = MeasureSwitchButtonHint("Y", "Load State") + MeasureSwitchButtonHint(cancel_key, "Back") +
+                          MeasureSwitchButtonHint(confirm_key, "Confirm") - 24.0f;
+    float hx = right_x - total_w;
+    hx += DrawSwitchButtonHint(dl, hx, 678.0f, "Y", "Load State");
+    hx += DrawSwitchButtonHint(dl, hx, 678.0f, cancel_key, "Back");
+    DrawSwitchButtonHint(dl, hx, 678.0f, confirm_key, "Confirm");
+
+    if (!AreAnyDialogsOpen())
+    {
+      if (triggered == 0) DoStartFile();
+      else if (triggered == 1) DoStartBIOS();
+      else if (triggered == 2) OpenSaveStateSelector(true);
+      else if (triggered == 3 || WantsToCloseMenu())
+      {
+        s_current_main_window = MainWindowType::Landing;
+        QueueResetFocus();
+      }
+      else if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadInput, false) || ImGui::IsKeyPressed(ImGuiKey_F1, false))
+      {
+        OpenSaveStateSelector(true);
+      }
+    }
+    (void)dark;
+  }
+  EndFullscreenWindow();
+  return;
+#endif
   ImVec2 menu_pos, menu_size;
   DrawLandingTemplate(&menu_pos, &menu_size);
 
@@ -1592,6 +1710,102 @@ void FullscreenUI::DrawStartGameWindow()
 
 void FullscreenUI::DrawExitWindow()
 {
+#ifdef __SWITCH__
+  const ImVec2 disp = ImGui::GetIO().DisplaySize;
+  const auto pt = [](float x, float y) { return ImGuiFullscreen::LayoutScale(x, y); };
+  const auto px = [](float x, float y) {
+    const ImVec2 v = ImGuiFullscreen::LayoutScale(x, y);
+    return ImVec2(std::floor(v.x + 0.5f), std::floor(v.y + 0.5f));
+  };
+  const auto ink = [](const ImVec4& c) { return ImGui::GetColorU32(c); };
+  const bool anniversary = s_theme == NXTheme::Anniversary;
+
+  if (BeginFullscreenWindow(ImVec2(0.0f, 0.0f), disp, "switch_exit", UIBackgroundColor, 0.0f, 0.0f,
+                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+  {
+    const bool focus_reset = ResetFocusHere();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddImage(s_app_icon_texture.get(), pt(22, 11), pt(66, 55));
+    dl->AddText(g_large_font, LayoutScale(25), px(75, 11), ink(UIBackgroundTextColor), "DuckStation-NX");
+    dl->AddText(g_medium_font, LayoutScale(15), px(76, 37), ink(UIDisabledColor), "PlayStation\xC2\xAE Emulator");
+    for (int i = 0; i < 4; i++)
+      DrawSwitchSymbol(dl, i, (anniversary ? 988.f : 1094.f) + 46 * i, 31.0f, 11.5f, ink(UIDisabledColor), 2.2f);
+    if (anniversary)
+      ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 0), LayoutScale(60));
+
+    const ImVec2 ca = pt(380, 196), cb = pt(900, 496);
+    dl->AddRectFilled(ca, cb, ink(UIPrimaryColor), LayoutScale(14.0f));
+    dl->AddRect(ca, cb, ink(UIPrimaryLineColor), LayoutScale(14.0f), 0, LayoutScale(1.0f));
+
+    dl->AddImage(s_app_icon_texture.get(), pt(416, 228), pt(468, 280));
+    dl->AddText(g_large_font, LayoutScale(26), px(484, 228), ink(UIPrimaryTextColor), "Exit DuckStation-NX?");
+    dl->AddText(g_medium_font, LayoutScale(15.5f), px(484, 262), ink(UIDisabledColor),
+                "Close the emulator and return to your launcher.");
+    dl->AddLine(pt(416, 304), pt(864, 304), ink(UIPrimaryLineColor), LayoutScale(1.0f));
+
+    const float bw = 214.0f, bh = 52.0f, by = 334.0f;
+    static constexpr struct { const char* icon; const char* title; const char* sub; } btns[] = {
+      {ICON_FA_UNDO, "Back", "Return to DuckStation"},
+      {ICON_FA_POWER_OFF, "Exit", "Close to launcher"},
+    };
+    int action = -1;
+    for (int i = 0; i < 2; i++)
+    {
+      const float bx = 416.0f + i * 234.0f;
+      const ImVec2 ba = pt(bx, by), bb = pt(bx + bw, by + bh);
+      ImGui::SetCursorScreenPos(ba);
+      ImGui::PushID(i);
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
+      if (ImGui::Button("##exit_btn", bb - ba))
+        action = i;
+      if (focus_reset && i == 0)
+        ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+      const bool focused = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+      ImGui::PopStyleColor(3);
+      ImGui::PopID();
+
+      if (focused)
+        DrawSwitchActivePill(dl, ba, bb, 10.0f, true);
+      else
+      {
+        dl->AddRectFilled(ba, bb, ink(UISecondaryColor), LayoutScale(10.0f));
+        dl->AddRect(ba, bb, ink(UIPrimaryLineColor), LayoutScale(10.0f));
+      }
+      const ImVec4 tcol = (focused && !anniversary) ? ImVec4(1, 1, 1, 1) : UIPrimaryTextColor;
+      const ImVec4 scol = (focused && !anniversary) ? ImVec4(0.86f, 0.93f, 1.0f, 1.0f) : UIDisabledColor;
+      dl->AddText(g_medium_font, LayoutScale(18.0f), px(bx + 18, by + 15), ink(tcol), btns[i].icon);
+      dl->AddText(g_medium_font, LayoutScale(18.0f), px(bx + 48, by + 7), ink(tcol), btns[i].title);
+      dl->AddText(g_medium_font, LayoutScale(13.5f), px(bx + 48, by + 30), ink(scol), btns[i].sub);
+    }
+
+    dl->AddLine(pt(0, 661), pt(1280, 661), ink(UIBackgroundLineColor), LayoutScale(1.0f));
+    DrawSwitchControllersBar(dl, 31.0f);
+    if (anniversary)
+      ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 662), LayoutScale(58));
+    const bool swapped = std::strcmp(ConfirmKeyIcon(), ICON_PF_BUTTON_B) == 0;
+    const char* confirm_key = swapped ? "B" : "A";
+    const char* cancel_key = swapped ? "A" : "B";
+    const float right_x = anniversary ? 1154.0f : 1252.0f;
+    const float total_w = MeasureSwitchButtonHint(cancel_key, "Back") + MeasureSwitchButtonHint(confirm_key, "Confirm") - 24.0f;
+    float hx = right_x - total_w;
+    hx += DrawSwitchButtonHint(dl, hx, 678.0f, cancel_key, "Back");
+    DrawSwitchButtonHint(dl, hx, 678.0f, confirm_key, "Confirm");
+
+    if (action == 0 || WantsToCloseMenu())
+    {
+      s_current_main_window = MainWindowType::Landing;
+      QueueResetFocus();
+    }
+    else if (action == 1)
+    {
+      DoRequestExit();
+    }
+  }
+  EndFullscreenWindow();
+  return;
+#endif
   ImVec2 menu_pos, menu_size;
   DrawLandingTemplate(&menu_pos, &menu_size);
 
@@ -1940,10 +2154,15 @@ void FullscreenUI::DrawInputBindingWindow()
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(ImGuiFullscreen::LAYOUT_MENU_BUTTON_X_PADDING,
                                                               ImGuiFullscreen::LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPrimaryColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.03f, 0.04f, 0.08f, 0.68f));
 
   if (ImGui::BeginPopupModal(title, nullptr,
                              ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs))
@@ -1957,7 +2176,8 @@ void FullscreenUI::DrawInputBindingWindow()
     ImGui::EndPopup();
   }
 
-  ImGui::PopStyleVar(4);
+  ImGui::PopStyleColor(4);
+  ImGui::PopStyleVar(5);
   ImGui::PopFont();
 }
 
@@ -2017,6 +2237,9 @@ void FullscreenUI::DrawIntListSetting(SettingsInterface* bsi, const char* title,
 
   if (MenuButtonWithValue(title, summary, value_text, enabled, height, font, summary_font))
   {
+#ifdef __SWITCH__
+    const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+#endif
     ImGuiFullscreen::ChoiceDialogOptions cd_options;
     cd_options.reserve(option_count + 1);
     if (game_settings)
@@ -2027,7 +2250,11 @@ void FullscreenUI::DrawIntListSetting(SettingsInterface* bsi, const char* title,
                                                   std::string(options[i]),
                               (i == static_cast<size_t>(index)));
     }
+#ifdef __SWITCH__
+    OpenAnchoredChoiceDialog(title, anchor, false, std::move(cd_options),
+#else
     OpenChoiceDialog(title, false, std::move(cd_options),
+#endif
                      [game_settings, section, key, option_offset](s32 index, const std::string& title, bool checked) {
                        if (index >= 0)
                        {
@@ -2072,10 +2299,16 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(ImGuiFullscreen::LAYOUT_MENU_BUTTON_X_PADDING,
                                                               ImGuiFullscreen::LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, LayoutScale(26.0f));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPrimaryColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.03f, 0.04f, 0.08f, 0.68f));
 
   bool is_open = true;
   if (ImGui::BeginPopupModal(title, &is_open,
@@ -2098,7 +2331,8 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
 
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(10.0f));
     if (MenuButtonWithoutSummary(FSUI_CSTR("OK"), true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, g_large_font,
-                                 ImVec2(0.5f, 0.0f)))
+                                 ImVec2(0.5f, 0.0f)) ||
+        (!ImGui::IsAnyItemActive() && WantsToCloseMenu()))
     {
       ImGui::CloseCurrentPopup();
     }
@@ -2107,7 +2341,8 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
     ImGui::EndPopup();
   }
 
-  ImGui::PopStyleVar(4);
+  ImGui::PopStyleColor(4);
+  ImGui::PopStyleVar(6);
   ImGui::PopFont();
 }
 
@@ -2130,10 +2365,16 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(ImGuiFullscreen::LAYOUT_MENU_BUTTON_X_PADDING,
                                                               ImGuiFullscreen::LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, LayoutScale(26.0f));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPrimaryColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.03f, 0.04f, 0.08f, 0.68f));
 
   bool is_open = true;
   if (ImGui::BeginPopupModal(title, &is_open,
@@ -2159,7 +2400,8 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
 
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(10.0f));
     if (MenuButtonWithoutSummary(FSUI_CSTR("OK"), true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, g_large_font,
-                                 ImVec2(0.5f, 0.0f)))
+                                 ImVec2(0.5f, 0.0f)) ||
+        (!ImGui::IsAnyItemActive() && WantsToCloseMenu()))
     {
       ImGui::CloseCurrentPopup();
     }
@@ -2168,7 +2410,8 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
     ImGui::EndPopup();
   }
 
-  ImGui::PopStyleVar(4);
+  ImGui::PopStyleColor(4);
+  ImGui::PopStyleVar(6);
   ImGui::PopFont();
 }
 
@@ -2584,13 +2827,20 @@ void FullscreenUI::DrawStringListSetting(SettingsInterface* bsi, const char* tit
                                               "Use Global Setting",
                           enabled, height, font, summary_font))
   {
+#ifdef __SWITCH__
+    const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+#endif
     ImGuiFullscreen::ChoiceDialogOptions cd_options;
     cd_options.reserve(option_count + 1);
     if (game_settings)
       cd_options.emplace_back("Use Global Setting", !value.has_value());
     for (size_t i = 0; i < option_count; i++)
       cd_options.emplace_back(options[i], (value.has_value() && i == static_cast<size_t>(index)));
+#ifdef __SWITCH__
+    OpenAnchoredChoiceDialog(title, anchor, false, std::move(cd_options),
+#else
     OpenChoiceDialog(title, false, std::move(cd_options),
+#endif
                      [game_settings, section, key, option_values](s32 index, const std::string& title, bool checked) {
                        if (index >= 0)
                        {
@@ -2638,6 +2888,9 @@ void FullscreenUI::DrawEnumSetting(SettingsInterface* bsi, const char* title, co
                                                     FSUI_CSTR("Use Global Setting"),
                           enabled, height, font, summary_font))
   {
+#ifdef __SWITCH__
+    const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+#endif
     ImGuiFullscreen::ChoiceDialogOptions cd_options;
     cd_options.reserve(static_cast<u32>(option_count) + 1);
     if (game_settings)
@@ -2645,8 +2898,13 @@ void FullscreenUI::DrawEnumSetting(SettingsInterface* bsi, const char* title, co
     for (u32 i = 0; i < static_cast<u32>(option_count); i++)
       cd_options.emplace_back(to_display_string_function(static_cast<DataType>(i)),
                               (typed_value.has_value() && i == static_cast<u32>(typed_value.value())));
+#ifdef __SWITCH__
+    OpenAnchoredChoiceDialog(
+      title, anchor, false, std::move(cd_options),
+#else
     OpenChoiceDialog(
       title, false, std::move(cd_options),
+#endif
       [section, key, to_string_function, game_settings](s32 index, const std::string& title, bool checked) {
         if (index >= 0)
         {
@@ -3215,17 +3473,25 @@ void FullscreenUI::DrawInterfaceSettingsPage()
   if (MenuButtonWithValue(ICON_FA_PAINT_BRUSH " Theme", "Apply a theme throughout DuckStation.",
                           s_theme_names[static_cast<int>(s_theme)]))
   {
+    const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     ImGuiFullscreen::ChoiceDialogOptions choices;
     for (int i = 0; i < 3; i++)
       choices.emplace_back(s_theme_names[i], i == static_cast<int>(s_theme));
-    OpenChoiceDialog("Theme", false, std::move(choices), [](s32 i, const std::string&, bool) {
+    OpenAnchoredChoiceDialog("Theme", anchor, false, std::move(choices), [](s32 i, const std::string&, bool) {
       CloseChoiceDialog();
       if (i < 0 || i > 2) return;
       s_theme = static_cast<NXTheme>(i);
+      s_theme_fade = 0.0f;
       Host::SetBaseIntSettingValue("Main", "NXTheme", i);
       ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark, s_theme == NXTheme::Anniversary);
       SetSettingsChanged(nullptr);
     });
+  }
+  if (DrawToggleSetting(bsi, "Reduce interface animations", "Minimize menu transitions, fades, and floating symbols.",
+                        "Main", "NXReduceAnimations", false))
+  {
+    s_reduce_animations = bsi->GetBoolValue("Main", "NXReduceAnimations", false);
+    ImGuiFullscreen::SetReduceAnimations(s_reduce_animations);
   }
   if (DrawToggleSetting(bsi, "Decorative animations", "Slowly fade the four symbols beneath the sidebar.",
                         "Main", "NXAnimateSymbols", true))
@@ -5532,20 +5798,38 @@ void FullscreenUI::DrawSwitchControllersBar(ImDrawList* dl, float start_x)
     }
     else
     {
-      icon_w = 34.0f;
-      dl->AddRect(pt(x + 2.0f, cy - 10.0f), pt(x + 32.0f, cy + 5.5f), color, LayoutScale(6.5f), 0, stroke);
-      dl->AddRect(pt(x + 1.0f, cy - 3.5f), pt(x + 11.0f, cy + 10.5f), color, LayoutScale(4.5f), 0, stroke);
-      dl->AddRect(pt(x + 23.0f, cy - 3.5f), pt(x + 33.0f, cy + 10.5f), color, LayoutScale(4.5f), 0, stroke);
-      dl->AddRectFilled(pt(x + 4.0f, cy - 8.0f), pt(x + 30.0f, cy + 3.5f), ImGui::GetColorU32(UIBackgroundColor), LayoutScale(4.5f));
-      dl->AddLine(pt(x + 7.5f, cy - 2.5f), pt(x + 13.5f, cy - 2.5f), color, std::max(1.2f, LayoutScale(1.5f)));
-      dl->AddLine(pt(x + 10.5f, cy - 5.5f), pt(x + 10.5f, cy + 0.5f), color, std::max(1.2f, LayoutScale(1.5f)));
-      dl->AddCircleFilled(pt(x + 22.0f, cy - 4.0f), LayoutScale(1.4f), color, 8);
-      dl->AddCircleFilled(pt(x + 25.5f, cy - 1.0f), LayoutScale(1.4f), color, 8);
+      // Authentic Nintendo Switch Pro Controller outline (and GC variant if connected)
+      icon_w = 38.0f;
+      const ImU32 bg = ImGui::GetColorU32(UIBackgroundColor);
+      dl->AddRectFilled(pt(x + 3.0f, cy - 10.5f), pt(x + 35.0f, cy + 5.5f), color, LayoutScale(7.5f));
+      dl->AddRectFilled(pt(x + 4.8f, cy - 8.7f), pt(x + 33.2f, cy + 3.7f), bg, LayoutScale(6.0f));
+      // Flared angled grips
+      const ImVec2 lg[4] = {pt(x + 3.5f, cy - 2.0f), pt(x + 12.5f, cy + 1.0f), pt(x + 8.5f, cy + 11.5f), pt(x + 1.0f, cy + 9.5f)};
+      const ImVec2 rg[4] = {pt(x + 25.5f, cy + 1.0f), pt(x + 34.5f, cy - 2.0f), pt(x + 37.0f, cy + 9.5f), pt(x + 29.5f, cy + 11.5f)};
+      dl->AddQuad(lg[0], lg[1], lg[2], lg[3], color, stroke);
+      dl->AddQuad(rg[0], rg[1], rg[2], rg[3], color, stroke);
+      dl->AddRectFilled(pt(x + 5.0f, cy - 8.5f), pt(x + 33.0f, cy + 3.5f), bg, LayoutScale(5.5f));
+      // Shoulder trigger accents
+      dl->AddLine(pt(x + 7.0f, cy - 11.0f), pt(x + 14.5f, cy - 11.0f), color, std::max(1.2f, LayoutScale(1.4f)));
+      dl->AddLine(pt(x + 23.5f, cy - 11.0f), pt(x + 31.0f, cy - 11.0f), color, std::max(1.2f, LayoutScale(1.4f)));
+      // Upper-left thumbstick
+      dl->AddCircle(pt(x + 10.5f, cy - 4.2f), LayoutScale(2.7f), color, 12, std::max(1.1f, LayoutScale(1.3f)));
+      // Lower-left '+' D-pad
+      dl->AddLine(pt(x + 12.0f, cy + 1.5f), pt(x + 16.4f, cy + 1.5f), color, std::max(1.2f, LayoutScale(1.5f)));
+      dl->AddLine(pt(x + 14.2f, cy - 0.7f), pt(x + 14.2f, cy + 3.7f), color, std::max(1.2f, LayoutScale(1.5f)));
+      // Center '-' / '+' bridge ticks
+      dl->AddLine(pt(x + 15.6f, cy - 5.2f), pt(x + 17.6f, cy - 5.2f), subtle, std::max(1.0f, LayoutScale(1.2f)));
+      dl->AddLine(pt(x + 20.4f, cy - 5.2f), pt(x + 22.4f, cy - 5.2f), subtle, std::max(1.0f, LayoutScale(1.2f)));
+      // Upper-right ABXY diamond
+      for (const ImVec2 off : {ImVec2(0.0f, -2.3f), ImVec2(2.3f, 0.0f), ImVec2(0.0f, 2.3f), ImVec2(-2.3f, 0.0f)})
+        dl->AddCircleFilled(pt(x + 27.8f + off.x, cy - 3.8f + off.y), LayoutScale(1.05f), color, 8);
+      // Lower-right thumbstick
+      dl->AddCircle(pt(x + 23.5f, cy + 1.5f), LayoutScale(2.7f), color, 12, std::max(1.1f, LayoutScale(1.3f)));
     }
 
     char num[2] = {static_cast<char>('1' + p), 0};
     const ImVec2 ns = num_font->CalcTextSizeA(num_px, FLT_MAX, 0.0f, num);
-    const float nx = px(x + icon_w + 5.0f);
+    const float nx = px(x + icon_w + 6.0f);
     const float ny = std::floor(pt(0.0f, cy).y - ns.y * 0.5f + 0.5f);
     dl->AddText(num_font, num_px, ImVec2(nx, ny), subtle, num);
     x += icon_w + 30.0f;
@@ -5556,15 +5840,15 @@ float FullscreenUI::MeasureSwitchButtonHint(const char* key, const char* label)
 {
   (void)key;
   ImFont* const font = g_medium_font ? g_medium_font : g_large_font;
-  const ImVec2 ls = font->CalcTextSizeA(LayoutScale(16.5f), FLT_MAX, 0.0f, label);
-  return 26.0f + 9.0f + ImGuiFullscreen::LayoutUnscale(ls.x) + 24.0f;
+  const ImVec2 ls = font->CalcTextSizeA(LayoutScale(17.0f), FLT_MAX, 0.0f, label);
+  return 27.0f + 9.0f + ImGuiFullscreen::LayoutUnscale(ls.x) + 24.0f;
 }
 
 float FullscreenUI::DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* key, const char* label)
 {
   ImFont* const font = g_medium_font ? g_medium_font : g_large_font;
-  const float r = LayoutScale(13.0f);
-  const float cx = std::floor(LayoutScale(x + 13.0f) + 0.5f);
+  const float r = LayoutScale(13.5f);
+  const float cx = std::floor(LayoutScale(x + 13.5f) + 0.5f);
   const float cy = std::floor(LayoutScale(y + 12.5f) + 0.5f);
   const ImU32 fg = ImGui::GetColorU32(UIBackgroundTextColor);
   const ImU32 bg = ImGui::GetColorU32(UIBackgroundColor);
@@ -5572,19 +5856,21 @@ float FullscreenUI::DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const
 
   if (std::strcmp(key, "+") == 0)
   {
-    const float arm = std::max(4.0f, std::floor(LayoutScale(5.6f) + 0.5f));
-    const float ht = std::max(1.0f, std::floor(LayoutScale(1.45f) + 0.5f));
+    const float arm = std::max(5.0f, std::floor(LayoutScale(6.4f) + 0.5f));
+    const float ht = std::max(1.5f, std::floor(LayoutScale(1.6f) + 0.5f));
     dl->AddRectFilled(ImVec2(cx - arm, cy - ht), ImVec2(cx + arm, cy + ht), bg);
     dl->AddRectFilled(ImVec2(cx - ht, cy - arm), ImVec2(cx + ht, cy + arm), bg);
   }
   else
   {
-    const float ksize = LayoutScale(16.0f);
+    const float ksize = LayoutScale(17.0f);
     const ImVec2 ks = font->CalcTextSizeA(ksize, FLT_MAX, 0.0f, key);
-    dl->AddText(font, ksize, ImVec2(std::floor(cx - ks.x * 0.5f + 0.5f), std::floor(cy - ks.y * 0.5f + 0.5f)), bg, key);
+    dl->AddText(font, ksize,
+                ImVec2(std::floor(cx - ks.x * 0.5f + 0.5f), std::floor(cy - ks.y * 0.5f - LayoutScale(0.3f) + 0.5f)),
+                bg, key);
   }
 
-  const float lsize = LayoutScale(16.5f);
+  const float lsize = LayoutScale(17.0f);
   const ImVec2 ls = font->CalcTextSizeA(lsize, FLT_MAX, 0.0f, label);
   const float lx = std::floor(cx + r + LayoutScale(9.0f) + 0.5f);
   const float ly = std::floor(cy - ls.y * 0.5f + 0.5f);
@@ -5596,14 +5882,23 @@ void FullscreenUI::DrawPauseMenu()
 {
   const bool dark = s_theme == NXTheme::Dark;
   const bool anniversary = s_theme == NXTheme::Anniversary;
+  if (s_reduce_animations)
+    s_quick_open_t = 1.0f;
+  else
+    s_quick_open_t = std::min(1.0f, s_quick_open_t + ImGui::GetIO().DeltaTime * 8.0f);
+  const float qease = 1.0f - (1.0f - s_quick_open_t) * (1.0f - s_quick_open_t) * (1.0f - s_quick_open_t);
+  const float qslide = (1.0f - qease) * -18.0f;
   const ImVec2 display_size(ImGui::GetIO().DisplaySize);
   const auto pt = [](float x, float y) { return ImGuiFullscreen::LayoutScale(x, y); };
   const auto ink = [](const ImVec4& c) { return ImGui::GetColorU32(c); };
 
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
-  const ImU32 bg_left = dark ? IM_COL32(11, 16, 32, 248) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.97f));
-  const ImU32 bg_mid = dark ? IM_COL32(14, 19, 34, 215) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.84f));
-  const ImU32 bg_right = dark ? IM_COL32(14, 19, 34, 52) : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.24f));
+  const ImU32 bg_left = dark ? IM_COL32(11, 16, 32, static_cast<int>(248 * qease))
+                             : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.97f * qease));
+  const ImU32 bg_mid = dark ? IM_COL32(14, 19, 34, static_cast<int>(215 * qease))
+                            : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.84f * qease));
+  const ImU32 bg_right = dark ? IM_COL32(14, 19, 34, static_cast<int>(52 * qease))
+                              : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.24f * qease));
   dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(pt(560, 0).x, display_size.y), bg_left, bg_mid, bg_mid, bg_left);
   dl->AddRectFilledMultiColor(ImVec2(pt(560, 0).x, 0), display_size, bg_mid, bg_right, bg_right, bg_mid);
 
@@ -5675,7 +5970,7 @@ void FullscreenUI::DrawPauseMenu()
   }
 
   // Left Quick Menu list
-  if (BeginFullscreenWindow(pt(24, 118), pt(382, 526), "pause_menu", ImVec4(0, 0, 0, 0), 0.0f, 8.0f,
+  if (BeginFullscreenWindow(pt(24 + qslide, 118), pt(382, 526), "pause_menu", ImVec4(0, 0, 0, 0), 0.0f, 8.0f,
                             ImGuiWindowFlags_NoBackground))
   {
     const bool just_focused = ResetFocusHere();
@@ -5683,6 +5978,10 @@ void FullscreenUI::DrawPauseMenu()
     const float item_w = LayoutScale(362);
     const float item_h = LayoutScale(40);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(4)));
+    float q_active_y = -1.0f;
+    struct QDraw { ImVec2 p; const char* icon; const char* label; const char* badge; bool enabled; bool focused; };
+    std::vector<QDraw> qdraws;
+    qdraws.reserve(12);
 
     auto qbtn = [&](const char* icon, const char* label, const char* badge = nullptr, bool enabled = true, bool default_focus = false) -> bool {
       ImGui::BeginDisabled(!enabled);
@@ -5700,23 +5999,38 @@ void FullscreenUI::DrawPauseMenu()
       ImGui::EndDisabled();
 
       if (focused && enabled)
-        DrawSwitchActivePill(wdl, p, p + ImVec2(item_w, item_h), 8.0f, true);
-
-      const ImVec4 tcol = !enabled ? UIDisabledColor : ((focused && !anniversary) ? ImVec4(1, 1, 1, 1) : UIBackgroundTextColor);
-      const float lbl_px = LayoutScale(17.5f);
-      const float lbl_y = std::floor(p.y + (item_h - lbl_px) * 0.5f + 0.5f);
-      wdl->AddText(g_medium_font, lbl_px, ImVec2(std::floor(p.x + LayoutScale(14) + 0.5f), lbl_y), ink(tcol), icon);
-      wdl->AddText(g_medium_font, lbl_px, ImVec2(std::floor(p.x + LayoutScale(46) + 0.5f), lbl_y), ink(tcol), label);
-      if (badge)
-      {
-        const float bpx = LayoutScale(15.0f);
-        const ImVec2 bs = g_medium_font->CalcTextSizeA(bpx, FLT_MAX, 0.0f, badge);
-        const ImVec4 bcol = (focused && !anniversary) ? ImVec4(0.88f, 0.94f, 1.0f, 1.0f) : UIDisabledColor;
-        wdl->AddText(g_medium_font, bpx,
-                     ImVec2(std::floor(p.x + item_w - bs.x - LayoutScale(14) + 0.5f), std::floor(p.y + (item_h - bs.y) * 0.5f + 0.5f)),
-                     ink(bcol), badge);
-      }
+        q_active_y = p.y;
+      qdraws.push_back({p, icon, label, badge, enabled, focused});
       return pressed;
+    };
+
+    auto flush_qdraws = [&]() {
+      if (q_active_y >= 0.0f)
+      {
+        if (s_quick_pill_y < 0.0f || s_reduce_animations)
+          s_quick_pill_y = q_active_y;
+        else
+          s_quick_pill_y += (q_active_y - s_quick_pill_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 20.0f);
+        const ImVec2 pa(pt(24 + qslide, 0).x + LayoutScale(8.0f), s_quick_pill_y);
+        DrawSwitchActivePill(wdl, pa, pa + ImVec2(item_w, item_h), 8.0f, true);
+      }
+      for (const auto& q : qdraws)
+      {
+        const ImVec4 tcol = !q.enabled ? UIDisabledColor : ((q.focused && !anniversary) ? ImVec4(1, 1, 1, 1) : UIBackgroundTextColor);
+        const float lbl_px = LayoutScale(17.5f);
+        const float lbl_y = std::floor(q.p.y + (item_h - lbl_px) * 0.5f + 0.5f);
+        wdl->AddText(g_medium_font, lbl_px, ImVec2(std::floor(q.p.x + LayoutScale(14) + 0.5f), lbl_y), ink(tcol), q.icon);
+        wdl->AddText(g_medium_font, lbl_px, ImVec2(std::floor(q.p.x + LayoutScale(46) + 0.5f), lbl_y), ink(tcol), q.label);
+        if (q.badge)
+        {
+          const float bpx = LayoutScale(15.0f);
+          const ImVec2 bs = g_medium_font->CalcTextSizeA(bpx, FLT_MAX, 0.0f, q.badge);
+          const ImVec4 bcol = (q.focused && !anniversary) ? ImVec4(0.88f, 0.94f, 1.0f, 1.0f) : UIDisabledColor;
+          wdl->AddText(g_medium_font, bpx,
+                       ImVec2(std::floor(q.p.x + item_w - bs.x - LayoutScale(14) + 0.5f), std::floor(q.p.y + (item_h - bs.y) * 0.5f + 0.5f)),
+                       ink(bcol), q.badge);
+        }
+      }
     };
 
     auto qdiv = [&]() {
@@ -5881,6 +6195,7 @@ void FullscreenUI::DrawPauseMenu()
       }
       break;
     }
+    flush_qdraws();
     ImGui::PopStyleVar();
     EndFullscreenWindow();
   }
@@ -6777,8 +7092,13 @@ void FullscreenUI::DrawResumeStateSelector()
   ImGui::OpenPopup(FSUI_CSTR("Load Resume State"));
 
   ImGui::PushFont(g_large_font);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(12.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(24.0f, 22.0f));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPrimaryColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.03f, 0.04f, 0.08f, 0.68f));
 
   bool is_open = true;
   if (ImGui::BeginPopupModal(FSUI_CSTR("Load Resume State"), &is_open,
@@ -6841,7 +7161,8 @@ void FullscreenUI::DrawResumeStateSelector()
     ImGui::EndPopup();
   }
 
-  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(4);
+  ImGui::PopStyleVar(3);
   ImGui::PopFont();
 
   if (!is_open)
@@ -7824,23 +8145,44 @@ void FullscreenUI::DrawAboutWindow()
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(30.0f, 30.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.0f));
+#endif
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(24.0f, 22.0f));
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiFullscreen::UIPopupBackgroundColor);
+  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
+  ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_theme == NXTheme::Dark ? ImVec4(0.03f, 0.05f, 0.10f, 0.56f)
+                                                                            : ImVec4(0.08f, 0.12f, 0.20f, 0.34f));
+#endif
 
   if (ImGui::BeginPopupModal(FSUI_CSTR("About DuckStation"), &s_about_window_open,
                              ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize))
   {
+    BeginMenuButtons();
+#ifdef __SWITCH__
+    MenuHeading(FSUI_ICONSTR(ICON_FA_INFO_CIRCLE, "About DuckStation-NX"));
+    ImGui::PushFont(g_medium_font);
+    ImGui::TextWrapped("DuckStation is a free and open-source simulator/emulator of the Sony PlayStation(TM) "
+                       "console, focusing on playability, speed, and long-term maintainability.");
+    ImGui::Spacing();
+    ImGui::TextWrapped("DuckStation-NX %s  |  Commit %s", DUCKSTATION_NX_VERSION, g_scm_hash_str);
+    ImGui::TextWrapped("PS1 core: DuckStation  |  Switch port: RSDuck / SumavisionQ5");
+    ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf.");
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, UIDisabledColor);
+    ImGui::TextWrapped("\"PlayStation\" and \"PSX\" are registered trademarks of Sony Interactive Entertainment Europe "
+                       "Limited. Not affiliated with Sony Interactive Entertainment.");
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    ImGui::Spacing();
+#else
     ImGui::TextWrapped("%s",
                        FSUI_CSTR("DuckStation is a free and open-source simulator/emulator of the Sony PlayStation(TM) "
                                  "console, focusing on playability, speed, and long-term maintainability."));
     ImGui::NewLine();
-#ifdef __SWITCH__
-    ImGui::TextWrapped("DuckStation-NX %s", DUCKSTATION_NX_VERSION);
-    ImGui::TextWrapped("Git commit  %s", g_scm_hash_str);
-    ImGui::TextWrapped("PS1 core: DuckStation | Switch port: RSDuck / SumavisionQ5");
-    ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf. See bundled source and attribution notes.");
-#else
     ImGui::TextWrapped("Version: %s", g_scm_tag_str);
-#endif
     ImGui::NewLine();
     ImGui::TextWrapped(
       "%s", FSUI_CSTR("Duck icon by icons8 (https://icons8.com/icon/74847/platforms.undefined.short-title)"));
@@ -7851,8 +8193,6 @@ void FullscreenUI::DrawAboutWindow()
 
     ImGui::NewLine();
 
-    BeginMenuButtons();
-#ifndef __SWITCH__
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_GLOBE, "GitHub Repository"), false))
       ExitFullscreenAndOpenURL("https://github.com/stenzek/duckstation/");
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_COMMENT, "Discord Server"), false))
@@ -7876,6 +8216,10 @@ void FullscreenUI::DrawAboutWindow()
     ImGui::EndPopup();
   }
 
+#ifdef __SWITCH__
+  ImGui::PopStyleColor(4);
+  ImGui::PopStyleVar(1);
+#endif
   ImGui::PopStyleVar(2);
   ImGui::PopFont();
 }

@@ -95,8 +95,19 @@ private:
   bool m_baseline_connections = true;
 
   void UpdateState(u32 controller);
+  void UpdateTouch();
   void ReleaseState(u32 controller);
   void ResetAll();
   bool RefreshTopology();
+
+  bool m_touch_active = false;
+  bool m_touch_dragging = false;
+  bool m_touch_pressed_ui = false;
+  u32 m_touch_finger_id = 0;
+  float m_touch_start_x = 0.0f;
+  float m_touch_start_y = 0.0f;
+  float m_touch_last_x = 0.0f;
+  float m_touch_last_y = 0.0f;
+  int m_touch_park_frames = 0;
   void ReloadBindings();
 };

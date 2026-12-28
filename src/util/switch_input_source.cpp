@@ -10,7 +10,9 @@
 #include "common/timer.h"
 #include "common/switch_startup.h"
 #include "imgui_manager.h"
+#include "imgui.h"
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 
 #include "common/bitutils.h"
@@ -65,6 +67,7 @@ bool SwitchInputSource::Initialize(SettingsInterface&, std::unique_lock<std::mut
   s_instance=this;
   padConfigureInput(NUM_CONTROLLERS, HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadGc);
   hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
+  hidInitializeTouchScreen();
   padInitialize(&m_handheld, HidNpadIdType_Handheld);
   for (u32 i=0;i<NUM_CONTROLLERS;i++) {
     m_controllers[i].id=static_cast<HidNpadIdType>(i);
@@ -237,9 +240,160 @@ void SwitchInputSource::PollEvents()
   if(!System::IsValidOrInitializing()) m_player_limit=8;
   if(s_reset_requested.exchange(false)) { ResetAll(); m_baseline_connections = true; }
   // HID input while HOME or a system applet owns focus can report temporary absence.
-  if(appletGetFocusState()!=AppletFocusState_InFocus) { ResetAll(); m_baseline_connections = true; return; }
+  if(appletGetFocusState()!=AppletFocusState_InFocus) {
+    ResetAll();
+    m_touch_active = false;
+    m_touch_dragging = false;
+    m_touch_pressed_ui = false;
+    m_touch_park_frames = 0;
+    m_baseline_connections = true;
+    return;
+  }
   if(RefreshTopology()) ReloadBindings();
   for(u32 i=0;i<NUM_CONTROLLERS;i++) if(m_controllers[i].connected) UpdateState(i);
+  UpdateTouch();
+}
+
+void SwitchInputSource::UpdateTouch()
+{
+  if (!ImGui::GetCurrentContext())
+    return;
+
+  InputBindingKey left_btn{};
+  left_btn.source_type = InputSourceType::Pointer;
+  left_btn.source_subtype = InputSubclass::PointerButton;
+  left_btn.data = 0;
+
+  if (!FullscreenUI::HasActiveWindow())
+  {
+    if (m_touch_active || m_touch_pressed_ui || m_touch_park_frames > 0)
+    {
+      if (m_touch_pressed_ui)
+      {
+        ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+        ImGuiManager::ProcessPointerButtonEvent(left_btn, 0.0f);
+      }
+      ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+      m_touch_active = false;
+      m_touch_dragging = false;
+      m_touch_pressed_ui = false;
+      m_touch_park_frames = 0;
+    }
+    return;
+  }
+
+  HidTouchScreenState state{};
+  hidGetTouchScreenStates(&state, 1);
+
+  const ImVec2 disp = ImGui::GetIO().DisplaySize;
+  const float sx = disp.x > 0.0f ? (disp.x / 1280.0f) : 1.0f;
+  const float sy = disp.y > 0.0f ? (disp.y / 720.0f) : 1.0f;
+
+  if (state.count > 0)
+  {
+    const HidTouchState* chosen = &state.touches[0];
+    if (m_touch_active)
+    {
+      for (s32 i = 0; i < state.count; i++)
+      {
+        if (state.touches[i].finger_id == m_touch_finger_id)
+        {
+          chosen = &state.touches[i];
+          break;
+        }
+      }
+    }
+
+    const float tx = static_cast<float>(chosen->x) * sx;
+    const float ty = static_cast<float>(chosen->y) * sy;
+
+    if (!m_touch_active)
+    {
+      m_touch_active = true;
+      m_touch_dragging = false;
+      m_touch_finger_id = chosen->finger_id;
+      m_touch_start_x = m_touch_last_x = tx;
+      m_touch_start_y = m_touch_last_y = ty;
+      m_touch_park_frames = 0;
+      ImGuiManager::UpdateMousePosition(tx, ty);
+      ImGuiManager::ProcessPointerButtonEvent(left_btn, 1.0f);
+      m_touch_pressed_ui = true;
+      return;
+    }
+
+    const float dx = tx - m_touch_last_x;
+    const float dy = ty - m_touch_last_y;
+    m_touch_last_x = tx;
+    m_touch_last_y = ty;
+
+    const float total_dx = tx - m_touch_start_x;
+    const float total_dy = ty - m_touch_start_y;
+    const float drag_thresh = 14.0f * sy;
+    const bool vertical_swipe = std::abs(total_dy) >= drag_thresh && std::abs(total_dy) >= std::abs(total_dx);
+    const bool shelf_swipe = !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) &&
+                             std::abs(total_dx) >= drag_thresh * 1.25f &&
+                             m_touch_start_y >= disp.y * (340.0f / 720.0f);
+
+    if (!m_touch_dragging && (vertical_swipe || shelf_swipe))
+    {
+      m_touch_dragging = true;
+      if (m_touch_pressed_ui)
+      {
+        // Release off-widget so swipe scrolling never triggers an unintended tap.
+        ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+        ImGuiManager::ProcessPointerButtonEvent(left_btn, 0.0f);
+        m_touch_pressed_ui = false;
+      }
+    }
+
+    if (m_touch_dragging)
+    {
+      ImGuiManager::UpdateMousePosition(m_touch_start_x, m_touch_start_y);
+      if (std::abs(dy) > 0.25f)
+      {
+        InputBindingKey wy{};
+        wy.source_type = InputSourceType::Pointer;
+        wy.source_subtype = InputSubclass::PointerAxis;
+        wy.data = static_cast<u32>(InputPointerAxis::WheelY);
+        ImGuiManager::ProcessPointerAxisEvent(wy, dy / (36.0f * sy));
+      }
+      if (std::abs(dx) > 0.25f && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+      {
+        InputBindingKey wx{};
+        wx.source_type = InputSourceType::Pointer;
+        wx.source_subtype = InputSubclass::PointerAxis;
+        wx.data = static_cast<u32>(InputPointerAxis::WheelX);
+        ImGuiManager::ProcessPointerAxisEvent(wx, dx / (36.0f * sx));
+      }
+    }
+    else
+    {
+      ImGuiManager::UpdateMousePosition(tx, ty);
+    }
+  }
+  else
+  {
+    if (m_touch_active)
+    {
+      m_touch_active = false;
+      if (m_touch_pressed_ui)
+      {
+        if (!m_touch_dragging)
+          ImGuiManager::UpdateMousePosition(m_touch_last_x, m_touch_last_y);
+        else
+          ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+        ImGuiManager::ProcessPointerButtonEvent(left_btn, 0.0f);
+        m_touch_pressed_ui = false;
+      }
+      m_touch_dragging = false;
+      m_touch_park_frames = 2;
+    }
+    else if (m_touch_park_frames > 0)
+    {
+      if (--m_touch_park_frames == 0)
+        ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+    }
+  }
 }
 void SwitchInputSource::UpdateState(u32 player)
 {
@@ -257,6 +411,13 @@ void SwitchInputSource::UpdateState(u32 player)
     }
   }
   if(!data.barrier.Accept(sample)) return;
+  if (player == 0 && !m_touch_active &&
+      (sample.buttons != 0 || std::abs(sample.axes[0]) > 0.30f || std::abs(sample.axes[1]) > 0.30f) &&
+      FullscreenUI::HasActiveWindow())
+  {
+    ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+    m_touch_park_frames = 0;
+  }
   if(data.menu.Update(data.layout,sample,Common::Timer::GetCurrentValue()/static_cast<double>(Common::Timer::ConvertSecondsToValue(1.0)))) {
     ResetAll();
     FullscreenUI::OpenPauseMenu();

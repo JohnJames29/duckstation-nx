@@ -14,18 +14,101 @@ std::string s_search, s_selected_path, s_collection;
 std::vector<std::string> s_favorites, s_collection_paths;
 std::vector<const GameList::Entry*> s_visible, s_recent, s_starred;
 u64 s_index_revision = ~u64(0);
+enum class FocusZone
+{
+  Sidebar,
+  HomeHero,
+  HomeRecent,
+  HomeFavorites,
+  LibToolbar,
+  LibGrid,
+  LibInspector,
+  SettingsCats,
+  SettingsContent,
+  TrophyToolbar,
+  TrophyList
+};
+FocusZone s_focus_zone = FocusZone::Sidebar;
+bool s_apply_zone_focus = true, s_scroll_to_zone_item = false, s_nav_consumed = false;
 int s_filter = 0, s_previous_controller_count = -1;
 bool s_index_dirty = true, s_dashboard_initialized = false;
-bool s_focus_sidebar = true, s_enter_content = false;
+int s_home_hero_idx = 0, s_home_recent_idx = 0, s_home_fav_idx = 0;
+int s_lib_toolbar_idx = 0, s_lib_grid_idx = 0, s_lib_inspector_idx = 0;
 int s_settings_category = 0;
-bool s_focus_category = false, s_enter_settings_panel = false, s_settings_caches_ready = false;
-bool s_was_in_settings_content = false, s_reset_settings_nav = false;
+std::array<float, 8> s_settings_scroll{};
+bool s_settings_caches_ready = false, s_was_in_settings_content = false, s_reset_settings_nav = false;
+int s_trophy_toolbar_idx = 0, s_trophy_row_idx = 0, s_trophy_detail_idx = 0;
+float s_sidebar_pill_y = -1.0f, s_cat_pill_y = -1.0f;
+float s_page_fade = 1.0f, s_cat_fade = 1.0f, s_inspector_fade = 1.0f;
+std::string s_inspector_prev_path;
 std::string s_featured_path, s_featured_serial;
 std::unique_ptr<GPUTexture> s_featured_texture;
 std::future<std::optional<ExtendedSaveStateInfo>> s_featured_read;
 std::unordered_map<std::string, bool> s_resume_available;
 
 extern bool s_trophy_refresh;
+std::string CleanDisplayTitle(const std::string& raw)
+{
+  std::string out = raw;
+  // Strip trailing parenthetical region/language dumps like " (Europe) (En,Fr,De,Es,It,Nl)"
+  // while preserving "(Disc N)" when present.
+  std::string disc_tag;
+  while (true)
+  {
+    const size_t end = out.find_last_not_of(" \t");
+    if (end == std::string::npos || out[end] != ')')
+      break;
+    const size_t open = out.rfind('(', end);
+    if (open == std::string::npos)
+      break;
+    const std::string tag = out.substr(open, end - open + 1);
+    if (tag.find("Disc ") != std::string::npos || tag.find("disc ") != std::string::npos)
+      disc_tag = " " + tag;
+    out.resize(open);
+  }
+  while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+    out.pop_back();
+  if (out.empty())
+    return raw;
+  return out + disc_tag;
+}
+bool ModalActive()
+{
+  return AreAnyDialogsOpen() || ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) || s_save_state_selector_open;
+}
+bool NavUp()
+{
+  return !s_nav_consumed && !ModalActive() &&
+         (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp) ||
+          ImGui::IsKeyPressed(ImGuiKey_UpArrow));
+}
+bool NavDown()
+{
+  return !s_nav_consumed && !ModalActive() &&
+         (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown) ||
+          ImGui::IsKeyPressed(ImGuiKey_DownArrow));
+}
+bool NavLeft()
+{
+  return !s_nav_consumed && !ModalActive() &&
+         (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) ||
+          ImGui::IsKeyPressed(ImGuiKey_LeftArrow));
+}
+bool NavRight()
+{
+  return !s_nav_consumed && !ModalActive() &&
+         (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) ||
+          ImGui::IsKeyPressed(ImGuiKey_RightArrow));
+}
+void EnterZone(FocusZone zone, bool scroll = false)
+{
+  s_focus_zone = zone;
+  s_apply_zone_focus = true;
+  s_nav_consumed = true;
+  if (scroll)
+    s_scroll_to_zone_item = true;
+  ImGui::NavMoveRequestCancel();
+}
 void DashboardPageTo(DashboardPage page)
 {
   if (s_dashboard_page == DashboardPage::Settings && page != DashboardPage::Settings)
@@ -36,16 +119,15 @@ void DashboardPageTo(DashboardPage page)
     SwitchToGameList();
   if (page == DashboardPage::Achievements) s_trophy_refresh = true;
   if (page != DashboardPage::Settings) s_settings_caches_ready = false;
+  if (s_dashboard_page != page)
+    s_page_fade = 0.28f;
   s_dashboard_page = page;
-  s_focus_sidebar = true;
-  s_enter_content = false;
-  s_focus_category = false;
-  s_enter_settings_panel = false;
   s_was_in_settings_content = false;
   s_index_dirty = true;
+  EnterZone(FocusZone::Sidebar);
 }
 
-void SelectDashboardPageFromSidebar(DashboardPage page)
+void SelectDashboardPageFromSidebar(DashboardPage page, bool keep_sidebar_focus = true)
 {
   if (s_dashboard_page == page)
     return;
@@ -54,6 +136,7 @@ void SelectDashboardPageFromSidebar(DashboardPage page)
     s_settings_caches_ready = false;
     CloseNXCard();
   }
+  s_page_fade = 0.28f;
   s_dashboard_page = page;
   s_current_main_window = (page == DashboardPage::Home) ? MainWindowType::Landing : MainWindowType::GameList;
   if (page == DashboardPage::Library || page == DashboardPage::Recents)
@@ -62,12 +145,10 @@ void SelectDashboardPageFromSidebar(DashboardPage page)
     PopulateGameListDirectoryCache(Host::Internal::GetBaseSettingsLayer());
   }
   if (page == DashboardPage::Achievements) s_trophy_refresh = true;
-  s_focus_sidebar = false;
-  s_enter_content = false;
-  s_focus_category = false;
-  s_enter_settings_panel = false;
   s_was_in_settings_content = false;
   s_index_dirty = true;
+  if (keep_sidebar_focus)
+    EnterZone(FocusZone::Sidebar);
 }
 
 void OpenLibrarySetup()
@@ -230,8 +311,8 @@ void DrawAtmosphere()
   }
   else if (s_theme == NXTheme::Light)
   {
-    const ImU32 glow = IM_COL32(39, 119, 217, 18);
-    const ImU32 zero = IM_COL32(237, 240, 245, 0);
+    const ImU32 glow = IM_COL32(39, 119, 217, 16);
+    const ImU32 zero = IM_COL32(221, 225, 233, 0);
     dl->AddRectFilledMultiColor(Point(520, 0), Point(1280, 440), zero, glow, zero, zero);
     dl->AddRectFilledMultiColor(Point(0, 360), Point(380, 680), zero, zero, zero, glow);
   }
@@ -252,10 +333,12 @@ void Panel(float x, float y, float w, float h, float r = 12.0f)
 void FocusDashboardItem()
 {
   NXDashboardNavigation::FocusItem();
+  ImGuiFullscreen::ForceKeyNavEnabled();
 }
 
 bool Control(const char* id, const char* text, float x, float y, float w, float h, bool primary = false,
-             bool enabled = true, bool centered = false, float font_size = 17.0f, float rounding = 8.0f)
+             bool enabled = true, bool centered = false, float font_size = 17.0f, float rounding = 8.0f,
+             bool focus_this = false)
 {
   const ImVec2 a = Point(x, y);
   const ImVec2 b = Point(x + w, y + h);
@@ -266,13 +349,10 @@ bool Control(const char* id, const char* text, float x, float y, float w, float 
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
   const bool clicked = ImGui::Button("##action", Point(w, h));
-  if (s_enter_content && enabled &&
-      s_dashboard_page != DashboardPage::Library &&
-      s_dashboard_page != DashboardPage::Recents &&
-      s_dashboard_page != DashboardPage::Achievements)
+  if (focus_this && enabled)
   {
     FocusDashboardItem();
-    s_enter_content = false;
+    s_apply_zone_focus = false;
   }
   const bool focused = ImGui::IsItemFocused();
   const bool hovered = !IsGamepadInputSource() && ImGui::IsItemHovered();
@@ -290,7 +370,7 @@ bool Control(const char* id, const char* text, float x, float y, float w, float 
     const ImVec4 fill = enabled ? ((focused || hovered) ? UIPrimaryLightColor : UISecondaryColor) : UIPrimaryDarkColor;
     dl->AddRectFilled(a, b, Ink(fill), LayoutScale(rounding));
     dl->AddRect(a, b, Ink((focused || hovered) ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(rounding), 0,
-                LayoutScale((focused || hovered) ? 2.0f : 1.0f));
+                LayoutScale((focused || hovered) ? 2.2f : 1.0f));
   }
 
   const ImVec4 text_col = enabled ? ((primary && s_theme != NXTheme::Anniversary) ? ImVec4(1, 1, 1, 1) : UIPrimaryTextColor) : UIDisabledColor;
@@ -322,7 +402,12 @@ void Stripes(ImDrawList* dl, float x, float top, float h)
   ImGuiFullscreen::DrawAnniversaryStripes(dl, Point(x, top), LayoutScale(h));
 }
 
-void DrawChrome()
+extern u32 s_trophy_game;
+void OpenDashboardSearch();
+void OpenTrophySourceMenu();
+void OpenSettingsResetDialog();
+
+void DrawChrome(bool can_enter_content)
 {
   auto* dl = ImGui::GetWindowDrawList();
   const bool anniversary = s_theme == NXTheme::Anniversary;
@@ -350,10 +435,11 @@ void DrawChrome()
   if (anniversary)
     Stripes(dl, 1174, 0, 60);
 
-  dl->PushClipRect(Point(0, 390), Point(204, 658), true);
+  dl->PushClipRect(Point(0, 382), Point(206, 658), true);
   constexpr struct {
     float x_base;
     float sway_amp;
+    float sway_freq;
     float y_start;
     float rise;
     float period;
@@ -361,24 +447,25 @@ void DrawChrome()
     float radius;
     float peak_alpha;
   } lava[] = {
-    {52.0f,  11.0f, 654.0f, 205.0f, 11.4f, 0.00f, 20.0f, 0.110f},
-    {142.0f, 13.0f, 662.0f, 228.0f, 14.3f, 0.27f, 22.0f, 0.095f},
-    {86.0f,  10.0f, 650.0f, 182.0f, 12.7f, 0.54f, 17.5f, 0.125f},
-    {154.0f,  9.5f, 658.0f, 214.0f, 15.8f, 0.79f, 20.5f, 0.100f},
+    {48.0f,  12.0f, 1.4f, 654.0f, 225.0f, 10.6f, 0.00f, 19.5f, 0.105f},
+    {140.0f, 14.0f, 1.1f, 662.0f, 248.0f, 13.8f, 0.29f, 22.5f, 0.140f},
+    {84.0f,  11.0f, 1.7f, 648.0f, 196.0f, 11.9f, 0.56f, 17.0f, 0.120f},
+    {152.0f, 10.0f, 1.25f, 658.0f, 234.0f, 15.4f, 0.81f, 21.0f, 0.110f},
   };
   constexpr float static_coords[][2] = {{64, 492}, {132, 540}, {64, 594}, {136, 610}};
   const float t_now = static_cast<float>(ImGui::GetTime());
   for (int i = 0; i < 4; i++) {
     ImVec4 color = UIBackgroundTextColor;
-    if (s_animate_symbols) {
+    if (s_animate_symbols && !s_reduce_animations) {
       const float u = std::fmod(t_now / lava[i].period + lava[i].phase, 1.0f);
       const float ease = u * u * (3.0f - 2.0f * u);
-      const float sx = lava[i].x_base + lava[i].sway_amp * std::sin(u * 6.2831853f * 1.5f + i * 1.3f);
+      const float sx = lava[i].x_base + lava[i].sway_amp * std::sin(u * 6.2831853f * lava[i].sway_freq + i * 1.3f) +
+                       3.5f * std::cos(t_now * 0.42f + i * 2.1f);
       const float sy = lava[i].y_start - lava[i].rise * ease;
-      const float fade = std::pow(std::max(0.0f, std::sin(u * 3.14159265f)), 1.35f);
-      const float rad = lava[i].radius * (0.94f + 0.06f * std::sin(u * 6.2831853f + i));
+      const float fade = std::pow(std::max(0.0f, std::sin(u * 3.14159265f)), 1.55f);
+      const float rad = lava[i].radius * (0.91f + 0.09f * std::sin(u * 6.2831853f + i));
       color.w = lava[i].peak_alpha * fade;
-      Symbol(dl, i, sx, sy, rad, Ink(color), 4.2f);
+      Symbol(dl, i, sx, sy, rad, Ink(color), 4.1f);
     } else {
       color.w = 0.09f;
       Symbol(dl, i, static_coords[i][0], static_coords[i][1], i == 2 ? 17.0f : 22.0f, Ink(color), 4.5f);
@@ -394,65 +481,80 @@ void DrawChrome()
     Label(36, 550, 140, 21, "Anniversary", watermark);
   }
 
-  static std::array<ImGuiID, 5> nav_ids{};
-  int sidebar_target = -1;
-  if (!AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && !s_focus_sidebar) {
-    const auto focus = ImGui::GetCurrentContext()->NavId;
-    for (int i = 0; i < 5; i++) {
-      if (!nav_ids[i] || focus != nav_ids[i]) continue;
-      if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-        sidebar_target = std::min(i + 1, 4);
-      else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow))
-        sidebar_target = std::max(i - 1, 0);
-      break;
+  const int active_page = static_cast<int>(s_dashboard_page);
+  if (s_focus_zone == FocusZone::Sidebar)
+  {
+    int target = active_page;
+    if (NavDown())
+    {
+      target = std::min(active_page + 1, 4);
+      s_nav_consumed = true;
+    }
+    else if (NavUp())
+    {
+      target = std::max(active_page - 1, 0);
+      s_nav_consumed = true;
+    }
+    if (target != active_page)
+      SelectDashboardPageFromSidebar(static_cast<DashboardPage>(target), true);
+    else if ((NavRight() || (!ModalActive() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
+              ImGui::IsKeyPressed(ImGuiKey_Enter, false)))) && can_enter_content)
+    {
+      if (s_dashboard_page == DashboardPage::Home)
+        EnterZone(FocusZone::HomeHero);
+      else if (s_dashboard_page == DashboardPage::Settings)
+        EnterZone(FocusZone::SettingsCats);
+      else if (s_dashboard_page == DashboardPage::Achievements)
+        EnterZone(FocusZone::TrophyList, true);
+      else
+        EnterZone(FocusZone::LibGrid, true);
     }
   }
-  if (sidebar_target >= 0)
-    SelectDashboardPageFromSidebar(static_cast<DashboardPage>(sidebar_target));
+
+  const float pill_target_y = 94.0f + active_page * 54.0f;
+  if (s_sidebar_pill_y < 0.0f || s_reduce_animations)
+    s_sidebar_pill_y = pill_target_y;
+  else
+    s_sidebar_pill_y += (pill_target_y - s_sidebar_pill_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
+
+  const ImVec2 pill_a = Point(14, s_sidebar_pill_y), pill_b = Point(200, s_sidebar_pill_y + 42);
+  DrawActivePill(dl, pill_a, pill_b, 9.0f, s_focus_zone == FocusZone::Sidebar);
 
   ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
   for (int i = 0; i < 5; i++) {
     const float y = 94.f + i * 54.f;
     const float sidebar_width = 186.f;
-    const bool active = i == static_cast<int>(s_dashboard_page);
+    const bool active = i == active_page;
     ImGui::SetCursorScreenPos(Point(14, y));
     ImGui::PushID(i);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
     const bool clicked = ImGui::Button("##nav", Point(sidebar_width, 42));
-    nav_ids[i] = ImGui::GetItemID();
     ImGui::PopStyleColor(3);
-    if ((active && s_focus_sidebar) || i == sidebar_target) {
+    if (s_apply_zone_focus && s_focus_zone == FocusZone::Sidebar && active) {
       FocusDashboardItem();
-      s_focus_sidebar = false;
+      s_apply_zone_focus = false;
     }
-    if (ImGui::IsItemFocused()) {
-      if (sidebar_target < 0 && !s_focus_sidebar && !AreAnyDialogsOpen() &&
-          !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && !active) {
-        SelectDashboardPageFromSidebar(static_cast<DashboardPage>(i));
-      }
-      if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
-          ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
-        SelectDashboardPageFromSidebar(static_cast<DashboardPage>(i));
-        s_enter_content = true;
-      }
-    }
-    const bool focus = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+    const bool hovered = !IsGamepadInputSource() && ImGui::IsItemHovered();
+    const bool focus = (s_focus_zone == FocusZone::Sidebar && active) || hovered;
     ImGui::PopID();
     const ImVec2 a = Point(14, y), b = Point(14 + sidebar_width, y + 42);
-    if (active) {
-      DrawActivePill(dl, a, b, 9.0f, focus);
-    } else if (focus) {
+    if (!active && hovered) {
       dl->AddRectFilled(a, b, Ink(UIPrimaryLightColor), LayoutScale(9));
       dl->AddRect(a, b, Ink(UITextHighlightColor), LayoutScale(9), 0, LayoutScale(2));
     }
     const ImVec4 text_color = (active && !anniversary) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focus ? UIBackgroundTextColor : UIDisabledColor));
     Label(32, y + 10, 28, 19.0f, page_icons[i], text_color);
     Label(68, y + 11, 124, 18.5f, page_names[i], text_color);
-    if (clicked) {
-      SelectDashboardPageFromSidebar(static_cast<DashboardPage>(i));
-      s_enter_content = true;
+    if (clicked && !ModalActive()) {
+      SelectDashboardPageFromSidebar(static_cast<DashboardPage>(i), true);
+      if (can_enter_content) {
+        if (s_dashboard_page == DashboardPage::Home) EnterZone(FocusZone::HomeHero);
+        else if (s_dashboard_page == DashboardPage::Settings) EnterZone(FocusZone::SettingsCats);
+        else if (s_dashboard_page == DashboardPage::Achievements) EnterZone(FocusZone::TrophyToolbar);
+        else EnterZone(FocusZone::LibGrid, true);
+      }
     }
   }
   ImGui::PopStyleColor();
@@ -460,7 +562,7 @@ void DrawChrome()
 
 void DrawDashboardFooter(bool home)
 {
-  if (AreAnyDialogsOpen() || ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup))
+  if (ModalActive())
     return;
   auto* dl = ImGui::GetWindowDrawList();
   dl->AddLine(Point(0, 661), Point(1280, 661), Ink(UIBackgroundLineColor), LayoutScale(1.0f));
@@ -476,16 +578,16 @@ void DrawDashboardFooter(bool home)
   const char* confirm_key = swapped ? "B" : "A";
   const char* cancel_key = swapped ? "A" : "B";
 
-  struct Hint { const char* key; const char* text; };
+  struct Hint { const char* key; const char* text; int action; };
   std::vector<Hint> hints;
   if (home)
-    hints = {{"Y", "Search"}, {"+", "Options"}, {cancel_key, "Back"}, {confirm_key, "Confirm"}};
+    hints = {{"Y", "Search", 1}, {"+", "Options", 2}, {cancel_key, "Back", 3}, {confirm_key, "Confirm", 0}};
   else if (library || recents)
-    hints = {{"Y", "Search"}, {"X", "View"}, {cancel_key, "Back"}, {confirm_key, "Confirm"}};
+    hints = {{"Y", "Search", 1}, {"X", "View", 4}, {cancel_key, "Back", 3}, {confirm_key, "Confirm", 0}};
   else if (achievements)
-    hints = {{"Y", "Source"}, {"+", "Options"}, {cancel_key, "Back"}, {confirm_key, "Confirm"}};
+    hints = {{"Y", "Source", 5}, {"+", "Options", 2}, {cancel_key, "Back", 3}, {confirm_key, "Confirm", 0}};
   else if (settings)
-    hints = {{"Y", "Reset to Default"}, {"+", "Options"}, {cancel_key, "Back"}, {confirm_key, "Confirm"}};
+    hints = {{"Y", "Reset to Default", 6}, {"+", "Options", 2}, {cancel_key, "Back", 3}, {confirm_key, "Confirm", 0}};
 
   const float right_x = s_theme == NXTheme::Anniversary ? 1154.0f : 1252.0f;
   float total_w = -24.0f;
@@ -493,7 +595,33 @@ void DrawDashboardFooter(bool home)
     total_w += MeasureSwitchButtonHint(h.key, h.text);
   float hx = right_x - total_w;
   for (const auto& h : hints)
+  {
+    const float w = MeasureSwitchButtonHint(h.key, h.text);
+    const ImVec2 ha = Point(hx - 6.0f, 667.0f), hb = Point(hx + w - 18.0f, 715.0f);
+    if (h.action > 0 && !IsGamepadInputSource() && ImGui::IsMouseHoveringRect(ha, hb, false))
+    {
+      dl->AddRectFilled(ha, hb, Ink(UIPrimaryLightColor), LayoutScale(8));
+      if (ImGui::IsMouseReleased(0))
+      {
+        switch (h.action)
+        {
+          case 1: OpenDashboardSearch(); break;
+          case 2: OpenDashboardOptions(); break;
+          case 3:
+            if (achievements && s_trophy_game) { s_trophy_game = 0; EnterZone(FocusZone::TrophyList, true); }
+            else if (settings && s_nx_card) CloseNXCard();
+            else if (s_focus_zone != FocusZone::Sidebar) EnterZone(FocusZone::Sidebar);
+            else if (home) { s_current_main_window = MainWindowType::Exit; QueueResetFocus(); }
+            else DashboardPageTo(DashboardPage::Home);
+            break;
+          case 4: s_game_list_view = (s_game_list_view == GameListView::Grid) ? GameListView::List : GameListView::Grid; break;
+          case 5: OpenTrophySourceMenu(); break;
+          case 6: OpenSettingsResetDialog(); break;
+        }
+      }
+    }
     hx += DrawSwitchButtonHint(dl, hx, 678.0f, h.key, h.text);
+  }
 }
 
 void OpenDashboardSearch()
@@ -561,7 +689,7 @@ void OpenDashboardFilter(bool include_sort = false)
   for (int i = 0; i < static_cast<int>(std::size(filter_names)); i++) choices.emplace_back(filter_names[i], s_filter == i);
   choices.emplace_back("Collections...", false);
   if (include_sort) choices.emplace_back("Sort games...", false);
-  OpenChoiceDialog("Filter", false, std::move(choices), [](s32 i, const std::string&, bool) {
+  OpenAnchoredChoiceDialog("Filter", ImRect(Point(590, 120), Point(724, 154)), false, std::move(choices), [](s32 i, const std::string&, bool) {
     CloseChoiceDialog();
     if (i < 0) return;
     if (i == static_cast<s32>(std::size(filter_names))) { ManageCollections(nullptr); return; }
@@ -579,7 +707,7 @@ void OpenDashboardSort()
   ImGuiFullscreen::ChoiceDialogOptions choices;
   for (int i = 0; i < 8; i++) choices.emplace_back(sort_names[i], sort == i);
   choices.emplace_back("Reverse order", reverse);
-  OpenChoiceDialog("Sort", false, std::move(choices), [reverse](s32 i, const std::string&, bool) {
+  OpenAnchoredChoiceDialog("Sort", ImRect(Point(384, 120), Point(532, 154)), false, std::move(choices), [reverse](s32 i, const std::string&, bool) {
     CloseChoiceDialog();
     if (i < 0) return;
     if (i == 8) Host::SetBaseBoolSettingValue("Main", "FullscreenUIGameSortReverse", !reverse);
@@ -690,29 +818,53 @@ void DrawFeaturedBackdrop(const GameList::Entry& entry)
     if (!image || s_cover_image_map[entry.path].empty())
       return;
   }
-  const ImVec2 a = Point(816, 75), b = Point(1253, 311);
+  const ImVec2 a = Point(750, 75), b = Point(1253, 311);
   const float ratio = ((b.x - a.x) / (b.y - a.y)) * image->GetHeight() / image->GetWidth();
   const ImVec2 uv(std::min(1.0f, ratio), std::min(1.0f, 1.0f / ratio));
   const ImVec2 center(0.5f, 0.5f);
   auto* dl = ImGui::GetWindowDrawList();
   dl->AddImageRounded(image, a, b, center - uv * 0.5f, center + uv * 0.5f, IM_COL32_WHITE, LayoutScale(11));
   ImVec4 mid = UIPrimaryColor;
-  mid.w = 0.58f;
+  mid.w = 0.84f;
   ImVec4 end = UIPrimaryColor;
-  end.w = 0.12f;
-  dl->AddRectFilledMultiColor(a, Point(936, 311), Ink(UIPrimaryColor), Ink(mid), Ink(mid), Ink(UIPrimaryColor));
-  dl->AddRectFilledMultiColor(Point(936, 75), b, Ink(mid), Ink(end), Ink(end), Ink(mid));
+  end.w = 0.24f;
+  dl->AddRectFilledMultiColor(a, Point(960, 311), Ink(UIPrimaryColor), Ink(mid), Ink(mid), Ink(UIPrimaryColor));
+  dl->AddRectFilledMultiColor(Point(960, 75), b, Ink(mid), Ink(end), Ink(end), Ink(mid));
+  // Subtle top-to-bottom scrim for title legibility across bright cover art
+  ImVec4 top_scrim = UIPrimaryColor;
+  top_scrim.w = 0.52f;
+  ImVec4 clear_scrim = UIPrimaryColor;
+  clear_scrim.w = 0.0f;
+  dl->AddRectFilledMultiColor(Point(750, 75), Point(1253, 185), Ink(top_scrim), Ink(top_scrim), Ink(clear_scrim), Ink(clear_scrim));
 }
 
-void DrawShelf(const char* id, const std::vector<const GameList::Entry*>& entries, float y, const char* empty)
+void DrawShelf(const char* id, const std::vector<const GameList::Entry*>& entries, float y, const char* empty,
+               FocusZone zone, int& zone_idx)
 {
   ImGui::GetWindowDrawList()->AddRectFilled(Point(224, y + 3), Point(229, y + 21), Ink(UISecondaryStrongColor), LayoutScale(2));
   Label(238, y, 900, 21, id, UIBackgroundTextColor);
   if (entries.empty()) { Label(238, y + 52, 940, 17, empty, UIDisabledColor); return; }
+
+  const int n = static_cast<int>(entries.size());
+  zone_idx = std::clamp(zone_idx, 0, n - 1);
+
   ImGui::SetCursorScreenPos(Point(224, y + 30));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-  ImGui::BeginChild(id, Point(1034, 130), 0, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NavFlattened);
+  ImGui::BeginChild(id, Point(1034, 130), 0, ImGuiWindowFlags_HorizontalScrollbar);
   const float stride = LayoutScale(171);
+  if (s_scroll_to_zone_item && s_focus_zone == zone)
+  {
+    const float item_l = zone_idx * stride;
+    const float item_r = item_l + LayoutScale(157);
+    const float sx = ImGui::GetScrollX();
+    const float ww = ImGui::GetWindowWidth();
+    if (item_l < sx)
+      ImGui::SetScrollX(std::max(0.0f, item_l - LayoutScale(6)));
+    else if (item_r > sx + ww)
+      ImGui::SetScrollX(std::min(ImGui::GetScrollMaxX(), item_r - ww + LayoutScale(6)));
+    s_scroll_to_zone_item = false;
+  }
+
   const size_t first = static_cast<size_t>(std::max(0.f, ImGui::GetScrollX() / stride - 2));
   const size_t end = std::min(entries.size(), static_cast<size_t>((ImGui::GetScrollX() + ImGui::GetWindowWidth()) / stride) + 2);
   for (size_t i = first; i < end; i++) {
@@ -721,14 +873,24 @@ void DrawShelf(const char* id, const std::vector<const GameList::Entry*>& entrie
     const auto* e = entries[i];
     ImGui::PushID(e->path.c_str());
     const ImVec2 p = ImGui::GetCursorScreenPos(), size = Point(157, 116);
-    if (ImGui::Button("##game", size)) {
-      s_selected_path = e->path;
-      DashboardPageTo(DashboardPage::Library);
-      s_search.clear(); s_filter = 0; s_collection.clear();
+    const bool clicked = ImGui::Button("##game", size);
+    if (s_apply_zone_focus && s_focus_zone == zone && static_cast<int>(i) == zone_idx) {
+      FocusDashboardItem();
+      s_apply_zone_focus = false;
     }
     DrawCover(e, p, p + size, 8.0f);
-    if (ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered()))
+    const bool sel = (s_focus_zone == zone && static_cast<int>(i) == zone_idx) ||
+                     ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+    if (sel)
       ImGui::GetWindowDrawList()->AddRect(p, p + size, Ink(UITextHighlightColor), LayoutScale(8), 0, LayoutScale(2.8f));
+    if (clicked) {
+      s_focus_zone = zone;
+      zone_idx = static_cast<int>(i);
+      s_selected_path = e->path;
+      DashboardPageTo(DashboardPage::Library);
+      EnterZone(FocusZone::LibGrid, true);
+      s_search.clear(); s_filter = 0; s_collection.clear();
+    }
     ImGui::PopID();
   }
   ImGui::SetCursorPosX(std::max(0.f, entries.size() * stride - LayoutScale(10)));
@@ -739,55 +901,335 @@ void DrawShelf(const char* id, const std::vector<const GameList::Entry*>& entrie
 
 void DrawDashboardHome()
 {
+  const bool has_recent = !s_recent.empty();
+  const bool can_resume = has_recent && CanResume(*s_recent.front());
+  if (has_recent)
+    s_home_hero_idx = std::clamp(s_home_hero_idx, can_resume ? 0 : 1, 1);
+  else
+    s_home_hero_idx = std::clamp(s_home_hero_idx, 0, 1);
+
+  if (s_focus_zone == FocusZone::HomeHero)
+  {
+    const int min_idx = (has_recent && !can_resume) ? 1 : 0;
+    if (NavLeft())
+    {
+      if (s_home_hero_idx > min_idx) { s_home_hero_idx--; s_apply_zone_focus = true; }
+      else EnterZone(FocusZone::Sidebar);
+    }
+    else if (NavRight())
+    {
+      if (s_home_hero_idx < 1) { s_home_hero_idx++; s_apply_zone_focus = true; }
+    }
+    else if (NavDown())
+    {
+      if (!s_recent.empty()) EnterZone(FocusZone::HomeRecent, true);
+      else if (!s_starred.empty()) EnterZone(FocusZone::HomeFavorites, true);
+    }
+  }
+  else if (s_focus_zone == FocusZone::HomeRecent)
+  {
+    if (s_recent.empty())
+      EnterZone(FocusZone::HomeHero);
+    else if (NavLeft())
+    {
+      if (s_home_recent_idx > 0) { s_home_recent_idx--; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
+      else EnterZone(FocusZone::Sidebar);
+    }
+    else if (NavRight())
+    {
+      if (s_home_recent_idx + 1 < static_cast<int>(s_recent.size())) { s_home_recent_idx++; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
+    }
+    else if (NavUp())
+      EnterZone(FocusZone::HomeHero);
+    else if (NavDown() && !s_starred.empty())
+      EnterZone(FocusZone::HomeFavorites, true);
+  }
+  else if (s_focus_zone == FocusZone::HomeFavorites)
+  {
+    if (s_starred.empty())
+      EnterZone(!s_recent.empty() ? FocusZone::HomeRecent : FocusZone::HomeHero, true);
+    else if (NavLeft())
+    {
+      if (s_home_fav_idx > 0) { s_home_fav_idx--; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
+      else EnterZone(FocusZone::Sidebar);
+    }
+    else if (NavRight())
+    {
+      if (s_home_fav_idx + 1 < static_cast<int>(s_starred.size())) { s_home_fav_idx++; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
+    }
+    else if (NavUp())
+      EnterZone(!s_recent.empty() ? FocusZone::HomeRecent : FocusZone::HomeHero, true);
+  }
+
   Panel(224, 74, 1030, 238, 12.0f);
-  if (!s_recent.empty()) {
+  if (has_recent) {
     auto& e = *s_recent.front();
     DrawFeaturedBackdrop(e);
     DrawCover(&e, Point(246, 94), Point(442, 290), 8.0f);
-    Label(468, 102, 740, 32, e.title.c_str(), UIPrimaryTextColor);
+    Label(468, 102, 740, 32, CleanDisplayTitle(e.title).c_str(), UIPrimaryTextColor);
     Label(468, 145, 740, 16, Metadata(e).c_str(), UIDisabledColor);
-    const bool can_resume = CanResume(e);
-    if (Control("resume", ICON_FA_PLAY "   Resume", 468, 190, 162, 42, can_resume, can_resume, true, 17.0f, 8.0f)) ResumeEntry(e);
-    if (Control("play", ICON_FA_PLAY "   Play", 646, 190, 162, 42, !can_resume, true, true, 17.0f, 8.0f)) DoStartPath(e.path);
+    if (Control("resume", ICON_FA_PLAY "   Resume", 468, 190, 162, 42, can_resume, can_resume, true, 17.0f, 8.0f,
+                s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 0))
+    {
+      s_focus_zone = FocusZone::HomeHero; s_home_hero_idx = 0;
+      ResumeEntry(e);
+    }
+    if (Control("play", ICON_FA_PLAY "   Play", 646, 190, 162, 42, !can_resume, true, true, 17.0f, 8.0f,
+                s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 1))
+    {
+      s_focus_zone = FocusZone::HomeHero; s_home_hero_idx = 1;
+      DoStartPath(e.path);
+    }
     ImGui::GetWindowDrawList()->AddLine(Point(468, 248), Point(808, 248), Ink(UIPrimaryLineColor));
     DrawGameStatusRow(468, 262, e, false);
   } else {
     Label(256, 108, 940, 31, "Welcome to DuckStation-NX", UIPrimaryTextColor);
     Label(257, 158, 922, 19, "Your most recently played game will appear here.", UIDisabledColor);
-    if (Control("library", "Open Library", 256, 218, 186, 44, true, true, true)) DashboardPageTo(DashboardPage::Library);
-    if (Control("add", "Library Settings", 458, 218, 196, 44, false, true, true)) OpenLibrarySetup();
+    if (Control("library", "Open Library", 256, 218, 186, 44, true, true, true, 17.0f, 8.0f,
+                s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 0))
+      DashboardPageTo(DashboardPage::Library);
+    if (Control("add", "Library Settings", 458, 218, 196, 44, false, true, true, 17.0f, 8.0f,
+                s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 1))
+      OpenLibrarySetup();
   }
-  DrawShelf("Recently Played", s_recent, 332, "Play a game to start your history.");
-  DrawShelf("Favorites", s_starred, 502, "Choose Add to Favorites in the library.");
+  DrawShelf("Recently Played", s_recent, 332, "Play a game to start your history.", FocusZone::HomeRecent, s_home_recent_idx);
+  DrawShelf("Favorites", s_starred, 502, "Choose Add to Favorites in the library.", FocusZone::HomeFavorites, s_home_fav_idx);
+}
+
+int NextInspectorIdx(int cur, int dir, bool can_resume, bool has_serial)
+{
+  const auto valid = [can_resume, has_serial](int i) {
+    return i == 0 || (i == 1 && can_resume) || (i == 2 && has_serial) || i == 3 || i == 4;
+  };
+  for (int i = cur + dir; i >= 0 && i <= 4; i += dir)
+  {
+    if (valid(i))
+      return i;
+  }
+  return cur;
 }
 
 void DrawGameDetails(const GameList::Entry& e)
 {
+  const bool can_resume = CanResume(e);
+  const bool has_serial = !e.serial.empty();
+  if ((s_lib_inspector_idx == 1 && !can_resume) || (s_lib_inspector_idx == 2 && !has_serial))
+    s_lib_inspector_idx = NextInspectorIdx(s_lib_inspector_idx, -1, can_resume, has_serial);
+  s_lib_inspector_idx = std::clamp(s_lib_inspector_idx, 0, 4);
+
+  if (s_focus_zone == FocusZone::LibInspector)
+  {
+    if (NavUp())
+    {
+      const int prev = NextInspectorIdx(s_lib_inspector_idx, -1, can_resume, has_serial);
+      if (prev != s_lib_inspector_idx) { s_lib_inspector_idx = prev; s_apply_zone_focus = true; }
+      else EnterZone(FocusZone::LibToolbar);
+    }
+    else if (NavDown())
+    {
+      const int nxt = NextInspectorIdx(s_lib_inspector_idx, +1, can_resume, has_serial);
+      if (nxt != s_lib_inspector_idx) { s_lib_inspector_idx = nxt; s_apply_zone_focus = true; }
+    }
+    else if (NavLeft())
+    {
+      EnterZone(FocusZone::LibGrid, true);
+    }
+  }
+
+  const auto insp_focus = [](int idx) {
+    return s_apply_zone_focus && s_focus_zone == FocusZone::LibInspector && s_lib_inspector_idx == idx;
+  };
+
+  if (s_inspector_prev_path != e.path)
+  {
+    s_inspector_prev_path = e.path;
+    s_inspector_fade = s_reduce_animations ? 1.0f : 0.30f;
+  }
+  const std::string clean_title = CleanDisplayTitle(e.title);
   DrawCover(&e, Point(1016, 86), Point(1226, 268), 8.0f);
-  Label(1004, 278, 234, e.title.size() > 34 ? 18.0f : 21.0f, e.title.c_str(), UIPrimaryTextColor, true);
-  Label(1004, 326, 234, 13.5f, Metadata(e).c_str(), UIDisabledColor, true);
+  Label(1004, 278, 234, clean_title.size() > 30 ? 18.0f : 21.0f, clean_title.c_str(), UIPrimaryTextColor, true);
+  Label(1004, 326, 234, 14.0f, Metadata(e).c_str(), UIDisabledColor, true);
   DrawGameStatusRow(1004, 360, e, true);
   ImGui::GetWindowDrawList()->AddLine(Point(1004, 390), Point(1238, 390), Ink(UIPrimaryLineColor));
-  if (Control("play", ICON_FA_PLAY "    Play", 1004, 398, 234, 38, true, true, false, 16.0f, 8.0f)) DoStartPath(e.path);
-  if (Control("resume", ICON_FA_PLAY "    Resume", 1004, 444, 234, 38, false, CanResume(e), false, 16.0f, 8.0f)) ResumeEntry(e);
-  if (Control("settings", ICON_FA_COG "    Game Settings", 1004, 490, 234, 38, false, !e.serial.empty(), false, 16.0f, 8.0f)) SwitchToGameSettings(&e);
+  if (s_inspector_fade < 1.0f)
+  {
+    s_inspector_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_inspector_fade + ImGui::GetIO().DeltaTime * 8.5f);
+    ImVec4 iv = UIPrimaryColor;
+    iv.w = (1.0f - s_inspector_fade) * 0.65f;
+    ImGui::GetWindowDrawList()->AddRectFilled(Point(994, 76), Point(1248, 386), Ink(iv), LayoutScale(10));
+  }
+  if (Control("play", ICON_FA_PLAY "    Play", 1004, 398, 234, 38, true, true, false, 16.0f, 8.0f, insp_focus(0)))
+  {
+    s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 0;
+    DoStartPath(e.path);
+  }
+  if (Control("resume", ICON_FA_PLAY "    Resume", 1004, 444, 234, 38, false, can_resume, false, 16.0f, 8.0f, insp_focus(1)))
+  {
+    s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 1;
+    ResumeEntry(e);
+  }
+  if (Control("settings", ICON_FA_COG "    Game Settings", 1004, 490, 234, 38, false, has_serial, false, 16.0f, 8.0f, insp_focus(2)))
+  {
+    s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 2;
+    SwitchToGameSettings(&e);
+  }
   if (Control("favorite", InList(s_favorites, e.path) ? ICON_FA_STAR "    Remove Favorite" : ICON_FA_STAR "    Add to Favorites",
-              1004, 536, 234, 38, false, true, false, 16.0f, 8.0f)) ToggleMembership("GameList", "NXFavorites", e.path, s_favorites);
-  if (Control("shortcut", ICON_FA_HOME "    Create HOME Shortcut", 1004, 582, 234, 38, false, true, false, 15.5f, 8.0f))
+              1004, 536, 234, 38, false, true, false, 16.0f, 8.0f, insp_focus(3)))
+  {
+    s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 3;
+    ToggleMembership("GameList", "NXFavorites", e.path, s_favorites);
+  }
+  if (Control("shortcut", ICON_FA_HOME "    Create HOME Shortcut", 1004, 582, 234, 38, false, true, false, 15.5f, 8.0f, insp_focus(4)))
+  {
+    s_focus_zone = FocusZone::LibInspector; s_lib_inspector_idx = 4;
     OpenSwitchShortcut(e.path, e.serial, e.title, GameList::GetCoverImagePathForEntry(&e));
+  }
 }
 
 void DrawDashboardLibrary(bool recents)
 {
+  const auto& entries = recents ? s_recent : s_visible;
+  const bool grid = s_game_list_view == GameListView::Grid;
+  const int cols = grid ? 5 : 1;
+  const int n = static_cast<int>(entries.size());
+  const int max_tb = recents ? 2 : 4;
+
+  // Synchronize s_lib_grid_idx with s_selected_path
+  if (n > 0)
+  {
+    auto it = std::find_if(entries.begin(), entries.end(), [](const auto* e) { return e->path == s_selected_path; });
+    if (it != entries.end())
+      s_lib_grid_idx = static_cast<int>(it - entries.begin());
+    else
+    {
+      s_lib_grid_idx = std::clamp(s_lib_grid_idx, 0, n - 1);
+      s_selected_path = entries[s_lib_grid_idx]->path;
+    }
+  }
+  else
+  {
+    s_lib_grid_idx = std::clamp(s_lib_grid_idx, 0, recents ? 0 : 1);
+  }
+
+  const auto* selected_entry = (!entries.empty()) ? GameList::GetEntryForPath(s_selected_path.c_str()) : nullptr;
+
+  if (s_focus_zone == FocusZone::LibToolbar)
+  {
+    s_lib_toolbar_idx = std::clamp(s_lib_toolbar_idx, 0, max_tb);
+    if (NavLeft())
+    {
+      if (s_lib_toolbar_idx > 0) { s_lib_toolbar_idx--; s_apply_zone_focus = true; }
+      else EnterZone(FocusZone::Sidebar);
+    }
+    else if (NavRight())
+    {
+      if (s_lib_toolbar_idx < max_tb) { s_lib_toolbar_idx++; s_apply_zone_focus = true; }
+      else if (selected_entry) { s_lib_inspector_idx = 0; EnterZone(FocusZone::LibInspector); }
+    }
+    else if (NavDown())
+    {
+      EnterZone(FocusZone::LibGrid, true);
+    }
+  }
+  else if (s_focus_zone == FocusZone::LibGrid)
+  {
+    if (entries.empty())
+    {
+      if (NavLeft())
+      {
+        if (s_lib_grid_idx > 0) { s_lib_grid_idx--; s_apply_zone_focus = true; }
+        else EnterZone(FocusZone::Sidebar);
+      }
+      else if (NavRight() && !recents && s_lib_grid_idx == 0)
+      {
+        s_lib_grid_idx = 1; s_apply_zone_focus = true;
+      }
+      else if (NavUp())
+      {
+        EnterZone(FocusZone::LibToolbar);
+      }
+    }
+    else
+    {
+      if (NavUp())
+      {
+        if (s_lib_grid_idx >= cols)
+        {
+          s_lib_grid_idx -= cols;
+          s_selected_path = entries[s_lib_grid_idx]->path;
+          s_scroll_to_zone_item = true;
+          s_apply_zone_focus = true;
+        }
+        else
+        {
+          EnterZone(FocusZone::LibToolbar);
+        }
+      }
+      else if (NavDown())
+      {
+        if (s_lib_grid_idx + cols < n)
+        {
+          s_lib_grid_idx += cols;
+          s_selected_path = entries[s_lib_grid_idx]->path;
+          s_scroll_to_zone_item = true;
+          s_apply_zone_focus = true;
+        }
+        else if (cols > 1 && (s_lib_grid_idx / cols) < ((n - 1) / cols))
+        {
+          s_lib_grid_idx = n - 1;
+          s_selected_path = entries[s_lib_grid_idx]->path;
+          s_scroll_to_zone_item = true;
+          s_apply_zone_focus = true;
+        }
+      }
+      else if (NavLeft())
+      {
+        if (cols > 1 && (s_lib_grid_idx % cols) > 0)
+        {
+          s_lib_grid_idx--;
+          s_selected_path = entries[s_lib_grid_idx]->path;
+          s_scroll_to_zone_item = true;
+          s_apply_zone_focus = true;
+        }
+        else
+        {
+          EnterZone(FocusZone::Sidebar);
+        }
+      }
+      else if (NavRight())
+      {
+        if (cols == 1 || (s_lib_grid_idx % cols) == (cols - 1) || (s_lib_grid_idx + 1 >= n))
+        {
+          if (selected_entry)
+          {
+            s_lib_inspector_idx = 0;
+            EnterZone(FocusZone::LibInspector);
+          }
+        }
+        else
+        {
+          s_lib_grid_idx++;
+          s_selected_path = entries[s_lib_grid_idx]->path;
+          s_scroll_to_zone_item = true;
+          s_apply_zone_focus = true;
+        }
+      }
+    }
+  }
+
   Panel(214, 68, 760, 582, 12.0f);
   Panel(986, 68, 270, 582, 12.0f);
   Label(232, 81, 520, 26, recents ? "Recents" : "Library", UIPrimaryTextColor);
 
-  const bool grid = s_game_list_view == GameListView::Grid;
+  const auto tb_focus = [](int idx) {
+    return s_apply_zone_focus && s_focus_zone == FocusZone::LibToolbar && s_lib_toolbar_idx == idx;
+  };
   ImGui::GetWindowDrawList()->AddRectFilled(Point(232, 120), Point(318, 154), Ink(UIPrimaryDarkColor), LayoutScale(7));
   ImGui::GetWindowDrawList()->AddRect(Point(232, 120), Point(318, 154), Ink(UIPrimaryLineColor), LayoutScale(7));
-  if (Control("grid", ICON_FA_BORDER_ALL, 233, 121, 42, 32, grid, true, true, 16.0f, 6.0f)) s_game_list_view = GameListView::Grid;
-  if (Control("list", ICON_FA_LIST, 275, 121, 42, 32, !grid, true, true, 16.0f, 6.0f)) s_game_list_view = GameListView::List;
+  if (Control("grid", ICON_FA_BORDER_ALL, 233, 121, 42, 32, grid, true, true, 16.0f, 6.0f, tb_focus(0)))
+  { s_focus_zone = FocusZone::LibToolbar; s_lib_toolbar_idx = 0; s_game_list_view = GameListView::Grid; }
+  if (Control("list", ICON_FA_LIST, 275, 121, 42, 32, !grid, true, true, 16.0f, 6.0f, tb_focus(1)))
+  { s_focus_zone = FocusZone::LibToolbar; s_lib_toolbar_idx = 1; s_game_list_view = GameListView::List; }
   ImGui::GetWindowDrawList()->AddLine(Point(330, 124), Point(330, 150), Ink(UIPrimaryLineColor));
 
   if (!recents) {
@@ -795,39 +1237,57 @@ void DrawDashboardLibrary(bool recents)
     const bool reversed = Host::GetBaseBoolSettingValue("Main", "FullscreenUIGameSortReverse", false);
     Label(342, 128, 44, 16, "Sort:", UIDisabledColor);
     const char* sort_name = sort == 2 ? (reversed ? "Title (Z - A)" : "Title (A - Z)") : sort_names[sort];
-    if (Control("sort", sort_name, 384, 120, 148, 34, false, true, false, 15.0f, 7.0f)) OpenDashboardSort();
+    if (Control("sort", sort_name, 384, 120, 148, 34, false, true, false, 15.0f, 7.0f, tb_focus(2)))
+    { s_focus_zone = FocusZone::LibToolbar; s_lib_toolbar_idx = 2; OpenDashboardSort(); }
     Label(512, 128, 16, 14, ICON_FA_CHEVRON_DOWN, UIDisabledColor);
 
     Label(544, 128, 46, 16, "Filter:", UIDisabledColor);
     if (Control("filter", s_collection.empty() ? filter_names[s_filter] : s_collection.c_str(),
-                590, 120, 134, 34, false, true, false, 15.0f, 7.0f)) OpenDashboardFilter();
+                590, 120, 134, 34, false, true, false, 15.0f, 7.0f, tb_focus(3)))
+    { s_focus_zone = FocusZone::LibToolbar; s_lib_toolbar_idx = 3; OpenDashboardFilter(); }
     Label(704, 128, 16, 14, ICON_FA_CHEVRON_DOWN, UIDisabledColor);
 
     if (Control("search", s_search.empty() ? ICON_FA_SEARCH "  Search Library..." : s_search.c_str(),
-                736, 120, 222, 34, false, true, false, 15.0f, 7.0f)) OpenDashboardSearch();
+                736, 120, 222, 34, false, true, false, 15.0f, 7.0f, tb_focus(4)))
+    { s_focus_zone = FocusZone::LibToolbar; s_lib_toolbar_idx = 4; OpenDashboardSearch(); }
   } else {
     Label(344, 128, 340, 16, fmt::format("{} recently played", s_recent.size()).c_str(), UIDisabledColor);
-    if (Control("filter_recents", ICON_FA_SEARCH "  Open in Library", 736, 120, 222, 34, false, true, true, 15.0f, 7.0f))
+    if (Control("filter_recents", ICON_FA_SEARCH "  Open in Library", 736, 120, 222, 34, false, true, true, 15.0f, 7.0f, tb_focus(2)))
       DashboardPageTo(DashboardPage::Library);
   }
 
-  const auto& entries = recents ? s_recent : s_visible;
   if (entries.empty()) {
     Label(236, 215, 710, 22, recents ? "No recently played games" : "No games to display", UIPrimaryTextColor);
-    if (Control("manage", "Library Settings", 236, 268, 195, 40, true, true, true)) OpenLibrarySetup();
-    if (!recents && Control("reset", "Clear search and filters", 446, 268, 247, 40, false, true, true)) {
+    if (Control("manage", "Library Settings", 236, 268, 195, 40, true, true, true, 17.0f, 8.0f,
+                s_apply_zone_focus && s_focus_zone == FocusZone::LibGrid && s_lib_grid_idx == 0))
+      OpenLibrarySetup();
+    if (!recents && Control("reset", "Clear search and filters", 446, 268, 247, 40, false, true, true, 17.0f, 8.0f,
+                            s_apply_zone_focus && s_focus_zone == FocusZone::LibGrid && s_lib_grid_idx == 1)) {
       s_search.clear(); s_filter = 0; s_collection.clear(); s_index_dirty = true;
     }
     return;
   }
 
   ImGui::SetCursorScreenPos(Point(230, 170));
-  ImGui::BeginChild(recents ? "recent-games" : "library-games", Point(730, 466), 0, ImGuiWindowFlags_NavFlattened);
-  const int cols = grid ? 5 : 1;
+  ImGui::BeginChild(recents ? "recent-games" : "library-games", Point(730, 466), 0, 0);
   const float gap = LayoutScale(12);
   const float width = grid ? (ImGui::GetContentRegionAvail().x - gap * (cols - 1)) / cols : ImGui::GetContentRegionAvail().x;
   const float h = LayoutScale(grid ? 151 : 56);
   const float row_height = h + ImGui::GetStyle().ItemSpacing.y;
+  if (s_scroll_to_zone_item && s_focus_zone == FocusZone::LibGrid)
+  {
+    const int target_row = s_lib_grid_idx / cols;
+    const float item_top = target_row * row_height;
+    const float item_bot = item_top + h;
+    const float sy = ImGui::GetScrollY();
+    const float wh = ImGui::GetWindowHeight();
+    if (item_top < sy)
+      ImGui::SetScrollY(std::max(0.0f, item_top - LayoutScale(4)));
+    else if (item_bot > sy + wh)
+      ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), item_bot - wh + LayoutScale(4)));
+    s_scroll_to_zone_item = false;
+  }
+
   ImGuiListClipper clip;
   clip.Begin(static_cast<int>((entries.size() + cols - 1) / cols), row_height);
   while (clip.Step()) {
@@ -837,39 +1297,53 @@ void DrawDashboardLibrary(bool recents)
         if (index >= entries.size()) break;
         if (c) ImGui::SameLine(0, gap);
         const auto* e = entries[index];
+        const bool was_selected = (e->path == s_selected_path);
         ImGui::PushID(e->path.c_str());
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::Button("##game", {width, h});
-        if (s_enter_content) { FocusDashboardItem(); s_enter_content = false; }
-        if (ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered()) || clicked)
+        if (s_apply_zone_focus && s_focus_zone == FocusZone::LibGrid && static_cast<int>(index) == s_lib_grid_idx)
+        {
+          FocusDashboardItem();
+          s_apply_zone_focus = false;
+        }
+        if (IsGamepadInputSource() ? (ImGui::IsItemFocused() || clicked) : clicked)
+        {
           s_selected_path = e->path;
+          s_lib_grid_idx = static_cast<int>(index);
+        }
         auto* dl = ImGui::GetWindowDrawList();
         const bool selected = e->path == s_selected_path;
+        const bool focused_card = (s_focus_zone == FocusZone::LibGrid && selected) ||
+                                  (!IsGamepadInputSource() && ImGui::IsItemHovered());
+        const std::string card_title = CleanDisplayTitle(e->title);
         if (grid) {
           dl->AddRectFilled(p, p + ImVec2(width, h), Ink(UIPrimaryColor));
           const ImVec2 art(width, LayoutScale(112));
           DrawCover(e, p, p + art, 8.0f);
-          if (selected)
-            dl->AddRect(p, p + art, Ink(UITextHighlightColor), LayoutScale(8), 0, LayoutScale(2.8f));
-          const float fsize = LayoutScale(14.0f);
-          const float tw = g_medium_font->CalcTextSizeA(fsize, width, 0.0f, e->title.c_str()).x;
+          if (focused_card)
+            dl->AddRect(p, p + art, Ink(UITextHighlightColor), LayoutScale(8), 0, LayoutScale(3.0f));
+          else if (selected)
+            dl->AddRect(p, p + art, Ink(ImGuiFullscreen::ModAlpha(UISecondaryStrongColor, 0.55f)), LayoutScale(8), 0,
+                        LayoutScale(1.8f));
+          const float fsize = LayoutScale(14.5f);
+          const float tw = g_medium_font->CalcTextSizeA(fsize, width, 0.0f, card_title.c_str()).x;
           ImVec2 title_pos(std::floor(p.x + std::max(0.0f, (width - tw) * 0.5f) + 0.5f),
                            std::floor(p.y + LayoutScale(116) + 0.5f));
           const float max_title_h = std::floor(fsize * 2.0f - LayoutScale(1.0f));
           dl->PushClipRect(ImVec2(p.x, title_pos.y - LayoutScale(1.0f)),
                            ImVec2(p.x + width, title_pos.y + max_title_h), true);
           dl->AddText(g_medium_font, fsize, title_pos, Ink(selected ? UIPrimaryTextColor : UIDisabledColor),
-                      e->title.c_str(), nullptr, width);
+                      card_title.c_str(), nullptr, width);
           dl->PopClipRect();
         } else {
           dl->AddRectFilled(p, p + ImVec2(width, h), Ink(selected ? UIPrimaryLightColor : UIPrimaryDarkColor), LayoutScale(8));
-          dl->AddRect(p, p + ImVec2(width, h), Ink(selected ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(8), 0,
-                      LayoutScale(selected ? 2.0f : 1.0f));
+          dl->AddRect(p, p + ImVec2(width, h), Ink(focused_card ? UITextHighlightColor : (selected ? UISecondaryStrongColor : UIPrimaryLineColor)),
+                      LayoutScale(8), 0, LayoutScale(focused_card ? 2.4f : 1.0f));
           DrawCover(e, p + Point(6, 5), p + Point(52, 51), 6.0f);
           dl->PushClipRect(p + Point(64, 4), p + ImVec2(width - LayoutScale(150), h - LayoutScale(4)), true);
           dl->AddText(g_medium_font, LayoutScale(17.5f),
                       ImVec2(std::floor(p.x + LayoutScale(64) + 0.5f), std::floor(p.y + LayoutScale(8) + 0.5f)),
-                      Ink(UIPrimaryTextColor), e->title.c_str());
+                      Ink(UIPrimaryTextColor), card_title.c_str());
           dl->AddText(g_medium_font, LayoutScale(14.0f),
                       ImVec2(std::floor(p.x + LayoutScale(64) + 0.5f), std::floor(p.y + LayoutScale(31) + 0.5f)),
                       Ink(UIDisabledColor), Metadata(*e).c_str());
@@ -881,14 +1355,17 @@ void DrawDashboardLibrary(bool recents)
                       ImVec2(std::floor(p.x + width - ps.x - LayoutScale(16) + 0.5f), std::floor(p.y + LayoutScale(19) + 0.5f)),
                       Ink(UIDisabledColor), played.c_str());
         }
-        if (clicked) HandleGameListActivate(e);
+        if (clicked) {
+          s_focus_zone = FocusZone::LibGrid;
+          if (IsGamepadInputSource() || was_selected)
+            HandleGameListActivate(e);
+        }
         ImGui::PopID();
       }
     }
   }
   ImGui::EndChild();
-  const auto* selected = GameList::GetEntryForPath(s_selected_path.c_str());
-  if (selected) DrawGameDetails(*selected);
+  if (selected_entry) DrawGameDetails(*selected_entry);
 }
 
 #include "fullscreen_ui_trophies.inl"
@@ -948,12 +1425,7 @@ void DrawDashboardSettings(bool achievements)
     PopulateGameListDirectoryCache(Host::Internal::GetBaseSettingsLayer());
   }
 
-  if (s_enter_content) {
-    s_enter_content = false;
-    s_focus_category = true;
-  }
-
-  // Middle Category Rail (Mockup 4)
+  // Middle Category Rail
   Panel(214, 70, 224, 580, 12.0f);
   auto SetSettingsCategory = [](int cat) {
     if (s_settings_category == cat)
@@ -961,33 +1433,36 @@ void DrawDashboardSettings(bool achievements)
     if (s_settings_category == 4)
       CloseNXCard();
     s_settings_category = cat;
+    s_cat_fade = 0.25f;
   };
-  static std::array<ImGuiID, std::size(categories)> cat_ids{};
-  int cat_target = -1;
-  if (!AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) &&
-      !s_focus_sidebar && !s_focus_category && !s_enter_settings_panel) {
-    const ImGuiID nav = ImGui::GetCurrentContext()->NavId;
-    for (int i = 0; i < static_cast<int>(std::size(categories)); i++) {
-      if (nav != cat_ids[i]) continue;
-      if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
-        cat_target = std::min(i + 1, static_cast<int>(std::size(categories)) - 1);
-        SetSettingsCategory(cat_target);
-      } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
-        cat_target = std::max(i - 1, 0);
-        SetSettingsCategory(cat_target);
-      } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
-        s_focus_sidebar = true;
-        ImGui::NavMoveRequestCancel();
-      } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) || ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
-        s_enter_settings_panel = true;
-        ImGui::NavMoveRequestCancel();
-      }
-      break;
+  if (s_focus_zone == FocusZone::SettingsCats) {
+    int cat = s_settings_category;
+    if (NavDown())
+      cat = std::min(cat + 1, static_cast<int>(std::size(categories)) - 1);
+    else if (NavUp())
+      cat = std::max(cat - 1, 0);
+    if (cat != s_settings_category) {
+      SetSettingsCategory(cat);
+      s_apply_zone_focus = true;
+    } else if (NavLeft()) {
+      EnterZone(FocusZone::Sidebar);
+    } else if (NavRight() || (!ModalActive() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
+                                                 ImGui::IsKeyPressed(ImGuiKey_Enter, false)))) {
+      EnterZone(FocusZone::SettingsContent);
     }
   }
 
   auto* dl = ImGui::GetWindowDrawList();
   const bool anniversary = s_theme == NXTheme::Anniversary;
+  const float cat_target_y = 86.0f + std::clamp(s_settings_category, 0, static_cast<int>(std::size(categories)) - 1) * 67.0f;
+  if (s_cat_pill_y < 0.0f || s_reduce_animations)
+    s_cat_pill_y = cat_target_y;
+  else
+    s_cat_pill_y += (cat_target_y - s_cat_pill_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
+
+  DrawActivePill(dl, Point(226, s_cat_pill_y), Point(426, s_cat_pill_y + 48), 8.0f,
+                 s_focus_zone == FocusZone::SettingsCats);
+
   ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
   for (int i = 0; i < static_cast<int>(std::size(categories)); i++) {
     const float y = 86.0f + i * 67.0f;
@@ -998,23 +1473,17 @@ void DrawDashboardSettings(bool achievements)
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
     const bool clicked = ImGui::Button("##cat", Point(200, 48));
-    cat_ids[i] = ImGui::GetItemID();
-    if ((s_focus_category && i == s_settings_category) || i == cat_target) {
+    if (s_apply_zone_focus && s_focus_zone == FocusZone::SettingsCats && i == s_settings_category) {
       FocusDashboardItem();
-      s_focus_category = false;
+      s_apply_zone_focus = false;
     }
-    if (ImGui::IsItemFocused() && !s_focus_category && cat_target < 0 && !s_focus_sidebar &&
-        !AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && s_settings_category != i) {
-      SetSettingsCategory(i);
-    }
-    const bool focused = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+    const bool hovered = !IsGamepadInputSource() && ImGui::IsItemHovered();
+    const bool active = i == s_settings_category;
+    const bool focused = (s_focus_zone == FocusZone::SettingsCats && active) || hovered;
     ImGui::PopStyleColor(3);
     ImGui::PopID();
 
-    const bool active = i == s_settings_category;
-    if (active)
-      DrawActivePill(dl, a, b, 8.0f, focused);
-    else if (focused) {
+    if (!active && hovered) {
       dl->AddRectFilled(a, b, Ink(UIPrimaryLightColor), LayoutScale(8));
       dl->AddRect(a, b, Ink(UITextHighlightColor), LayoutScale(8), 0, LayoutScale(2.0f));
     }
@@ -1022,14 +1491,14 @@ void DrawDashboardSettings(bool achievements)
     const ImVec4 tcol = (active && !anniversary) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focused ? UIBackgroundTextColor : UIDisabledColor));
     Label(244, y + 14, 28, 19.0f, categories[i].icon, tcol);
     Label(280, y + 14, 138, 18.0f, categories[i].name, tcol);
-    if (clicked) {
+    if (clicked && !ModalActive()) {
       SetSettingsCategory(i);
-      s_enter_settings_panel = true;
+      EnterZone(FocusZone::SettingsContent);
     }
   }
   ImGui::PopStyleColor();
 
-  // Right Settings Content Panel (Mockup 4)
+  // Right Settings Content Panel
   Panel(452, 70, 802, 580, 12.0f);
   const auto& cat = categories[std::clamp(s_settings_category, 0, static_cast<int>(std::size(categories)) - 1)];
   Label(476, 86, 36, 28, cat.icon, UIPrimaryTextColor);
@@ -1039,7 +1508,7 @@ void DrawDashboardSettings(bool achievements)
 
   static int s_prev_settings_category = -1;
   if (s_prev_settings_category != s_settings_category) {
-    ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowScroll(ImVec2(0.0f, s_settings_scroll[s_settings_category]));
     s_prev_settings_category = s_settings_category;
     s_reset_settings_nav = true;
     s_was_in_settings_content = false;
@@ -1048,8 +1517,8 @@ void DrawDashboardSettings(bool achievements)
   ImGui::SetCursorScreenPos(Point(466, 146));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   if (ImGui::BeginChild("settings-content", Point(774, 496), 0, 0)) {
-    if (s_enter_settings_panel) {
-      s_enter_settings_panel = false;
+    if (s_apply_zone_focus && s_focus_zone == FocusZone::SettingsContent) {
+      s_apply_zone_focus = false;
       ImGuiWindow* win = ImGui::GetCurrentWindow();
       ImGui::FocusWindow(win);
       if (win->NavLastIds[0] == 0 || std::exchange(s_reset_settings_nav, false))
@@ -1058,15 +1527,16 @@ void DrawDashboardSettings(bool achievements)
       s_was_in_settings_content = true;
     }
 
-    if (ImGui::IsWindowFocused())
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+      if (!ModalActive() && s_focus_zone != FocusZone::SettingsContent && !IsGamepadInputSource())
+        s_focus_zone = FocusZone::SettingsContent;
       s_was_in_settings_content = true;
+    }
 
-    if (ImGui::IsWindowFocused() &&
-        !AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) &&
-        (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))) {
-      s_focus_category = true;
-      s_was_in_settings_content = false;
-      ImGui::NavMoveRequestCancel();
+    if (s_focus_zone == FocusZone::SettingsContent && !ModalActive()) {
+      s_settings_scroll[s_settings_category] = ImGui::GetScrollY();
+      if (NavLeft() && !ImGui::IsAnyItemActive())
+        EnterZone(FocusZone::SettingsCats);
     }
 
     auto lock = Host::GetSettingsLock();
@@ -1111,6 +1581,12 @@ void DrawDashboardSettings(bool achievements)
   }
   ImGui::EndChild();
   ImGui::PopStyleColor();
+  if (s_cat_fade < 1.0f) {
+    s_cat_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_cat_fade + ImGui::GetIO().DeltaTime * 7.5f);
+    ImVec4 veil = UIPrimaryColor;
+    veil.w = (1.0f - s_cat_fade) * 0.72f;
+    dl->AddRectFilled(Point(454, 141), Point(1252, 648), Ink(veil), LayoutScale(10));
+  }
 }
 } // namespace
 
@@ -1122,8 +1598,7 @@ static bool RestoreDashboardPage()
   DashboardPageTo(s_dashboard_page);
   if (s_dashboard_page == DashboardPage::Settings)
   {
-    s_focus_sidebar = false;
-    s_focus_category = true;
+    EnterZone(FocusZone::SettingsCats);
     s_settings_caches_ready = false;
   }
   return true;
@@ -1140,6 +1615,9 @@ static void ResetDashboardMedia()
 
 void DrawSwitchShell(bool home)
 {
+  s_nav_consumed = false;
+  float splash_overlay = 0.0f;
+  bool splash_active = false;
   if (home && s_startup_presentation)
   {
     const double now = ImGui::GetTime();
@@ -1149,129 +1627,189 @@ void DrawSwitchShell(bool home)
     const bool skip = ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
       ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
       ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false);
-    if (elapsed < 1.90f && !skip)
+    if (elapsed < 1.95f && !skip)
     {
-      ImDrawList* dl = ImGui::GetForegroundDrawList();
-      const float in_t = std::clamp(elapsed / 0.45f, 0.0f, 1.0f);
-      const float ease_in = 1.0f - (1.0f - in_t) * (1.0f - in_t) * (1.0f - in_t);
-      const float out_t = std::clamp((elapsed - 1.50f) / 0.40f, 0.0f, 1.0f);
-      const float ease_out = out_t * out_t * (3.0f - 2.0f * out_t);
-      const float alpha = ease_in * (1.0f - ease_out);
-      const float rise = (1.0f - ease_in) * 14.0f;
+      splash_active = true;
+      const float out_t = std::clamp((elapsed - 1.48f) / 0.47f, 0.0f, 1.0f);
+      splash_overlay = out_t;
+    }
+    else
+    {
+      s_startup_presentation = false;
+      ImGuiFullscreen::SetBackgroundProgressSuppressed(false);
+      if (skip)
+        return;
+    }
+  }
+  ImGuiFullscreen::SetBackgroundProgressSuppressed(splash_active);
 
-      const bool dark = s_theme == NXTheme::Dark;
-      const bool anniversary = s_theme == NXTheme::Anniversary;
-      const ImU32 bg_top = dark ? IM_COL32(10, 15, 30, 255) : IM_COL32(236, 240, 246, 255);
-      const ImU32 bg_bot = dark ? IM_COL32(18, 26, 48, 255) : IM_COL32(223, 229, 240, 255);
-      const ImVec2 disp = ImGui::GetIO().DisplaySize;
-      dl->AddRectFilledMultiColor(ImVec2(0, 0), disp, bg_top, bg_top, bg_bot, bg_bot);
-
-      // Soft layered PlayStation radial glow behind emblem (zero hard outer circle edge)
-      const ImVec2 halo_center = Point(640.0f, 272.0f);
-      for (int g = 6; g >= 1; g--)
-      {
-        const float gr = LayoutScale((72.0f + g * 34.0f) * (0.92f + 0.08f * ease_in));
-        const int ga = static_cast<int>((dark ? 9.0f : 6.0f) * alpha);
-        const ImU32 gcol = dark ? IM_COL32(47, 107, 255, ga) : IM_COL32(39, 119, 217, ga);
-        dl->AddCircleFilled(halo_center, gr, gcol, 48);
+  if (!splash_active || splash_overlay > 0.0f)
+  {
+    if (!s_dashboard_initialized) {
+      s_favorites = Host::GetBaseStringListSetting("GameList", "NXFavorites");
+      s_dashboard_initialized = true;
+    }
+    if (home) s_dashboard_page = DashboardPage::Home;
+    else if (s_dashboard_page == DashboardPage::Home) s_dashboard_page = DashboardPage::Library;
+    if (BeginFullscreenWindow(ImVec2(0, 0), ImGui::GetIO().DisplaySize, "nx-dashboard", UIBackgroundColor, 0, 0,
+       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+      if (ResetFocusHere() && s_dashboard_page == DashboardPage::Settings && s_was_in_settings_content &&
+          !ModalActive()) {
+        EnterZone(FocusZone::SettingsContent);
       }
-      dl->AddCircle(halo_center, LayoutScale(74.0f + 52.0f * ease_in),
-                    dark ? IM_COL32(112, 181, 255, static_cast<int>(52 * (1.0f - in_t * 0.65f) * (1.0f - ease_out)))
-                         : IM_COL32(39, 119, 217, static_cast<int>(40 * (1.0f - in_t * 0.65f) * (1.0f - ease_out))),
-                    48, LayoutScale(1.6f));
-      if (anniversary)
+      ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, LayoutScale(8));
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, UIPrimaryColor);
+      DrawChrome(true);
+      const bool is_home = s_dashboard_page == DashboardPage::Home;
+      if (s_dashboard_page == DashboardPage::Settings || s_dashboard_page == DashboardPage::Achievements) {
+        DrawDashboardSettings(s_dashboard_page == DashboardPage::Achievements);
+      } else {
+        auto lock = GameList::GetLock();
+        UpdateDashboardIndex();
+        if (s_dashboard_page == DashboardPage::Home) DrawDashboardHome();
+        else DrawDashboardLibrary(s_dashboard_page == DashboardPage::Recents);
+      }
+      if (s_page_fade < 1.0f) {
+        s_page_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_page_fade + ImGui::GetIO().DeltaTime * 7.5f);
+        ImVec4 veil = UIBackgroundColor;
+        veil.w = (1.0f - s_page_fade) * 0.72f;
+        ImGui::GetWindowDrawList()->AddRectFilled(Point(208, 60), Point(1272, 658), Ink(veil));
+      }
+      if (s_theme_fade < 1.0f) {
+        s_theme_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_theme_fade + ImGui::GetIO().DeltaTime * 5.0f);
+        ImVec4 tv = UIBackgroundColor;
+        tv.w = (1.0f - s_theme_fade) * 0.65f;
+        ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, Ink(tv));
+      }
+      ImGui::PopStyleColor();
+      DrawDashboardFooter(is_home);
+      ImGui::PopStyleVar();
+      if (!splash_active && !ModalActive() &&
+          s_current_main_window == (home ? MainWindowType::Landing : MainWindowType::GameList)) {
+        if (WantsToCloseMenu()) {
+          if (s_dashboard_page == DashboardPage::Achievements && s_trophy_game) {
+            s_trophy_game = 0;
+            EnterZone(FocusZone::TrophyList, true);
+          } else if (s_dashboard_page == DashboardPage::Settings && s_nx_card) {
+            CloseNXCard();
+          } else if (s_focus_zone == FocusZone::LibInspector) {
+            EnterZone(FocusZone::LibGrid, true);
+          } else if (s_focus_zone == FocusZone::SettingsContent) {
+            EnterZone(FocusZone::SettingsCats);
+          } else if (s_focus_zone != FocusZone::Sidebar) {
+            EnterZone(FocusZone::Sidebar);
+          } else if (is_home) {
+            s_current_main_window = MainWindowType::Exit;
+            QueueResetFocus();
+          } else {
+            DashboardPageTo(DashboardPage::Home);
+          }
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) || ImGui::IsKeyPressed(ImGuiKey_F1, false)) OpenDashboardOptions();
+        else if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadInput, false)) {
+          if (is_home || s_dashboard_page == DashboardPage::Library || s_dashboard_page == DashboardPage::Recents) OpenDashboardSearch();
+          else if (s_dashboard_page == DashboardPage::Achievements) OpenTrophySourceMenu();
+          else if (s_dashboard_page == DashboardPage::Settings) OpenSettingsResetDialog();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadMenu, false)) {
+          if (s_dashboard_page == DashboardPage::Library || s_dashboard_page == DashboardPage::Recents)
+            s_game_list_view = s_game_list_view == GameListView::Grid ? GameListView::List : GameListView::Grid;
+          else OpenDashboardOptions();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) DoResume();
+      }
+    }
+    EndFullscreenWindow();
+  }
+
+  if (splash_active)
+  {
+    const float elapsed = static_cast<float>(ImGui::GetTime() - s_startup_time);
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float in_t = std::clamp(elapsed / 0.45f, 0.0f, 1.0f);
+    const float ease_in = 1.0f - (1.0f - in_t) * (1.0f - in_t) * (1.0f - in_t);
+    const float ease_out = splash_overlay * splash_overlay * (3.0f - 2.0f * splash_overlay);
+    const float bg_alpha = 1.0f - ease_out;
+    const float alpha = ease_in * bg_alpha;
+    const float rise = (1.0f - ease_in) * 14.0f;
+
+    const bool dark = s_theme == NXTheme::Dark;
+    const bool anniversary = s_theme == NXTheme::Anniversary;
+    const int ba = static_cast<int>(255 * bg_alpha);
+    const ImU32 bg_top = dark ? IM_COL32(10, 15, 30, ba) : IM_COL32(226, 230, 237, ba);
+    const ImU32 bg_bot = dark ? IM_COL32(18, 26, 48, ba) : IM_COL32(211, 217, 226, ba);
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), disp, bg_top, bg_top, bg_bot, bg_bot);
+
+    // Smooth vertex-colored PlayStation radial glow (zero concentric banding)
+    const ImVec2 halo_center = Point(640.0f, 272.0f);
+    const float halo_r = LayoutScale(290.0f * (0.90f + 0.10f * ease_in));
+    const ImU32 inner_col = dark ? IM_COL32(47, 107, 255, static_cast<int>(54 * alpha))
+                                 : IM_COL32(39, 119, 217, static_cast<int>(36 * alpha));
+    const ImU32 outer_col = dark ? IM_COL32(47, 107, 255, 0) : IM_COL32(39, 119, 217, 0);
+    constexpr int segs = 64;
+    dl->PrimReserve(segs * 3, segs + 1);
+    const ImDrawIdx v_base = static_cast<ImDrawIdx>(dl->_VtxCurrentIdx);
+    const ImVec2 uv_white = ImGui::GetFontTexUvWhitePixel();
+    dl->PrimWriteVtx(halo_center, uv_white, inner_col);
+    for (int s = 0; s < segs; s++)
+    {
+      const float ang = static_cast<float>(s) * (6.2831853f / segs);
+      dl->PrimWriteVtx(ImVec2(halo_center.x + std::cos(ang) * halo_r, halo_center.y + std::sin(ang) * halo_r),
+                       uv_white, outer_col);
+    }
+    for (int s = 0; s < segs; s++)
+    {
+      dl->PrimWriteIdx(v_base);
+      dl->PrimWriteIdx(static_cast<ImDrawIdx>(v_base + 1 + s));
+      dl->PrimWriteIdx(static_cast<ImDrawIdx>(v_base + 1 + ((s + 1) % segs)));
+    }
+    dl->AddCircle(halo_center, LayoutScale(74.0f + 56.0f * ease_in),
+                  dark ? IM_COL32(112, 181, 255, static_cast<int>(48 * (1.0f - in_t * 0.65f) * bg_alpha))
+                       : IM_COL32(39, 119, 217, static_cast<int>(36 * (1.0f - in_t * 0.65f) * bg_alpha)),
+                  64, LayoutScale(1.4f));
+    if (anniversary)
+    {
+      // Keep stripes blended by splash overlay fade when dissolving into Home
+      if (bg_alpha > 0.05f)
         Stripes(dl, 1174, 0, 72);
-
-      // Centered DuckStation emblem
-      const ImU32 tint = IM_COL32(255, 255, 255, static_cast<int>(255 * alpha));
-      dl->AddImage(s_app_icon_texture.get(), Point(584, 214 + rise), Point(696, 326 + rise), {0, 0}, {1, 1}, tint);
-
-      // Staggered 4-color PlayStation geometric symbols above title
-      static constexpr ImU32 sym_rgb[4][3] = {{46, 204, 152}, {235, 95, 128}, {90, 165, 255}, {210, 125, 240}};
-      for (int i = 0; i < 4; i++)
-      {
-        const float st = std::clamp((elapsed - 0.02f - i * 0.025f) / 0.28f, 0.0f, 1.0f);
-        const float se = 1.0f - (1.0f - st) * (1.0f - st);
-        const float sa = se * (1.0f - ease_out);
-        const float sx = 571.0f + i * 46.0f;
-        const float sy = 352.0f + (1.0f - se) * 10.0f;
-        const ImU32 sc = IM_COL32(sym_rgb[i][0], sym_rgb[i][1], sym_rgb[i][2], static_cast<int>(245 * sa));
-        Symbol(dl, i, sx, sy, 9.5f, sc, 2.3f);
-      }
-
-      const auto centered = [dl](ImFont* font, const char* label, float y, float size, ImU32 color) {
-        const float px = LayoutScale(size);
-        const ImVec2 sz = font->CalcTextSizeA(px, FLT_MAX, 0, label);
-        const float tx = std::floor(Point(640, y).x - sz.x * 0.5f + 0.5f);
-        const float ty = std::floor(Point(640, y).y + 0.5f);
-        dl->AddText(font, px, ImVec2(tx, ty), color, label);
-      };
-      const ImU32 title_col = dark ? IM_COL32(244, 247, 255, static_cast<int>(255 * alpha))
-                                   : IM_COL32(24, 28, 35, static_cast<int>(255 * alpha));
-      const ImU32 sub_col = dark ? IM_COL32(158, 174, 206, static_cast<int>(255 * alpha))
-                                 : IM_COL32(85, 92, 106, static_cast<int>(255 * alpha));
-      centered(g_large_font, "DuckStation-NX", 386.0f + rise * 0.75f, 38.0f, title_col);
-
-      const float rule_w = 115.0f * ease_in;
-      dl->AddLine(Point(640.0f - rule_w, 439.0f + rise * 0.5f), Point(640.0f + rule_w, 439.0f + rise * 0.5f),
-                  dark ? IM_COL32(112, 181, 255, static_cast<int>(150 * alpha))
-                       : IM_COL32(39, 119, 217, static_cast<int>(140 * alpha)),
-                  LayoutScale(1.6f));
-
-      centered(g_medium_font ? g_medium_font : g_large_font, "PlayStation\xC2\xAE Emulator", 452.0f + rise * 0.5f, 19.0f, sub_col);
-      return;
     }
-    s_startup_presentation = false;
-    if (skip)
-      return;
+
+    // Centered DuckStation emblem
+    const ImU32 tint = IM_COL32(255, 255, 255, static_cast<int>(255 * alpha));
+    dl->AddImage(s_app_icon_texture.get(), Point(584, 214 + rise), Point(696, 326 + rise), {0, 0}, {1, 1}, tint);
+
+    // Staggered 4-color PlayStation geometric symbols above title
+    static constexpr ImU32 sym_rgb[4][3] = {{46, 204, 152}, {235, 95, 128}, {90, 165, 255}, {210, 125, 240}};
+    for (int i = 0; i < 4; i++)
+    {
+      const float st = std::clamp((elapsed - 0.02f - i * 0.025f) / 0.28f, 0.0f, 1.0f);
+      const float se = 1.0f - (1.0f - st) * (1.0f - st);
+      const float sa = se * bg_alpha;
+      const float sx = 571.0f + i * 46.0f;
+      const float sy = 352.0f + (1.0f - se) * 10.0f;
+      const ImU32 sc = IM_COL32(sym_rgb[i][0], sym_rgb[i][1], sym_rgb[i][2], static_cast<int>(245 * sa));
+      Symbol(dl, i, sx, sy, 9.5f, sc, 2.3f);
+    }
+
+    const auto centered = [dl](ImFont* font, const char* label, float y, float size, ImU32 color) {
+      const float px = LayoutScale(size);
+      const ImVec2 sz = font->CalcTextSizeA(px, FLT_MAX, 0, label);
+      const float tx = std::floor(Point(640, y).x - sz.x * 0.5f + 0.5f);
+      const float ty = std::floor(Point(640, y).y + 0.5f);
+      dl->AddText(font, px, ImVec2(tx, ty), color, label);
+    };
+    const ImU32 title_col = dark ? IM_COL32(244, 247, 255, static_cast<int>(255 * alpha))
+                                 : IM_COL32(24, 28, 35, static_cast<int>(255 * alpha));
+    const ImU32 sub_col = dark ? IM_COL32(158, 174, 206, static_cast<int>(255 * alpha))
+                               : IM_COL32(85, 92, 106, static_cast<int>(255 * alpha));
+    centered(g_large_font, "DuckStation-NX", 386.0f + rise * 0.75f, 38.0f, title_col);
+
+    const float rule_w = 115.0f * ease_in;
+    dl->AddLine(Point(640.0f - rule_w, 439.0f + rise * 0.5f), Point(640.0f + rule_w, 439.0f + rise * 0.5f),
+                dark ? IM_COL32(112, 181, 255, static_cast<int>(150 * alpha))
+                     : IM_COL32(39, 119, 217, static_cast<int>(140 * alpha)),
+                LayoutScale(1.6f));
+
+    centered(g_medium_font ? g_medium_font : g_large_font, "PlayStation\xC2\xAE Emulator", 452.0f + rise * 0.5f, 19.0f, sub_col);
   }
-  if (!s_dashboard_initialized) {
-    s_favorites = Host::GetBaseStringListSetting("GameList", "NXFavorites");
-    s_dashboard_initialized = true;
-  }
-  if (home) s_dashboard_page = DashboardPage::Home;
-  else if (s_dashboard_page == DashboardPage::Home) s_dashboard_page = DashboardPage::Library;
-  if (BeginFullscreenWindow(ImVec2(0, 0), ImGui::GetIO().DisplaySize, "nx-dashboard", UIBackgroundColor, 0, 0,
-     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-    if (ResetFocusHere() && s_dashboard_page == DashboardPage::Settings && s_was_in_settings_content &&
-        !AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup)) {
-      s_enter_settings_panel = true;
-    }
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, LayoutScale(8));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, UIPrimaryColor);
-    DrawChrome();
-    const bool is_home = s_dashboard_page == DashboardPage::Home;
-    if (s_dashboard_page == DashboardPage::Settings || s_dashboard_page == DashboardPage::Achievements) {
-      DrawDashboardSettings(s_dashboard_page == DashboardPage::Achievements);
-    } else {
-      auto lock = GameList::GetLock();
-      UpdateDashboardIndex();
-      if (s_dashboard_page == DashboardPage::Home) DrawDashboardHome();
-      else DrawDashboardLibrary(s_dashboard_page == DashboardPage::Recents);
-    }
-    ImGui::PopStyleColor();
-    DrawDashboardFooter(is_home);
-    ImGui::PopStyleVar();
-    if (!AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && !s_save_state_selector_open &&
-        s_current_main_window == (home ? MainWindowType::Landing : MainWindowType::GameList)) {
-      if (WantsToCloseMenu()) {
-        if (s_dashboard_page == DashboardPage::Achievements && s_trophy_game) s_trophy_game = 0;
-        else if (s_dashboard_page == DashboardPage::Settings && s_nx_card) CloseNXCard();
-        else if (is_home) { s_current_main_window = MainWindowType::Exit; QueueResetFocus(); }
-        else DashboardPageTo(DashboardPage::Home);
-      }
-      else if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) || ImGui::IsKeyPressed(ImGuiKey_F1, false)) OpenDashboardOptions();
-      else if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadInput, false)) {
-        if (is_home || s_dashboard_page == DashboardPage::Library || s_dashboard_page == DashboardPage::Recents) OpenDashboardSearch();
-        else if (s_dashboard_page == DashboardPage::Achievements) OpenTrophySourceMenu();
-        else if (s_dashboard_page == DashboardPage::Settings) OpenSettingsResetDialog();
-      } else if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadMenu, false)) {
-        if (s_dashboard_page == DashboardPage::Library || s_dashboard_page == DashboardPage::Recents)
-          s_game_list_view = s_game_list_view == GameListView::Grid ? GameListView::List : GameListView::Grid;
-        else OpenDashboardOptions();
-      } else if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) DoResume();
-    }
-  }
-  EndFullscreenWindow();
 }
 } // namespace FullscreenUI
