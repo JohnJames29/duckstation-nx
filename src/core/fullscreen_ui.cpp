@@ -36,6 +36,7 @@
 #include <future>
 #include "util/switch_input_source.h"
 #include "util/switch_shortcuts.h"
+#include "util/switch_ui_audio.h"
 #include "game_database.h"
 #endif
 
@@ -648,6 +649,26 @@ static void DrawSwitchControllersBar(ImDrawList* dl, float start_x);
 static float MeasureSwitchButtonHint(const char* key, const char* label);
 static float DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* key, const char* label);
 static void DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float rounding, bool focused);
+static void ApplyNXAudioSettings(SettingsInterface* si)
+{
+  SwitchUIAudio::Config cfg;
+  cfg.music_enabled = si->GetBoolValue("NXAudio", "MusicEnabled", true);
+  cfg.music_volume = static_cast<u32>(std::clamp(si->GetIntValue("NXAudio", "MusicVolume", 35), 0, 100));
+  cfg.sfx_enabled = si->GetBoolValue("NXAudio", "SfxEnabled", true);
+  cfg.sfx_volume = static_cast<u32>(std::clamp(si->GetIntValue("NXAudio", "SfxVolume", 65), 0, 100));
+  cfg.achievement_sfx_enabled = si->GetBoolValue("NXAudio", "AchievementSfxEnabled", true);
+  SwitchUIAudio::UpdateConfig(cfg);
+}
+static SwitchUIAudio::Config LoadNXAudioSettings()
+{
+  SwitchUIAudio::Config cfg;
+  cfg.music_enabled = Host::GetBaseBoolSettingValue("NXAudio", "MusicEnabled", true);
+  cfg.music_volume = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("NXAudio", "MusicVolume", 35), 0, 100));
+  cfg.sfx_enabled = Host::GetBaseBoolSettingValue("NXAudio", "SfxEnabled", true);
+  cfg.sfx_volume = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("NXAudio", "SfxVolume", 65), 0, 100));
+  cfg.achievement_sfx_enabled = Host::GetBaseBoolSettingValue("NXAudio", "AchievementSfxEnabled", true);
+  return cfg;
+}
 }
 #endif
 
@@ -668,6 +689,7 @@ bool FullscreenUI::Initialize()
   s_startup_time = -1.0;
   ImGuiFullscreen::SetReduceAnimations(s_reduce_animations);
   ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark, s_theme == NXTheme::Anniversary);
+  SwitchUIAudio::Initialize(LoadNXAudioSettings());
 #else
   ImGuiFullscreen::SetTheme(Host::GetBaseBoolSettingValue("Main", "UseLightFullscreenUITheme", false));
 #endif
@@ -816,6 +838,7 @@ void FullscreenUI::OpenPauseMenu()
 #ifdef __SWITCH__
   s_quick_open_t = s_reduce_animations ? 1.0f : 0.0f;
   s_quick_pill_y = -1.0f;
+  SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
 #endif
   QueueResetFocus();
   ForceKeyNavEnabled();
@@ -866,6 +889,7 @@ void FullscreenUI::OpenPauseSubMenu(PauseSubMenu submenu)
 void FullscreenUI::Shutdown()
 {
 #ifdef __SWITCH__
+  SwitchUIAudio::Shutdown();
   CloseNXCard();
   ResetDashboardMedia();
 #endif
@@ -3292,6 +3316,35 @@ void FullscreenUI::DrawSettingsWindow()
 
     auto lock = Host::GetSettingsLock();
 
+#ifdef __SWITCH__
+    if (IsEditingGameSettings(GetEditingSettingsInterface()))
+    {
+      const std::string& gtitle = s_game_settings_entry ? s_game_settings_entry->title : System::GetGameTitle();
+      const std::string& gserial = s_game_settings_entry ? s_game_settings_entry->serial : System::GetGameSerial();
+      ImGuiFullscreen::BeginMenuButtons();
+      ImDrawList* bdl = ImGui::GetWindowDrawList();
+      const ImVec2 bp = ImGui::GetCursorScreenPos();
+      const float bw = ImGui::GetContentRegionAvail().x;
+      const float bh = LayoutScale(50.0f);
+      bdl->AddRectFilled(bp, bp + ImVec2(bw, bh), ImGui::GetColorU32(UISecondaryWeakColor), LayoutScale(8.0f));
+      bdl->AddRect(bp, bp + ImVec2(bw, bh), ImGui::GetColorU32(UISecondaryStrongColor), LayoutScale(8.0f), 0, LayoutScale(1.4f));
+      bdl->AddRectFilled(bp, bp + ImVec2(LayoutScale(5.0f), bh), ImGui::GetColorU32(UISecondaryStrongColor), LayoutScale(3.0f));
+      const std::string banner = fmt::format(ICON_FA_INFO_CIRCLE "  Per-Game Overrides  —  {} ({})", gtitle, gserial);
+      bdl->PushClipRect(bp + ImVec2(LayoutScale(14.0f), 0.0f), bp + ImVec2(bw - LayoutScale(14.0f), bh), true);
+      bdl->AddText(g_medium_font, LayoutScale(17.0f),
+                   ImVec2(std::floor(bp.x + LayoutScale(16.0f) + 0.5f), std::floor(bp.y + (bh - LayoutScale(17.0f)) * 0.5f + 0.5f)),
+                   ImGui::GetColorU32(UIPrimaryTextColor), banner.c_str());
+      bdl->PopClipRect();
+      ImGui::Dummy(ImVec2(bw, bh + LayoutScale(4.0f)));
+      if (ImGuiFullscreen::MenuButton(ICON_FA_UNDO "  Reset Game Overrides",
+                                      "Clear all per-game settings and return to global defaults."))
+      {
+        DoClearGameSettings();
+      }
+      ImGuiFullscreen::EndMenuButtons();
+    }
+#endif
+
     switch (s_settings_page)
     {
       case SettingsPage::Summary:
@@ -3498,6 +3551,49 @@ void FullscreenUI::DrawInterfaceSettingsPage()
     s_animate_symbols = bsi->GetBoolValue("Main", "NXAnimateSymbols", true);
   DrawToggleSetting(bsi, "Startup animation", "Show the DuckStation presentation when opening the launcher.",
                     "Main", "NXStartupPresentation", true);
+  MenuHeading("Audio Personalization");
+  if (DrawToggleSetting(bsi, ICON_FA_HEADPHONES "  Background music",
+                        "Play the original ambient soundtrack ('Glass Horizon') on the dashboard.",
+                        "NXAudio", "MusicEnabled", true))
+    ApplyNXAudioSettings(bsi);
+  if (bsi->GetBoolValue("NXAudio", "MusicEnabled", true))
+  {
+    s32 mv = std::clamp(bsi->GetIntValue("NXAudio", "MusicVolume", 35), 0, 100);
+    if (RangeButton(ICON_FA_VOLUME_DOWN "  Music volume", "Adjust dashboard background music volume.",
+                    &mv, 0, 100, 5, "%d%%"))
+    {
+      bsi->SetIntValue("NXAudio", "MusicVolume", mv);
+      SetSettingsChanged(bsi);
+      ApplyNXAudioSettings(bsi);
+    }
+  }
+  if (DrawToggleSetting(bsi, ICON_FA_VOLUME_UP "  Navigation sounds",
+                        "Play subtle sounds when moving, confirming, toggling, and opening menus.",
+                        "NXAudio", "SfxEnabled", true))
+  {
+    ApplyNXAudioSettings(bsi);
+    SwitchUIAudio::PlaySfx(bsi->GetBoolValue("NXAudio", "SfxEnabled", true) ? SwitchUIAudio::Sfx::ToggleOn
+                                                                            : SwitchUIAudio::Sfx::ToggleOff);
+  }
+  if (bsi->GetBoolValue("NXAudio", "SfxEnabled", true))
+  {
+    s32 sv = std::clamp(bsi->GetIntValue("NXAudio", "SfxVolume", 65), 0, 100);
+    if (RangeButton(ICON_FA_VOLUME_UP "  Navigation sound volume", "Adjust UI navigation effect volume.",
+                    &sv, 0, 100, 5, "%d%%"))
+    {
+      bsi->SetIntValue("NXAudio", "SfxVolume", sv);
+      SetSettingsChanged(bsi);
+      ApplyNXAudioSettings(bsi);
+    }
+  }
+  if (DrawToggleSetting(bsi, ICON_FA_TROPHY "  Achievement sounds",
+                        "Play celebratory chimes when unlocking trophies and Platinum mastery.",
+                        "NXAudio", "AchievementSfxEnabled", true))
+  {
+    ApplyNXAudioSettings(bsi);
+    if (bsi->GetBoolValue("NXAudio", "AchievementSfxEnabled", true))
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Trophy);
+  }
 #else
   if (DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_PAINT_BRUSH, "Use Light Theme"),
                         FSUI_CSTR("Uses a light coloured theme instead of the default dark theme."), "Main",
@@ -3702,7 +3798,7 @@ void FullscreenUI::DrawConsoleSettingsPage()
                   "Console", "Region", Settings::DEFAULT_CONSOLE_REGION, &Settings::ParseConsoleRegionName,
                   &Settings::GetConsoleRegionName, &Settings::GetConsoleRegionDisplayName, ConsoleRegion::Count);
   DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_MEMORY, "Enable 8MB RAM"),
+    bsi, FSUI_ICONSTR(ICON_FA_MEMORY, " Enable 8MB RAM"),
     FSUI_CSTR("Enables an additional 6MB of RAM to obtain a total of 2+6 = 8MB, usually present on dev consoles."),
     "Console", "Enable8MBRAM", false);
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MAGIC, "Disable All Enhancements"),
@@ -5733,13 +5829,24 @@ void FullscreenUI::DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const I
                 LayoutScale(focused ? 2.0f : 1.0f));
     return;
   }
+  if (!focused)
+  {
+    const ImVec4 muted = ImGuiFullscreen::ModAlpha(UISecondaryWeakColor, s_theme == NXTheme::Light ? 0.72f : 0.60f);
+    dl->AddRectFilled(a, b, ImGui::GetColorU32(muted), LayoutScale(rounding));
+    dl->AddRectFilled(ImVec2(a.x + LayoutScale(2), a.y + LayoutScale(7)),
+                      ImVec2(a.x + LayoutScale(6), b.y - LayoutScale(7)),
+                      ImGui::GetColorU32(UISecondaryStrongColor), LayoutScale(2.0f));
+    dl->AddRect(a, b, ImGui::GetColorU32(ImGuiFullscreen::ModAlpha(UISecondaryStrongColor, 0.45f)),
+                LayoutScale(rounding), 0, LayoutScale(1.0f));
+    return;
+  }
   const ImU32 left_col = s_theme == NXTheme::Light ? IM_COL32(33, 104, 204, 255) : IM_COL32(41, 92, 232, 255);
   const ImU32 right_col = s_theme == NXTheme::Light ? IM_COL32(58, 136, 240, 255) : IM_COL32(72, 128, 255, 255);
-  const ImU32 glow_col = s_theme == NXTheme::Light ? IM_COL32(39, 119, 217, 45) : IM_COL32(66, 132, 255, 52);
-  const ImU32 border_col = s_theme == NXTheme::Light ? IM_COL32(20, 82, 168, 255) : IM_COL32(128, 186, 255, 255);
-  dl->AddRectFilled(a - LayoutScale(2, 2), b + LayoutScale(2, 2), glow_col, LayoutScale(rounding + 2));
+  const ImU32 glow_col = s_theme == NXTheme::Light ? IM_COL32(39, 119, 217, 50) : IM_COL32(66, 132, 255, 62);
+  const ImU32 border_col = s_theme == NXTheme::Light ? IM_COL32(20, 82, 168, 255) : IM_COL32(150, 205, 255, 255);
+  dl->AddRectFilled(a - LayoutScale(3, 3), b + LayoutScale(3, 3), glow_col, LayoutScale(rounding + 3));
   dl->AddRectFilledMultiColor(a, b, left_col, right_col, right_col, left_col);
-  dl->AddRect(a, b, border_col, LayoutScale(rounding), 0, LayoutScale(focused ? 2.0f : 1.3f));
+  dl->AddRect(a, b, border_col, LayoutScale(rounding), 0, LayoutScale(2.2f));
 }
 
 void FullscreenUI::DrawSwitchControllersBar(ImDrawList* dl, float start_x)
@@ -5970,14 +6077,14 @@ void FullscreenUI::DrawPauseMenu()
   }
 
   // Left Quick Menu list
-  if (BeginFullscreenWindow(pt(24 + qslide, 118), pt(382, 526), "pause_menu", ImVec4(0, 0, 0, 0), 0.0f, 8.0f,
+  if (BeginFullscreenWindow(pt(24 + qslide, 104), pt(382, 548), "pause_menu", ImVec4(0, 0, 0, 0), 0.0f, 6.0f,
                             ImGuiWindowFlags_NoBackground))
   {
     const bool just_focused = ResetFocusHere();
     auto* wdl = ImGui::GetWindowDrawList();
-    const float item_w = LayoutScale(362);
-    const float item_h = LayoutScale(40);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(4)));
+    const float item_w = LayoutScale(366);
+    const float item_h = LayoutScale(37);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(3)));
     float q_active_y = -1.0f;
     struct QDraw { ImVec2 p; const char* icon; const char* label; const char* badge; bool enabled; bool focused; };
     std::vector<QDraw> qdraws;
@@ -6046,16 +6153,22 @@ void FullscreenUI::DrawPauseMenu()
       {
         const bool no_hardcore = has_game && !Achievements::IsHardcoreModeActive();
         const TinyString slot_label = TinyString::from_format("Slot {}", s_nx_quick_slot);
-        if (qbtn(ICON_FA_PLAY, "Resume Game", nullptr, true, true) || (!AreAnyDialogsOpen() && !s_save_state_selector_open && WantsToCloseMenu()))
-          ClosePauseMenu();
-        if (qbtn(ICON_FA_SYNC, "Restart"))
+        CheatList* cl = System::GetCheatList();
+        u32 enabled_cheats = 0;
+        if (cl)
         {
-          ImGuiFullscreen::OpenConfirmMessageDialog("Restart Game", "Restart the running PlayStation game?", [](bool yes) {
-            if (yes) { ClosePauseMenu(); DoReset(); }
-          });
+          for (u32 ci = 0; ci < cl->GetCodeCount(); ci++)
+            if (cl->IsCodeEnabled(ci)) enabled_cheats++;
+        }
+        const TinyString cheat_badge = enabled_cheats ? TinyString::from_format("{} ON", enabled_cheats) : TinyString();
+        if (qbtn(ICON_FA_PLAY, "Resume Game", nullptr, true, true) || (!AreAnyDialogsOpen() && !s_save_state_selector_open && WantsToCloseMenu()))
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Close);
+          ClosePauseMenu();
         }
         if (qbtn(ICON_FA_SAVE, "Save State", slot_label.c_str(), no_hardcore))
         {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Success);
           DoSaveState(s_nx_quick_slot, false);
           ClosePauseMenu();
         }
@@ -6064,6 +6177,7 @@ void FullscreenUI::DrawPauseMenu()
           const std::string path = System::GetGameSaveStateFileName(serial, s_nx_quick_slot);
           if (FileSystem::FileExists(path.c_str()))
           {
+            SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
             DoLoadState(path);
             ClosePauseMenu();
           }
@@ -6074,6 +6188,7 @@ void FullscreenUI::DrawPauseMenu()
         }
         if (qbtn(ICON_FA_RETWEET, "Slot Management", nullptr, has_game))
         {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
           ImGuiFullscreen::ChoiceDialogOptions opts = {
             {"Save to slot...", false}, {"Load from slot...", false},
             {fmt::format("Set quick slot (currently Slot {})...", s_nx_quick_slot), false}};
@@ -6093,34 +6208,55 @@ void FullscreenUI::DrawPauseMenu()
             }
           });
         }
-        qdiv();
-        if (qbtn(ICON_FA_SLIDERS_H, "Game Settings", nullptr, has_game))
-          SwitchToGameSettings();
-        if (qbtn(ICON_FA_PALETTE, "Graphics Settings", nullptr, has_game))
+        if (qbtn(ICON_FA_SYNC, "Restart Game"))
         {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+          ImGuiFullscreen::OpenConfirmMessageDialog("Restart Game", "Restart the running PlayStation game?", [](bool yes) {
+            if (yes) { ClosePauseMenu(); DoReset(); }
+          });
+        }
+        qdiv();
+        if (qbtn(ICON_FA_GAMEPAD, "Controllers & Multiplayer"))
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+          SwitchToSettings();
+          s_settings_page = SettingsPage::Controller;
+        }
+        if (qbtn(ICON_FA_PALETTE, "Graphics & Performance", nullptr, has_game))
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
           SwitchToGameSettings();
           s_nx_quick_graphics = true;
           s_settings_page = SettingsPage::Display;
         }
-        qdiv();
-        if (qbtn(ICON_FA_TROPHY, "Achievements", nullptr, Achievements::HasAchievementsOrLeaderboards()))
+        if (qbtn(ICON_FA_SLIDERS_H, "Per-Game Settings", nullptr, has_game))
         {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+          SwitchToGameSettings();
+        }
+        if (qbtn(ICON_FA_WRENCH, "Mods & Cheats", enabled_cheats ? cheat_badge.c_str() : nullptr, has_game))
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+          s_current_main_window = MainWindowType::None;
+          DoCheatsMenu();
+        }
+        if (qbtn(ICON_FA_TROPHY, "Achievements & Trophies", nullptr, Achievements::HasAchievementsOrLeaderboards()))
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
           if (!Achievements::HasLeaderboards())
             OpenAchievementsWindow();
           else
             OpenPauseSubMenu(PauseSubMenu::Achievements);
         }
-        if (qbtn(ICON_FA_INFO_CIRCLE, "Game Information", nullptr, has_game))
+        if (qbtn(ICON_FA_COMPACT_DISC, "More Tools...", nullptr, has_game))
         {
-          std::string info = fmt::format("Title: {}\nSerial: {}\nDisc: {}", title, serial, Path::GetFileName(System::GetDiscPath()));
-          const auto lock = Achievements::GetLock();
-          if (Achievements::IsActive() && !Achievements::GetRichPresenceString().empty())
-            info += "\n\n" + Achievements::GetRichPresenceString();
-          ImGuiFullscreen::OpenInfoMessageDialog(title, std::move(info));
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+          OpenPauseSubMenu(PauseSubMenu::More);
         }
         qdiv();
-        if (qbtn(ICON_FA_POWER_OFF, "Exit to Menu"))
+        if (qbtn(ICON_FA_POWER_OFF, "Exit Game"))
         {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
           if (!has_game) DoShutdown(false);
           else OpenPauseSubMenu(PauseSubMenu::Exit);
         }

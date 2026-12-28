@@ -270,6 +270,8 @@ elseif(NINTENDO_SWITCH)
 
     switch_audio_stream.cpp
     switch_audio_stream.h
+    switch_ui_audio.cpp
+    switch_ui_audio.h
 
     deko3d_device.cpp
     deko3d_stream_buffer.cpp

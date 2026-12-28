@@ -35,7 +35,7 @@ bool s_index_dirty = true, s_dashboard_initialized = false;
 int s_home_hero_idx = 0, s_home_recent_idx = 0, s_home_fav_idx = 0;
 int s_lib_toolbar_idx = 0, s_lib_grid_idx = 0, s_lib_inspector_idx = 0;
 int s_settings_category = 0;
-std::array<float, 8> s_settings_scroll{};
+std::array<float, 10> s_settings_scroll{};
 bool s_settings_caches_ready = false, s_was_in_settings_content = false, s_reset_settings_nav = false;
 int s_trophy_toolbar_idx = 0, s_trophy_row_idx = 0, s_trophy_detail_idx = 0;
 float s_sidebar_pill_y = -1.0f, s_cat_pill_y = -1.0f;
@@ -78,27 +78,35 @@ bool ModalActive()
 }
 bool NavUp()
 {
-  return !s_nav_consumed && !ModalActive() &&
+  const bool p = !s_nav_consumed && !ModalActive() &&
          (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp) ||
           ImGui::IsKeyPressed(ImGuiKey_UpArrow));
+  if (p) SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+  return p;
 }
 bool NavDown()
 {
-  return !s_nav_consumed && !ModalActive() &&
+  const bool p = !s_nav_consumed && !ModalActive() &&
          (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown) ||
           ImGui::IsKeyPressed(ImGuiKey_DownArrow));
+  if (p) SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+  return p;
 }
 bool NavLeft()
 {
-  return !s_nav_consumed && !ModalActive() &&
+  const bool p = !s_nav_consumed && !ModalActive() &&
          (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) ||
           ImGui::IsKeyPressed(ImGuiKey_LeftArrow));
+  if (p) SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+  return p;
 }
 bool NavRight()
 {
-  return !s_nav_consumed && !ModalActive() &&
+  const bool p = !s_nav_consumed && !ModalActive() &&
          (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) ||
           ImGui::IsKeyPressed(ImGuiKey_RightArrow));
+  if (p) SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+  return p;
 }
 void EnterZone(FocusZone zone, bool scroll = false)
 {
@@ -1395,6 +1403,82 @@ void OpenSettingsResetDialog()
     });
 }
 
+void DrawNXQuickSettingsPage()
+{
+  SettingsInterface* bsi = GetEditingSettingsInterface(false);
+  ImGuiFullscreen::BeginMenuButtons();
+  ImGuiFullscreen::MenuHeading("Quick Setup");
+  if (ImGuiFullscreen::MenuButtonWithValue(ICON_FA_PAINT_BRUSH "  Theme",
+        "Switch between Dark, Light Grey, and 30th Anniversary themes.",
+        s_theme_names[static_cast<int>(s_theme)]))
+  {
+    const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    ImGuiFullscreen::ChoiceDialogOptions choices;
+    for (int i = 0; i < 3; i++)
+      choices.emplace_back(s_theme_names[i], i == static_cast<int>(s_theme));
+    OpenAnchoredChoiceDialog("Theme", anchor, false, std::move(choices), [](s32 i, const std::string&, bool) {
+      CloseChoiceDialog();
+      if (i < 0 || i > 2) return;
+      s_theme = static_cast<NXTheme>(i);
+      s_theme_fade = 0.0f;
+      Host::SetBaseIntSettingValue("Main", "NXTheme", i);
+      ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark, s_theme == NXTheme::Anniversary);
+      SetSettingsChanged(nullptr);
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+    });
+  }
+  static constexpr const char* const res_options[] = {
+    "Automatic", "1x (Native)", "2x", "3x (720p)", "4x", "5x (1080p)", "6x", "7x", "8x", "9x"};
+  DrawIntListSetting(bsi, ICON_FA_SEARCH_PLUS "  Internal Resolution Scale",
+                     "Higher scales sharpen 3D geometry. 1x-2x keeps stock Switch clocks smooth.",
+                     "GPU", "ResolutionScale", 1, res_options, std::size(res_options), false, 0);
+  DrawEnumSetting(bsi, ICON_FA_TV "  Aspect Ratio", "Display proportions for PlayStation games.",
+                  "Display", "AspectRatio", Settings::DEFAULT_DISPLAY_ASPECT_RATIO,
+                  &Settings::ParseDisplayAspectRatio, &Settings::GetDisplayAspectRatioName,
+                  &Settings::GetDisplayAspectRatioDisplayName, DisplayAspectRatio::Count);
+  DrawToggleSetting(bsi, ICON_FA_BOLT "  Fast Boot", "Skip the PS1 BIOS intro when launching games.",
+                    "BIOS", "PatchFastBoot", Settings::DEFAULT_FAST_BOOT_VALUE);
+  DrawToggleSetting(bsi, ICON_FA_SAVE "  Save State on Exit", "Automatically create a resume state when closing a game.",
+                    "Main", "SaveStateOnExit", true);
+  if (DrawToggleSetting(bsi, ICON_FA_HEADPHONES "  Dashboard Music", "Play 'Glass Horizon' ambient music on menus.",
+                        "NXAudio", "MusicEnabled", true))
+    ApplyNXAudioSettings(bsi);
+  if (DrawToggleSetting(bsi, ICON_FA_MAGIC "  Reduce Animations", "Minimize fades, slides, and floating symbols.",
+                        "Main", "NXReduceAnimations", false))
+  {
+    s_reduce_animations = bsi->GetBoolValue("Main", "NXReduceAnimations", false);
+    ImGuiFullscreen::SetReduceAnimations(s_reduce_animations);
+  }
+  ImGuiFullscreen::EndMenuButtons();
+}
+
+void DrawNXModsAndCheatsPage()
+{
+  SettingsInterface* bsi = GetEditingSettingsInterface(false);
+  ImGuiFullscreen::BeginMenuButtons();
+  ImGuiFullscreen::MenuHeading("Mods & Cheats");
+  DrawToggleSetting(bsi, ICON_FA_WRENCH "  Enable Cheats",
+                    "Load and apply GameShark/Action Replay codes when starting games.",
+                    "Console", "EnableCheats", false);
+  ImGuiFullscreen::MenuHeading("Compatibility & Integrity");
+  if (ImGuiFullscreen::MenuButton(ICON_FA_EXCLAMATION_TRIANGLE "  Hardcore Mode & Cheats Warning",
+        "Cheats disable RetroAchievements Hardcore mode and can cause crashes or corrupted saves."))
+  {
+    ImGuiFullscreen::OpenInfoMessageDialog("Mods & Cheats Notice",
+      "DuckStation-NX supports GameShark/Action Replay codes (.cht) from the built-in database "
+      "or imported files.\n\nCheats are automatically blocked while RetroAchievements Hardcore mode "
+      "is active. Always keep backups in Save Manager before enabling game-modifying codes.");
+  }
+  ImGuiFullscreen::MenuHeading("Manage Library Game Cheats");
+  if (ImGuiFullscreen::MenuButton(ICON_FA_LIST "  Open Cheat Manager...",
+        "Select a game by serial/region to view, add, edit, import, or toggle cheat codes."))
+  {
+    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+    ShowToast("Cheat Manager", "Full interactive editor arriving in the next step.");
+  }
+  ImGuiFullscreen::EndMenuButtons();
+}
+
 void DrawDashboardSettings(bool achievements)
 {
   if (achievements) {
@@ -1407,14 +1491,16 @@ void DrawDashboardSettings(bool achievements)
     const char* icon;
     const char* subtitle;
   } categories[] = {
-    {"System", ICON_FA_TV, "General emulator behavior, console, BIOS, and theme settings."},
-    {"Graphics", ICON_FA_IMAGE, "Display scaling, resolution, PGXP, and post-processing shaders."},
-    {"Audio", ICON_FA_VOLUME_UP, "Audio backend, latency, volume, and synchronization settings."},
-    {"Controls", ICON_FA_GAMEPAD, "Controller ports, button mappings, and emulator hotkeys."},
-    {"Memory Cards", ICON_FA_SD_CARD, "PlayStation memory cards, save slots, and backup manager."},
-    {"Game List", ICON_FA_LIST, "Game directories, CUE files, covers, and library sorting."},
+    {"Quick Settings", ICON_FA_BOLT, "Frequently used emulator options for quick setup."},
+    {"Graphics & Perf", ICON_FA_IMAGE, "Resolution, aspect ratio, PGXP, enhancements, and shaders."},
+    {"Controllers", ICON_FA_GAMEPAD, "Pairing, mappings, profiles, vibration, and hotkeys."},
+    {"Mods & Cheats", ICON_FA_WRENCH, "Cheat codes, imports, serial matching, and warnings."},
+    {"Save Manager", ICON_FA_SD_CARD, "Memory cards, save slots, imports, exports, and backups."},
+    {"Manage Games", ICON_FA_FOLDER_OPEN, "Library folders, scanning, artwork, and HOME forwarders."},
     {"Achievements", ICON_FA_TROPHY, "RetroAchievements account, offline sets, and compatibility."},
-    {"Advanced", ICON_FA_SLIDERS_H, "Core hacks, logging, debug overlays, and texture replacement."},
+    {"Personalization", ICON_FA_PALETTE, "Themes, animations, dashboard music, and navigation sounds."},
+    {"System", ICON_FA_TV, "Console region, BIOS, audio backend, startup, and about."},
+    {"Advanced", ICON_FA_SLIDERS_H, "Specialist core options, logging, debug, and texture packs."},
   };
 
   if (!s_settings_caches_ready) {
@@ -1425,7 +1511,7 @@ void DrawDashboardSettings(bool achievements)
     PopulateGameListDirectoryCache(Host::Internal::GetBaseSettingsLayer());
   }
 
-  // Middle Category Rail
+  // Middle Category Rail (10 compact categories fit cleanly in 720p height)
   Panel(214, 70, 224, 580, 12.0f);
   auto SetSettingsCategory = [](int cat) {
     if (s_settings_category == cat)
@@ -1435,44 +1521,56 @@ void DrawDashboardSettings(bool achievements)
     s_settings_category = cat;
     s_cat_fade = 0.25f;
   };
+  if (s_focus_zone != FocusZone::Sidebar && s_focus_zone != FocusZone::SettingsCats &&
+      s_focus_zone != FocusZone::SettingsContent)
+    s_focus_zone = FocusZone::Sidebar;
+  s_settings_category = std::clamp(s_settings_category, 0, static_cast<int>(std::size(categories)) - 1);
   if (s_focus_zone == FocusZone::SettingsCats) {
     int cat = s_settings_category;
-    if (NavDown())
+    if (NavDown()) {
       cat = std::min(cat + 1, static_cast<int>(std::size(categories)) - 1);
-    else if (NavUp())
+      s_nav_consumed = true;
+    } else if (NavUp()) {
       cat = std::max(cat - 1, 0);
+      s_nav_consumed = true;
+    }
     if (cat != s_settings_category) {
       SetSettingsCategory(cat);
       s_apply_zone_focus = true;
     } else if (NavLeft()) {
+      s_was_in_settings_content = false;
       EnterZone(FocusZone::Sidebar);
     } else if (NavRight() || (!ModalActive() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
                                                  ImGui::IsKeyPressed(ImGuiKey_Enter, false)))) {
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
       EnterZone(FocusZone::SettingsContent);
     }
   }
 
   auto* dl = ImGui::GetWindowDrawList();
   const bool anniversary = s_theme == NXTheme::Anniversary;
-  const float cat_target_y = 86.0f + std::clamp(s_settings_category, 0, static_cast<int>(std::size(categories)) - 1) * 67.0f;
+  constexpr float kCatTop = 82.0f;
+  constexpr float kCatStep = 55.6f;
+  constexpr float kCatH = 44.0f;
+  const float cat_target_y = kCatTop + s_settings_category * kCatStep;
   if (s_cat_pill_y < 0.0f || s_reduce_animations)
     s_cat_pill_y = cat_target_y;
   else
     s_cat_pill_y += (cat_target_y - s_cat_pill_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
 
-  DrawActivePill(dl, Point(226, s_cat_pill_y), Point(426, s_cat_pill_y + 48), 8.0f,
+  DrawActivePill(dl, Point(224, s_cat_pill_y), Point(428, s_cat_pill_y + kCatH), 8.0f,
                  s_focus_zone == FocusZone::SettingsCats);
 
   ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
   for (int i = 0; i < static_cast<int>(std::size(categories)); i++) {
-    const float y = 86.0f + i * 67.0f;
-    const ImVec2 a = Point(226, y), b = Point(426, y + 48);
+    const float y = kCatTop + i * kCatStep;
+    const ImVec2 a = Point(224, y), b = Point(428, y + kCatH);
     ImGui::SetCursorScreenPos(a);
     ImGui::PushID(i);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
-    const bool clicked = ImGui::Button("##cat", Point(200, 48));
+    const bool clicked = ImGui::Button("##cat", Point(204, kCatH));
     if (s_apply_zone_focus && s_focus_zone == FocusZone::SettingsCats && i == s_settings_category) {
       FocusDashboardItem();
       s_apply_zone_focus = false;
@@ -1489,9 +1587,10 @@ void DrawDashboardSettings(bool achievements)
     }
 
     const ImVec4 tcol = (active && !anniversary) ? ImVec4(1, 1, 1, 1) : (active ? UIPrimaryTextColor : (focused ? UIBackgroundTextColor : UIDisabledColor));
-    Label(244, y + 14, 28, 19.0f, categories[i].icon, tcol);
-    Label(280, y + 14, 138, 18.0f, categories[i].name, tcol);
+    Label(240, y + 12, 26, 17.5f, categories[i].icon, tcol);
+    Label(272, y + 13, 148, 16.5f, categories[i].name, tcol);
     if (clicked && !ModalActive()) {
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
       SetSettingsCategory(i);
       EnterZone(FocusZone::SettingsContent);
     }
@@ -1500,7 +1599,7 @@ void DrawDashboardSettings(bool achievements)
 
   // Right Settings Content Panel
   Panel(452, 70, 802, 580, 12.0f);
-  const auto& cat = categories[std::clamp(s_settings_category, 0, static_cast<int>(std::size(categories)) - 1)];
+  const auto& cat = categories[s_settings_category];
   Label(476, 86, 36, 28, cat.icon, UIPrimaryTextColor);
   Label(516, 82, 680, 24, cat.name, UIPrimaryTextColor);
   Label(516, 111, 700, 15.5f, cat.subtitle, UIDisabledColor);
@@ -1527,43 +1626,34 @@ void DrawDashboardSettings(bool achievements)
       s_was_in_settings_content = true;
     }
 
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
-      if (!ModalActive() && s_focus_zone != FocusZone::SettingsContent && !IsGamepadInputSource())
-        s_focus_zone = FocusZone::SettingsContent;
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseClicked(0) && !ModalActive()) {
+      s_focus_zone = FocusZone::SettingsContent;
       s_was_in_settings_content = true;
     }
 
     if (s_focus_zone == FocusZone::SettingsContent && !ModalActive()) {
       s_settings_scroll[s_settings_category] = ImGui::GetScrollY();
-      if (NavLeft() && !ImGui::IsAnyItemActive())
+      if (NavLeft() && !ImGui::IsAnyItemActive()) {
+        s_was_in_settings_content = false;
         EnterZone(FocusZone::SettingsCats);
+      }
     }
 
     auto lock = Host::GetSettingsLock();
     switch (s_settings_category) {
       case 0:
-        ImGui::PushID("sys_console"); DrawConsoleSettingsPage(); ImGui::PopID();
-        ImGui::PushID("sys_bios"); DrawBIOSSettingsPage(); ImGui::PopID();
-        ImGui::PushID("sys_emu"); DrawEmulationSettingsPage(); ImGui::PopID();
-        ImGui::PushID("sys_iface"); DrawInterfaceSettingsPage(); ImGui::PopID();
-        ImGuiFullscreen::BeginMenuButtons();
-        ImGuiFullscreen::MenuHeading("DuckStation-NX");
-        if (ImGuiFullscreen::MenuButton(ICON_FA_INFO_CIRCLE "  About DuckStation", "Version, build info, and attribution."))
-          OpenAboutWindow();
-        if (ImGuiFullscreen::MenuButton(ICON_FA_COG "  System Options", "Start Game / BIOS, Connect Controllers, Exit."))
-          OpenDashboardOptions();
-        ImGuiFullscreen::EndMenuButtons();
+        ImGui::PushID("nx_quick"); DrawNXQuickSettingsPage(); ImGui::PopID();
         break;
       case 1:
         ImGui::PushID("gfx_display"); DrawDisplaySettingsPage(); ImGui::PopID();
         ImGui::PushID("gfx_pp"); DrawPostProcessingSettingsPage(); ImGui::PopID();
         break;
       case 2:
-        ImGui::PushID("audio"); DrawAudioSettingsPage(); ImGui::PopID();
-        break;
-      case 3:
         ImGui::PushID("ctrl"); DrawControllerSettingsPage(); ImGui::PopID();
         ImGui::PushID("hotkeys"); DrawHotkeySettingsPage(); ImGui::PopID();
+        break;
+      case 3:
+        ImGui::PushID("nx_cheats"); DrawNXModsAndCheatsPage(); ImGui::PopID();
         break;
       case 4:
         ImGui::PushID("cards"); DrawMemoryCardSettingsPage(); ImGui::PopID();
@@ -1575,6 +1665,22 @@ void DrawDashboardSettings(bool achievements)
         ImGui::PushID("cheevos"); DrawAchievementsSettingsPage(); ImGui::PopID();
         break;
       case 7:
+        ImGui::PushID("sys_iface"); DrawInterfaceSettingsPage(); ImGui::PopID();
+        break;
+      case 8:
+        ImGui::PushID("sys_console"); DrawConsoleSettingsPage(); ImGui::PopID();
+        ImGui::PushID("sys_bios"); DrawBIOSSettingsPage(); ImGui::PopID();
+        ImGui::PushID("sys_emu"); DrawEmulationSettingsPage(); ImGui::PopID();
+        ImGui::PushID("audio"); DrawAudioSettingsPage(); ImGui::PopID();
+        ImGuiFullscreen::BeginMenuButtons();
+        ImGuiFullscreen::MenuHeading("DuckStation-NX");
+        if (ImGuiFullscreen::MenuButton(ICON_FA_INFO_CIRCLE "  About DuckStation", "Version, build info, and attribution."))
+          OpenAboutWindow();
+        if (ImGuiFullscreen::MenuButton(ICON_FA_COG "  System Options", "Start Game / BIOS, Connect Controllers, Exit."))
+          OpenDashboardOptions();
+        ImGuiFullscreen::EndMenuButtons();
+        break;
+      case 9:
         ImGui::PushID("adv"); DrawAdvancedSettingsPage(); ImGui::PopID();
         break;
     }

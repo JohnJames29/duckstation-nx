@@ -1,4 +1,6 @@
 #include "platform_misc.h"
+#include "switch_ui_audio.h"
+#include <cstring>
 
 namespace PlatformMisc {
 
@@ -12,8 +14,15 @@ void ResumeScreensaver()
 
 bool PlaySoundAsync(const char* path)
 {
-    // I probably need to come up with something awful to mix it in with audren
+  if (!path || !path[0])
     return false;
+  if (std::strstr(path, "unlock"))
+    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Trophy);
+  else if (std::strstr(path, "lbsubmit"))
+    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Success);
+  else
+    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+  return true;
 }
 
 } // namespace PlatformMisc

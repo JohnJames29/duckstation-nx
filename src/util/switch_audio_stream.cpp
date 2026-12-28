@@ -1,4 +1,5 @@
 #include "switch_audio_stream.h"
+#include "switch_ui_audio.h"
 #include "common/assert.h"
 #include "common/log.h"
 #include <switch.h>
@@ -7,12 +8,9 @@
 #include <array>
 Log_SetChannel(SwitchAudioStream);
 
-namespace {
-std::atomic<unsigned> s_trophy_sound{0};
-}
 void SwitchAudioStream::PlayTrophySound(bool platinum)
 {
-  s_trophy_sound.store(platinum ? 2 : 1, std::memory_order_relaxed);
+  SwitchUIAudio::PlaySfx(platinum ? SwitchUIAudio::Sfx::Platinum : SwitchUIAudio::Sfx::Trophy);
 }
 
 SwitchAudioStream::SwitchAudioStream(u32 sample_rate, u32 channels, u32 buffer_ms, AudioStretchMode stretch)
@@ -38,6 +36,9 @@ void SwitchAudioStream::SetPaused(bool paused)
 
 bool SwitchAudioStream::Initialize(u32 latency_ms)
 {
+  // Release dashboard UI audio renderer before claiming audren for gameplay.
+  SwitchUIAudio::SuspendForGame();
+
   static const AudioRendererConfig ar_config = {
     .output_rate = AudioRendererOutputRate_48kHz,
     .num_voices = 4,
@@ -106,6 +107,9 @@ void SwitchAudioStream::DestroyContextAndStream()
     free(m_mem_pool);
     m_mem_pool = nullptr;
   }
+
+  // Hand audren cleanly back to the dashboard UI audio engine.
+  SwitchUIAudio::ResumeAfterGame();
 }
 
 void SwitchAudioStream::AudioThread(void* userdata)
@@ -122,11 +126,6 @@ void SwitchAudioStream::AudioThread(void* userdata)
     buffers[i].end_sample_offset = buffers[i].start_sample_offset + this_ptr->m_audio_thread_buffer_size;
   }
 
-  // Original two- and four-note chimes. Resting cost is one atomic read per refilled buffer.
-  constexpr std::array<float,4> notes = {659.25f, 830.61f, 987.77f, 1318.51f};
-  unsigned tone = 0, sample = 0;
-  float phase = 0;
-  s_trophy_sound.store(0, std::memory_order_relaxed);
   while (this_ptr->m_state != State::Stop)
   {
     float volume = this_ptr->m_thread_volume;
@@ -151,29 +150,18 @@ void SwitchAudioStream::AudioThread(void* userdata)
       if (this_ptr->m_state == State::Paused)
       {
         memset(data, 0, this_ptr->m_audio_thread_buffer_size * this_ptr->m_audio_thread_num_channels * sizeof(int16_t));
+        // Keep Quick Menu SFX full-volume even when gameplay audio is paused.
+        audrvVoiceSetMixFactor(&this_ptr->m_audio_driver, 0, 1.0f, 0, 0);
+        audrvVoiceSetMixFactor(&this_ptr->m_audio_driver, 0, 1.0f, 1, 1);
       }
       else
       {
         this_ptr->ReadFrames(data, this_ptr->m_audio_thread_buffer_size);
       }
 
-      if (const unsigned requested = s_trophy_sound.exchange(0, std::memory_order_relaxed)) {
-        tone=requested; sample=0; phase=0;
-      }
-      if (tone && this_ptr->m_state == State::Playing) {
-        const unsigned length = this_ptr->m_sample_rate / 8;
-        for (u32 i=0; i<this_ptr->m_audio_thread_buffer_size && tone; ++i) {
-          const unsigned note=sample/length, position=sample%length;
-          const float envelope=std::min(1.f,position/(length*0.06f)) * (1.f-position/static_cast<float>(length));
-          const int chime=static_cast<int>(std::sin(phase)*envelope*envelope*1900.f);
-          phase+=6.2831853f*notes[note]/this_ptr->m_sample_rate;
-          for (u32 c=0; c<this_ptr->m_audio_thread_num_channels; ++c) {
-            auto& value=data[i*this_ptr->m_audio_thread_num_channels+c];
-            value=static_cast<s16>(std::clamp<int>(value+chime,-32768,32767));
-          }
-          if (++sample == (tone==2 ? 4u : 2u)*length) tone=0;
-        }
-      }
+      // Lock-free one-shot SFX / Trophy chime mix (single relaxed atomic check when idle).
+      SwitchUIAudio::MixOneShotSfx(data, this_ptr->m_audio_thread_buffer_size, this_ptr->m_sample_rate,
+                                   this_ptr->m_audio_thread_num_channels);
       armDCacheFlush(data,
                      this_ptr->m_audio_thread_buffer_size * this_ptr->m_audio_thread_num_channels * sizeof(int16_t));
 

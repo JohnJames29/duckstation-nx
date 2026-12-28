@@ -7,6 +7,9 @@
 #include "gpu_device.h"
 #include "image.h"
 #include "imgui_animated.h"
+#ifdef __SWITCH__
+#include "switch_ui_audio.h"
+#endif
 
 #include "common/assert.h"
 #include "common/easing.h"
@@ -614,8 +617,10 @@ bool ImGuiFullscreen::IsFocusResetQueued()
 void ImGuiFullscreen::ForceKeyNavEnabled()
 {
   ImGuiContext& g = *ImGui::GetCurrentContext();
-  g.ActiveIdSource = (g.ActiveIdSource == ImGuiInputSource_Mouse) ? ImGuiInputSource_Keyboard : g.ActiveIdSource;
-  g.NavInputSource = (g.NavInputSource == ImGuiInputSource_Mouse) ? ImGuiInputSource_Keyboard : g.ActiveIdSource;
+  if (g.ActiveIdSource == ImGuiInputSource_Mouse)
+    g.ActiveIdSource = ImGuiInputSource_Keyboard;
+  if (g.NavInputSource != ImGuiInputSource_Gamepad && g.NavInputSource != ImGuiInputSource_Keyboard)
+    g.NavInputSource = (g.ActiveIdSource == ImGuiInputSource_Gamepad) ? ImGuiInputSource_Gamepad : ImGuiInputSource_Keyboard;
   g.NavDisableHighlight = false;
   g.NavDisableMouseHover = true;
 }
@@ -1442,7 +1447,12 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
     ImGui::PopStyleColor();
 
   if (pressed)
+  {
     *v = !*v;
+#ifdef __SWITCH__
+    SwitchUIAudio::PlaySfx(*v ? SwitchUIAudio::Sfx::ToggleOn : SwitchUIAudio::Sfx::ToggleOff);
+#endif
+  }
 
   const ImGuiID toggle_id = ImGui::GetCurrentWindow()->GetID(title);
   static std::unordered_map<ImGuiID, float> s_toggle_anim;
@@ -2439,6 +2449,9 @@ void ImGuiFullscreen::OpenChoiceDialog(std::string_view title, bool checkable, C
   s_choice_dialog_callback = std::move(callback);
   s_choice_dialog_anchor.reset();
   s_choice_dialog_open_t = s_reduce_animations ? 1.0f : 0.0f;
+#ifdef __SWITCH__
+  SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+#endif
   QueueResetFocus();
 }
 
@@ -2458,6 +2471,9 @@ void ImGuiFullscreen::CloseChoiceDialog()
   s_choice_dialog_checkable = false;
   s_choice_dialog_anchor.reset();
   s_choice_dialog_open_t = 1.0f;
+#ifdef __SWITCH__
+  SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Close);
+#endif
   std::string().swap(s_choice_dialog_title);
   ChoiceDialogOptions().swap(s_choice_dialog_options);
   ChoiceDialogCallback().swap(s_choice_dialog_callback);
