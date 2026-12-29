@@ -510,6 +510,11 @@ void DrawNXCheatManagerModal()
                                   (child_dialog_open ? ImGuiWindowFlags_NoInputs : 0);
   if (ImGui::Begin("##nx-cheat-manager", nullptr, wflags))
   {
+    if (!child_dialog_open)
+    {
+      ImGui::FocusWindow(ImGui::GetCurrentWindow());
+      ImGui::NavMoveRequestCancel();
+    }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGui::PushFont(g_large_font);
     ImGui::TextColored(UIPrimaryTextColor, ICON_FA_WRENCH "  Mods & Cheats - %s", s_cheat_mgr.display_title.c_str());
@@ -639,7 +644,8 @@ void DrawNXCheatManagerModal()
     // Cheat code list (zone 2)
     const float list_h = ImGui::GetContentRegionAvail().y - LayoutScale(34.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-    if (ImGui::BeginChild("nx-cheat-list", ImVec2(0, list_h), false, ImGuiWindowFlags_NoNav))
+    if (ImGui::BeginChild("nx-cheat-list", ImVec2(0, list_h), false,
+                          ImGuiWindowFlags_NoNav | (child_dialog_open ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0)))
     {
       if (!cl || cl->GetCodeCount() == 0)
       {
@@ -698,9 +704,21 @@ void DrawNXCheatManagerModal()
                                               cc.group.empty() ? "General" : cc.group.c_str(),
                                               is_manual ? "Manual (Apply Once)" : "Continuous (EndFrame)",
                                               cc.instructions.size());
-          rdl->PushClipRect(rp, ImVec2(rp.x + main_w - LayoutScale(92.0f), rp.y + row_h), true);
-          rdl->AddText(g_medium_font, LayoutScale(17.0f), ImVec2(rp.x + pad_x, rp.y + LayoutScale(8.0f)),
-                       ImGui::GetColorU32(UIPrimaryTextColor), cc.description.c_str());
+          const float max_title_w = std::max(LayoutScale(80.0f), main_w - pad_x - LayoutScale(98.0f));
+          std::string desc = cc.description;
+          const float title_sz = LayoutScale(17.0f);
+          if (g_medium_font->CalcTextSizeA(title_sz, FLT_MAX, 0.0f, desc.c_str()).x > max_title_w)
+          {
+            while (desc.size() > 3 &&
+                   g_medium_font->CalcTextSizeA(title_sz, FLT_MAX, 0.0f, (desc + "...").c_str()).x > max_title_w)
+            {
+              desc.pop_back();
+            }
+            desc += "...";
+          }
+          rdl->PushClipRect(rp, ImVec2(rp.x + main_w - LayoutScale(96.0f), rp.y + row_h), true);
+          rdl->AddText(g_medium_font, title_sz, ImVec2(rp.x + pad_x, rp.y + LayoutScale(8.0f)),
+                       ImGui::GetColorU32(UIPrimaryTextColor), desc.c_str());
           rdl->AddText(g_medium_font, LayoutScale(13.5f), ImVec2(rp.x + pad_x, rp.y + LayoutScale(31.0f)),
                        ImGui::GetColorU32(UIDisabledColor), sub.c_str());
           rdl->PopClipRect();

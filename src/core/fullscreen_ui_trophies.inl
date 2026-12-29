@@ -245,7 +245,9 @@ void DrawTrophyCollection()
 
     ImGui::SetCursorScreenPos(Point(52, 244));
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
-    ImGui::BeginChild("Trophy details", Point(1176, 398), 0, ImGuiWindowFlags_NoBackground);
+    const ImGuiWindowFlags tr_child_flags = ImGuiWindowFlags_NoBackground |
+      (AnyOverlayActive() ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
+    ImGui::BeginChild("Trophy details", Point(1176, 398), 0, tr_child_flags);
     const float row_w = ImGui::GetWindowWidth() - (ImGui::GetScrollMaxY() > 0.0f ? LayoutScale(12.0f) : 0.0f);
     const float row_h = LayoutScale(72);
     const float stride = row_h + LayoutScale(8);
@@ -383,7 +385,9 @@ void DrawTrophyCollection()
 
   ImGui::SetCursorScreenPos(Point(52, 252));
   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
-  ImGui::BeginChild("Trophy collections", Point(1176, 392), 0, ImGuiWindowFlags_NoBackground);
+  const ImGuiWindowFlags tr_list_flags = ImGuiWindowFlags_NoBackground |
+    (AnyOverlayActive() ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
+  ImGui::BeginChild("Trophy collections", Point(1176, 392), 0, tr_list_flags);
   if (collection.games.empty())
   {
     if (s_focus_zone == FocusZone::TrophyList)

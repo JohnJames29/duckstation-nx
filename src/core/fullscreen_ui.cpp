@@ -31,6 +31,7 @@
 #include "nx_artwork.h"
 #include "nx_trophies.h"
 #include "nx_ui_assets.h"
+#include "nx_lava_background.h"
 #include "nx_compatibility.h"
 #include "nx_card_storage.h"
 #include "nx_dashboard_navigation.h"
@@ -703,7 +704,7 @@ bool FullscreenUI::Initialize()
 #ifdef __SWITCH__
   s_theme = static_cast<NXTheme>(std::clamp(Host::GetBaseIntSettingValue("Main", "NXTheme",
     Host::GetBaseBoolSettingValue("Main", "UseLightFullscreenUITheme", false) ? 1 : 0), 0, 2));
-  s_animate_symbols = Host::GetBaseBoolSettingValue("Main", "NXAnimateSymbols", true);
+  s_animate_symbols = Host::GetBaseBoolSettingValue("Main", "NXAmbientBackground", true);
   s_reduce_animations = Host::GetBaseBoolSettingValue("Main", "NXReduceAnimations", false);
   s_startup_presentation = Host::GetBaseBoolSettingValue("Main", "NXStartupPresentation", true);
   s_startup_time = -1.0;
@@ -3865,8 +3866,8 @@ void FullscreenUI::DrawInterfaceSettingsPage()
     ImGuiFullscreen::SetReduceAnimations(s_reduce_animations);
   }
   if (DrawToggleSetting(bsi, "Decorative animations", "Gently float and rotate PlayStation symbols across the background.",
-                        "Main", "NXAnimateSymbols", true))
-    s_animate_symbols = bsi->GetBoolValue("Main", "NXAnimateSymbols", true);
+                        "Main", "NXAmbientBackground", true))
+    s_animate_symbols = bsi->GetBoolValue("Main", "NXAmbientBackground", true);
   DrawToggleSetting(bsi, "Startup animation", "Show the DuckStation presentation when opening the launcher.",
                     "Main", "NXStartupPresentation", true);
   MenuHeading("Audio Personalization");

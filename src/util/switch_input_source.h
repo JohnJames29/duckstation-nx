@@ -1,6 +1,7 @@
 #pragma once
 #include "input_source.h"
 #include "switch_input_policy.h"
+#include "switch_touch_gesture.h"
 #include <atomic>
 #include <array>
 #include <functional>
@@ -48,6 +49,9 @@ public:
   static void ResolvePadBindings(SettingsInterface& output, SettingsInterface& legacy, u32 pad);
 
   static u32 PhysicalStyle(u32 player);
+  static bool ConsumeTouchLongPress(float* out_x, float* out_y);
+  static bool ConsumeTouchDragDelta(float* out_dx, float* out_dy, float* out_start_x, float* out_start_y);
+  static bool IsTouchDragging();
 
   enum : u32
   {
@@ -100,14 +104,9 @@ private:
   void ResetAll();
   bool RefreshTopology();
 
+  SwitchTouchGesture m_touch_gesture;
   bool m_touch_active = false;
-  bool m_touch_dragging = false;
-  bool m_touch_pressed_ui = false;
   u32 m_touch_finger_id = 0;
-  float m_touch_start_x = 0.0f;
-  float m_touch_start_y = 0.0f;
-  float m_touch_last_x = 0.0f;
-  float m_touch_last_y = 0.0f;
-  int m_touch_park_frames = 0;
+  double m_touch_last_time = 0.0;
   void ReloadBindings();
 };

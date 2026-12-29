@@ -3,6 +3,7 @@
 
 #include "imgui_internal.h"
 #include <algorithm>
+#include <cstdint>
 #include <span>
 
 namespace NXDashboardNavigation {
@@ -13,6 +14,44 @@ inline void FocusItem()
   ImGui::FocusWindow(window);
   ImGui::SetFocusID(ImGui::GetItemID(), window);
   ImGui::NavMoveRequestCancel();
+}
+
+// Centralized exclusive modal priority stack. Only the topmost active layer receives input.
+enum class ModalLayer : std::uint8_t
+{
+  Base = 0,
+  DiscContext,
+  CheatManager,
+  ArtworkOrForwarder,
+  AdjustImage,
+  SaveStateOrAbout,
+  SystemDialog,
+};
+
+struct ModalState
+{
+  bool system_dialog = false;
+  bool save_or_about = false;
+  bool adjust_image = false;
+  bool artwork_or_fwd = false;
+  bool cheat_mgr = false;
+  bool disc_context = false;
+};
+
+inline ModalLayer TopLayer(const ModalState& s)
+{
+  if (s.system_dialog) return ModalLayer::SystemDialog;
+  if (s.save_or_about) return ModalLayer::SaveStateOrAbout;
+  if (s.adjust_image) return ModalLayer::AdjustImage;
+  if (s.artwork_or_fwd) return ModalLayer::ArtworkOrForwarder;
+  if (s.cheat_mgr) return ModalLayer::CheatManager;
+  if (s.disc_context) return ModalLayer::DiscContext;
+  return ModalLayer::Base;
+}
+
+inline bool LayerHasInput(ModalLayer layer, const ModalState& s)
+{
+  return TopLayer(s) == layer;
 }
 
 // Tracks active modal/popup state and keeps background input locked for 1 extra frame
@@ -59,8 +98,6 @@ inline ImVec2 PlaceContextualPanel(ImVec2 anchor_center, float anchor_r, float p
   return ImVec2(px, py);
 }
 
-// Absolute positioning puts the Settings sidebar inside ImGui's vertical
-// scoring range. Keep directional focus in the tile's column until Left exits.
 inline int SettingsTarget(std::span<const ImGuiID> tiles, bool& focus_sidebar)
 {
   const ImGuiID focus = ImGui::GetCurrentContext()->NavId;

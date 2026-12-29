@@ -567,13 +567,25 @@ void DrawNXArtworkModals()
       }
 
       ImGui::InvisibleButton("##adj-drag", ImVec2(prev_px, prev_px));
-      if (!child_open && ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 2.0f))
+      if (!child_open)
       {
-        const ImVec2 d = ImGui::GetIO().MouseDelta;
-        s_adjust_img.params.pan_x -= d.x / (prev_px * 0.45f);
-        s_adjust_img.params.pan_y -= d.y / (prev_px * 0.45f);
-        s_adjust_img.params = NXArtwork::ClampCrop(s_adjust_img.params);
-        s_adjust_img.preview_dirty = true;
+        float tdx = 0.0f, tdy = 0.0f, tsx = 0.0f, tsy = 0.0f;
+        if (SwitchInputSource::ConsumeTouchDragDelta(&tdx, &tdy, &tsx, &tsy) &&
+            tsx >= p0.x && tsx <= p1.x && tsy >= p0.y && tsy <= p1.y)
+        {
+          s_adjust_img.params.pan_x -= tdx / (prev_px * 0.45f);
+          s_adjust_img.params.pan_y -= tdy / (prev_px * 0.45f);
+          s_adjust_img.params = NXArtwork::ClampCrop(s_adjust_img.params);
+          s_adjust_img.preview_dirty = true;
+        }
+        else if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 2.0f))
+        {
+          const ImVec2 d = ImGui::GetIO().MouseDelta;
+          s_adjust_img.params.pan_x -= d.x / (prev_px * 0.45f);
+          s_adjust_img.params.pan_y -= d.y / (prev_px * 0.45f);
+          s_adjust_img.params = NXArtwork::ClampCrop(s_adjust_img.params);
+          s_adjust_img.preview_dirty = true;
+        }
       }
 
       ImGui::SetCursorScreenPos(ImVec2(p1.x + LayoutScale(28.0f), p0.y));
@@ -835,7 +847,7 @@ void DrawNXArtworkModals()
       ImGui::SetCursorScreenPos(ImVec2(lp.x + cov_sz + LayoutScale(24.0f), lp.y));
       ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
       if (ImGui::BeginChild("nx-sgdb-results", ImVec2(sz.x - cov_sz - LayoutScale(72.0f), sz.y - LayoutScale(125.0f)),
-                            false, ImGuiWindowFlags_NoNav))
+                            false, ImGuiWindowFlags_NoNav | (child_open ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0)))
       {
         if (s_art_modal.games.empty() && s_art_modal.items.empty())
         {
@@ -1124,7 +1136,7 @@ void DrawNXArtworkModals()
       ImGui::Separator();
       ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
       if (ImGui::BeginChild("nx-fwd-list", ImVec2(0, ImGui::GetContentRegionAvail().y - LayoutScale(12.0f)),
-                            false, ImGuiWindowFlags_NoNav))
+                            false, ImGuiWindowFlags_NoNav | (child_open ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0)))
       {
         if (s_fwd_mgr.records.empty())
         {

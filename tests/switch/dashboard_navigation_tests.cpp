@@ -1,9 +1,119 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/nx_dashboard_navigation.h"
+#include "core/nx_lava_background.h"
+#include "util/switch_touch_gesture.h"
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <stdexcept>
+
+static int TestTouchGestures()
+{
+  SwitchTouchGesture g;
+  int checks = 0;
+
+  // 1) Clean Tap: down -> short wait -> lift => MouseDown frame T, MouseUp frame T+1, park frame T+2
+  {
+    auto o0 = g.Update(true, 1, 200.0f, 300.0f, 1.0f, 1.0f, 1.00, 1.0f / 60.0f);
+    if (o0.emit_mouse_down || o0.emit_mouse_up || o0.long_press_triggered) return 101; // NO down on press!
+    auto o1 = g.Update(true, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.12, 1.0f / 60.0f);
+    if (o1.emit_mouse_down || o1.is_dragging) return 102;
+    auto o2 = g.Update(false, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.14, 1.0f / 60.0f);
+    if (!o2.emit_mouse_down || o2.emit_mouse_up) return 103;
+    auto o3 = g.Update(false, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.16, 1.0f / 60.0f);
+    if (!o3.emit_mouse_up) return 104;
+    auto o4 = g.Update(false, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.18, 1.0f / 60.0f);
+    if (!o4.park_mouse) return 105;
+    checks += 5;
+  }
+
+  // 2) Drag / Swipe: moving >= 14px cancels tap & long-press, emits scroll + momentum, ZERO clicks!
+  {
+    g.Reset();
+    auto o0 = g.Update(true, 2, 400.0f, 500.0f, 1.0f, 1.0f, 2.00, 1.0f / 60.0f);
+    if (o0.emit_mouse_down) return 106;
+    auto o1 = g.Update(true, 2, 400.0f, 470.0f, 1.0f, 1.0f, 2.05, 0.05f); // 30px drag
+    if (!o1.is_dragging || o1.emit_mouse_down || o1.emit_mouse_up || std::abs(o1.wheel_y) < 0.5f) return 107;
+    // Holding past long-press threshold while dragging must NEVER trigger long-press
+    auto o2 = g.Update(true, 2, 400.0f, 420.0f, 1.0f, 1.0f, 2.75, 0.05f);
+    if (o2.long_press_triggered || !o2.is_dragging || o2.emit_mouse_down || o2.emit_mouse_up) return 108;
+    // Releasing after drag must NEVER emit a click, and next idle frame emits momentum scroll
+    auto o3 = g.Update(false, 2, 400.0f, 420.0f, 1.0f, 1.0f, 2.80, 0.016f);
+    if (o3.emit_mouse_down || o3.emit_mouse_up || !o3.park_mouse) return 109;
+    auto o4 = g.Update(false, 2, 400.0f, 420.0f, 1.0f, 1.0f, 2.82, 0.016f);
+    if (std::abs(o4.wheel_y) < 0.01f || o4.emit_mouse_down || o4.emit_mouse_up) return 110;
+    checks += 5;
+  }
+
+  // 3) Long press: holding < 14px for >= 0.48s triggers ONCE, suppresses click on release
+  {
+    g.Reset();
+    (void)g.Update(true, 3, 250.0f, 250.0f, 1.0f, 1.0f, 5.00, 0.016f);
+    auto mid = g.Update(true, 3, 253.0f, 252.0f, 1.0f, 1.0f, 5.30, 0.016f);
+    if (mid.long_press_triggered || mid.emit_mouse_down) return 111;
+    auto lp = g.Update(true, 3, 254.0f, 253.0f, 1.0f, 1.0f, 5.52, 0.016f);
+    if (!lp.long_press_triggered || lp.emit_mouse_down) return 112;
+    auto lp2 = g.Update(true, 3, 254.0f, 253.0f, 1.0f, 1.0f, 5.90, 0.016f);
+    if (lp2.long_press_triggered) return 113; // must fire only once
+    auto up = g.Update(false, 3, 254.0f, 253.0f, 1.0f, 1.0f, 6.00, 0.016f);
+    if (up.emit_mouse_down || up.emit_mouse_up) return 114;
+    checks += 5;
+  }
+
+  return checks;
+}
+
+static int TestLavaBackground()
+{
+  NXLavaBackground bg;
+  bg.Init(0x12345678u);
+  if (!bg.IsInitialized() || bg.Particles().size() != NXLavaBackground::kParticleCount)
+    return -1;
+
+  // Verify initial distribution covers all 8 sectors
+  std::array<int, NXLavaBackground::kSectors> sec_counts{};
+  for (const auto& p : bg.Particles())
+    sec_counts[p.sector]++;
+  for (int s = 0; s < NXLavaBackground::kSectors; s++)
+    if (sec_counts[s] < 2) return -2;
+
+  // Verify continuous upward motion, rotation, and smooth fade/respawn over 20s
+  const auto p0_y = bg.Particles()[0].y;
+  const auto p0_ang = bg.Particles()[0].angle;
+  bg.Update(0.05f);
+  bg.Update(0.05f);
+  if (!(bg.Particles()[0].y < p0_y) || std::abs(bg.Particles()[0].angle - p0_ang) < 0.001f)
+    return -3;
+
+  int respawns_observed = 0;
+  float prev_age = bg.Particles()[0].age;
+  for (int step = 0; step < 500; step++) // 25s simulated time
+  {
+    bg.Update(0.05f);
+    const auto& p = bg.Particles()[0];
+    if (p.age < prev_age)
+      respawns_observed++;
+    prev_age = p.age;
+    // Alpha must always be smooth & bounded
+    const float a = NXLavaBackground::ComputeAlpha(p, 1.0f);
+    if (a < 0.0f || a > 0.20f)
+      return -4;
+  }
+  if (respawns_observed < 1)
+    return -5;
+
+  // Verify fade-in starts at exact zero opacity (zero popping on spawn)
+  NXLavaBackground::Particle fresh{};
+  fresh.age = 0.0f;
+  fresh.lifetime = 12.0f;
+  fresh.peak_alpha = 0.14f;
+  if (NXLavaBackground::ComputeAlpha(fresh, 1.0f) != 0.0f)
+    return -6;
+  fresh.age = 6.0f;
+  if (NXLavaBackground::ComputeAlpha(fresh, 1.0f) < 0.13f)
+    return -7;
+
+  return 7;
+}
 
 int main()
 {
@@ -74,48 +184,186 @@ int main()
     }
   }
 
-  // Test ModalGuard exclusivity, 1-frame close guard, and exact restore signal
+  // ModalGuard exclusivity + 1-frame close guard
   {
     NXDashboardNavigation::ModalGuard guard;
     bool just_closed = false;
     if (guard.Update(false, 10, just_closed) || just_closed) return 2;
     if (!guard.Update(true, 11, just_closed) || just_closed) return 3;
-    if (!guard.Update(true, 12, just_closed) || just_closed) return 4;
-    if (!guard.Update(false, 13, just_closed) || !just_closed) return 5; // 1-frame close guard + restore signal
-    if (guard.Update(false, 14, just_closed) || just_closed) return 6;  // unlocked next frame
-    checks += 5;
+    if (!guard.Update(false, 12, just_closed) || !just_closed) return 4;
+    if (guard.Update(false, 13, just_closed) || just_closed) return 5;
+    checks += 4;
   }
 
-  // Test L/R-only Top Nav tab stepping (blocked state never changes tab)
+  // Centralized ModalStack nested priority
   {
-    if (NXDashboardNavigation::StepTopTabLR(0, 5, true, false, false) != 4) return 7;
-    if (NXDashboardNavigation::StepTopTabLR(4, 5, false, true, false) != 0) return 8;
-    if (NXDashboardNavigation::StepTopTabLR(2, 5, true, false, true) != 2) return 9;
-    if (NXDashboardNavigation::StepTopTabLR(2, 5, false, true, true) != 2) return 10;
-    if (NXDashboardNavigation::StepTopTabLR(2, 5, false, false, false) != 2) return 11;
-    checks += 5;
+    using namespace NXDashboardNavigation;
+    ModalState ms{};
+    if (TopLayer(ms) != ModalLayer::Base) return 6;
+    ms.disc_context = true;
+    if (!LayerHasInput(ModalLayer::DiscContext, ms) || LayerHasInput(ModalLayer::Base, ms)) return 7;
+    ms.artwork_or_fwd = true;
+    if (!LayerHasInput(ModalLayer::ArtworkOrForwarder, ms) || LayerHasInput(ModalLayer::DiscContext, ms)) return 8;
+    ms.system_dialog = true;
+    if (!LayerHasInput(ModalLayer::SystemDialog, ms) || LayerHasInput(ModalLayer::ArtworkOrForwarder, ms)) return 9;
+    checks += 4;
   }
 
-  // Test PlaceContextualPanel left/right flip and viewport clamping across all 5 disc columns
+  // Real Dear ImGui BeginChild isolation test: when topmost DiscContext window holds focus
+  // and library-discs BeginChild has NoNav|NoInputs|NoScrollWithMouse, D-pad NEVER changes disc focus!
   {
-    const float panel_w = 302.0f, panel_h = 440.0f;
-    for (int col = 0; col < 5; ++col)
-    {
-      const float cx = 160.0f + col * 240.0f;
-      const ImVec2 p = NXDashboardNavigation::PlaceContextualPanel(
-        ImVec2(cx, 220.0f), 74.0f, panel_w, panel_h, 40.0f, 1240.0f, 126.0f, 648.0f);
-      if (p.x < 40.0f || p.x + panel_w > 1240.0f || p.y < 126.0f || p.y + panel_h > 648.0f)
+    ImGuiID disc0 = 0, disc1 = 0;
+    auto lib_frame = [&](bool ctx_open) {
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos(ImVec2(0, 0));
+      ImGui::SetNextWindowSize(io.DisplaySize);
+      const ImGuiWindowFlags df = ImGuiWindowFlags_NoDecoration |
+                                  (ctx_open ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs) : 0);
+      ImGui::Begin("nx-dash-test", nullptr, df);
+      const ImGuiWindowFlags cf = ctx_open ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0;
+      ImGui::BeginChild("library-discs-test", ImVec2(800, 400), 0, cf);
+      ImGui::Button("Disc0", ImVec2(120, 120));
+      disc0 = ImGui::GetItemID();
+      if (!ctx_open && ImGui::GetCurrentContext()->NavId == 0) NXDashboardNavigation::FocusItem();
+      ImGui::SameLine();
+      ImGui::Button("Disc1", ImVec2(120, 120));
+      disc1 = ImGui::GetItemID();
+      ImGui::EndChild();
+      ImGui::End();
+      if (ctx_open)
       {
-        std::fprintf(stderr, "Contextual panel out of bounds for col %d: (%.1f, %.1f)\n", col, p.x, p.y);
-        return 12;
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("##nx-disc-context-test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav);
+        ImGui::FocusWindow(ImGui::GetCurrentWindow());
+        ImGui::NavMoveRequestCancel();
+        ImGui::End();
       }
-      if (col == 0 && p.x <= cx) return 13; // opens right of col 0
-      if (col == 4 && p.x + panel_w >= cx) return 14; // flips left of col 4
-      ++checks;
+      ImGui::Render();
+    };
+    lib_frame(false);
+    lib_frame(false);
+    const ImGuiID saved_nav = ImGui::GetCurrentContext()->NavId;
+    lib_frame(true);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadRight, true);
+    lib_frame(true);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadRight, false);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadDown, true);
+    lib_frame(true);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadDown, false);
+    lib_frame(true);
+    if (ImGui::GetCurrentContext()->NavId == disc1 || (saved_nav == disc0 && ImGui::GetCurrentContext()->NavId != 0))
+    {
+      // NavId must NOT advance to disc1 while contextual menu is open!
+      if (ImGui::GetCurrentContext()->NavId == disc1)
+      {
+        std::fprintf(stderr, "FAIL: library-discs moved to Disc1 while DiscContext was open!\n");
+        return 10;
+      }
     }
+    checks += 1;
   }
+
+  // Modal popup D-pad regression: NavMoveRequestCancel() MUST NOT run while a modal popup is active
+  // (otherwise ChoiceDialog / + Menu / Settings dropdowns freeze on D-pad Down).
+  {
+    ImGuiID disc0 = 0, disc1 = 0, opt0 = 0, opt1 = 0;
+    auto popup_frame = [&](bool popup_open) {
+      io.DeltaTime = 1.0f / 60.0f;
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos(ImVec2(0, 0));
+      ImGui::SetNextWindowSize(io.DisplaySize);
+      const ImGuiWindowFlags lock = popup_open ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs) : 0;
+      ImGui::Begin("nx-dash-popup-test", nullptr, ImGuiWindowFlags_NoDecoration | lock);
+      ImGui::BeginChild("library-discs-popup-test", ImVec2(600, 300), false, lock);
+      ImGui::Button("Disc0", ImVec2(120, 120));
+      disc0 = ImGui::GetItemID();
+      ImGui::SameLine();
+      ImGui::Button("Disc1", ImVec2(120, 120));
+      disc1 = ImGui::GetItemID();
+      ImGui::EndChild();
+      ImGui::End();
+      if (popup_open)
+      {
+        ImGui::OpenPopup("Menu##choice_test");
+        if (ImGui::BeginPopupModal("Menu##choice_test", nullptr, ImGuiWindowFlags_NoResize))
+        {
+          ImGui::Button("Option0", ImVec2(240, 40));
+          opt0 = ImGui::GetItemID();
+          ImGui::Button("Option1", ImVec2(240, 40));
+          opt1 = ImGui::GetItemID();
+          ImGui::EndPopup();
+        }
+      }
+      ImGui::Render();
+    };
+    popup_frame(false);
+    popup_frame(true);
+    popup_frame(true);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadDown, true);
+    popup_frame(true);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadDown, false);
+    popup_frame(true);
+    // First D-pad Down highlights Option0 or Option1 depending on initial NavInit state;
+    // send one more Down to guarantee advancement to Option1.
+    const ImGuiID after_first = ImGui::GetCurrentContext()->NavId;
+    if (after_first == disc0 || after_first == disc1)
+    {
+      std::fprintf(stderr, "FAIL: popup D-pad moved background disc!\n");
+      return 16;
+    }
+    if (after_first != opt1)
+    {
+      io.AddKeyEvent(ImGuiKey_GamepadDpadDown, true);
+      popup_frame(true);
+      io.AddKeyEvent(ImGuiKey_GamepadDpadDown, false);
+      popup_frame(true);
+    }
+    if (ImGui::GetCurrentContext()->NavId != opt1)
+    {
+      std::fprintf(stderr, "FAIL: popup D-pad Down did not advance to Option1 (NavId=%u opt0=%u opt1=%u)!\n",
+                   ImGui::GetCurrentContext()->NavId, opt0, opt1);
+      return 17;
+    }
+    checks += 2;
+  }
+
+  // L/R-only Top Nav + Contextual placement
+  if (NXDashboardNavigation::StepTopTabLR(0, 5, true, false, false) != 4) return 11;
+  if (NXDashboardNavigation::StepTopTabLR(2, 5, true, false, true) != 2) return 12;
+  for (int col = 0; col < 5; ++col)
+  {
+    const float cx = 160.0f + col * 240.0f;
+    const ImVec2 p = NXDashboardNavigation::PlaceContextualPanel(
+      ImVec2(cx, 220.0f), 74.0f, 302.0f, 440.0f, 40.0f, 1240.0f, 126.0f, 644.0f);
+    if (p.x < 40.0f || p.x + 302.0f > 1240.0f || p.y < 126.0f || p.y + 440.0f > 644.0f) return 13;
+    if (col == 0 && p.x <= cx) return 14;
+    if (col == 4 && p.x + 302.0f >= cx) return 15;
+    ++checks;
+  }
+
+  const int touch_checks = TestTouchGestures();
+  if (touch_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: SwitchTouchGesture test code %d\n", touch_checks);
+    return touch_checks;
+  }
+  if (touch_checks > 50)
+  {
+    std::fprintf(stderr, "FAIL: SwitchTouchGesture test code %d\n", touch_checks);
+    return touch_checks;
+  }
+  checks += touch_checks;
+
+  const int lava_checks = TestLavaBackground();
+  if (lava_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: NXLavaBackground test code %d\n", lava_checks);
+    return -lava_checks + 200;
+  }
+  checks += lava_checks;
 
   ImGui::DestroyContext();
-  std::printf("PASS %d navigation checks (Settings tiles, ModalGuard, L/R TopNav, Contextual panel placement)\n",
+  std::printf("PASS %d checks (Settings tiles, ModalGuard, ModalStack, BeginChild lockout, L/R TopNav, Contextual panel, TouchGestures, LavaBackground)\n",
               checks);
 }

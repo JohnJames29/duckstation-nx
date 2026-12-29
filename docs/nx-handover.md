@@ -1,38 +1,51 @@
-# DuckStation-NX Handover — Comprehensive UI Polish & Navigation Fixes
+# DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `961f808529a535499773fa896eb3f687f25292e72d11f15c6a646bb509a24cb4`
+  - **Build SHA-256:** `7c9a4de68ef99732db9bc3712c6d6adc98f94613c96c9647c4390834d33f0fde`
   - **Build Size:** `27,020,265` bytes
 
-## Completed in This Pass (from `52b2250`)
-1. **Exclusive Input Focus & L/R-Only Top Nav (`src/core/nx_dashboard_navigation.h`, `src/core/fullscreen_ui_switch.inl`):**
-   - Added pure testable `ModalGuard` (1-frame close guard + exact restore signal), `StepTopTabLR`, and `PlaceContextualPanel`.
-   - Removed `FocusZone::TopNav`: D-pad/analog stick NEVER enters the top pill bar or switches main tabs. Only `L`/`R` shoulder buttons or direct touch taps switch main tabs and focus page content.
-   - Expanded `ModalActive()` / `AnyOverlayActive()` across `DrawSwitchShell`, `DrawSettingsWindow`, `DrawPauseMenu`, and `DrawStartGameWindow` (includes `s_about_window_open`, `s_input_binding_type`, Cheat Manager, Artwork/Forwarder modals, Save State selector, and all ImGui popups/dialogs) with `ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs` lockout and exact focus restoration on close.
-2. **Contextual Anchoring & Eliminated Legacy Interfaces (`src/core/fullscreen_ui.cpp`, `src/core/fullscreen_ui_switch.inl`):**
-   - Replaced centered `+ Menu` popup with compact `OpenAnchoredChoiceDialog` anchored above the bottom-right `+ Menu` prompt.
-   - Replaced legacy desktop top-icon-bar in-game/per-game `DrawSettingsWindow()` with the unified modern Switch Settings Shell (frosted header, left category rail with gliding pill + `L`/`R` switching, right content panel, uniform dimmed backdrop across ALL pages including Post-Processing, `Per-Game Overrides` banner using ASCII `-`, enlarged realistic controllers, enlarged Kenney Switch prompts).
-   - Fixed long-title collision in Quick Menu game info card (*Pink Panther* Europe region/lang tags stripped, card widened `438..918`, 2-line wrap + ellipsis, metadata placed dynamically below `title_bottom`).
-   - Modernized `DrawExitWindow()` and `DrawStartGameWindow()` with enlarged realistic Switch controllers and official Kenney Switch prompts.
-   - Updated outdated `"Beneath the sidebar"` description in `DrawInterfaceSettingsPage()` to `"Gently float and rotate PlayStation symbols across the background."`.
-3. **Enlarged Top Nav, Typography, Realistic Controllers & Official Kenney Prompts:**
-   - Top Pill Nav enlarged (`492x58`, `24px` icons, `30px` Kenney `L`/`R`, bold active capsule).
-   - Enlarged typography across Home, Library, Recents, Achievements, Settings, Quick Menu.
-   - Enlarged `DrawRealisticControllersBar` (`36px` tall, `17px` player digits) and bottom-right Kenney Switch prompts (`29px` icons, `18px` labels).
-   - Added Kenney Switch PNG prompt rendering inside `ImGuiFullscreen::DrawFullscreenFooter()` for remaining dialogs (`ChoiceDialog`, `FileSelector`, `InputDialog`, `MessageDialog`, `SaveStateSelector`) and replaced plain-text footers in `fullscreen_ui_cheats.inl` and `fullscreen_ui_artwork.inl`.
-   - Strengthened selected disc bloom (`1.15R`) and ring (`3.2px`).
-4. **Genuine Animated Lava-Lamp Background (`DrawFullScreenAmbientSymbols`):**
-   - 20 PlayStation `△ ○ × □` symbols continuously drift upward (`y=760 -> -50`, staggered `10.9s..19.4s` periods), independent horizontal sway, continuous rotation, varied sizes (`18..30px`), smooth `pow(sin(pi * u), 1.25)` fade-in/out.
-   - Note: live `/switch/duckstation-nx/settings.ini` had `NXAnimateSymbols = false` (default for new installs is `true`); re-enable in `Personalization` / `Appearance` to see motion.
+## Root Causes & Fixes (from `71460ae`)
+1. **Touchscreen Gesture Recognition (`src/util/switch_touch_gesture.h`, `src/util/switch_input_source.{h,cpp}`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui_artwork.inl`):**
+   - **Root cause:** Previous `UpdateTouch()` emitted `MouseDown` immediately on touch-down before distinguishing tap vs drag, causing ImGui to latch/activate discs underneath while scrolling.
+   - **Fix:** Added pure `SwitchTouchGesture` state machine (`Idle`, `Pending`, `Dragging`, `LongPressed`; `kLongPressSeconds = 0.48`, `kBaseDragThreshold = 14.0f`, `kBaseWheelUnit = 30.0f`, `kMomentumDecay = 6.5f`). Defers 2-frame tap (`MouseDown` -> `MouseUp` -> park) strictly until lift from `Pending`. Movement `>= 14px` transitions to `Dragging`, permanently cancels pending tap/long-press, emits smooth scroll deltas with exponential momentum decay, and never clicks on lift. Long-press (`>= 0.48s`) triggers contextual game options once with zero click on lift. Wired `ConsumeTouchLongPress` on Library/Recents/Home hero disc, hover suppression while dragging, and `ConsumeTouchDragDelta` for `Adjust Image` pan.
+   - Also cleared touch gesture state and atomic flags (`s_touch_*`) cleanly on Switch applet focus loss and removed stale `m_touch_park_frames` references.
 
-## Verification Status
-- **Host Regression Tests (5/5 PASS):**
-  - `test-nx-dashboard.sh`: **PASS 127 navigation checks** (Settings tiles, `ModalGuard`, `StepTopTabLR`, `PlaceContextualPanel` cols 0..4)
-  - `test-nx-artwork.sh`: PASS
-  - `test-nx-audio.sh`: PASS
-  - `test-nx-cards.sh`: PASS
-  - `test-nx-achievements.sh`: PASS
-- **Hardware Verification:** Pending live visual QA on Switch OLED — `sys-autopilot` `hiddbg` input returned `rc=0x1c24ca` after manual handheld testing (`controllerAttached: true` but input injection rejected until Switch reboot or manual launch).
+2. **Continuous Lava-Lamp Background Animation (`src/core/nx_lava_background.h`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui.cpp`):**
+   - **Root cause:** Live `/switch/duckstation-nx/settings.ini` carried stale `Main/NXAnimateSymbols = false` from pre-redesign testing, and prior drawing used fixed-anchor sine offsets rather than independent particle lifecycles.
+   - **Fix:** Added pure `NXLavaBackground` particle engine (26 `xorshift32`-seeded PlayStation `△ ○ × □` symbols across 8 horizontal sectors on `1280x720`, pre-warmed ages, randomized size `16..31px`, upward speed `-26..-62 px/s`, horizontal drift `-10..10 px/s`, sway, rotation `±0.18..0.56 rad/s`, peak alpha `0.098..0.162`, lifetime `9.0..17.5s`, smoothstep fade-in/out, zero-pop respawn in least-populated sector). Migrated config key to `Main/NXAmbientBackground` (default `true`).
+
+3. **Centralized Exclusive Modal Input Stack & `BeginChild` Lockout (`src/core/nx_dashboard_navigation.h`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui_trophies.inl`, `src/core/fullscreen_ui_cheats.inl`, `src/core/fullscreen_ui_artwork.inl`):**
+   - **Root cause:** `DrawDiscContextMenu()` drew onto `ImGui::GetForegroundDrawList()` without opening a focused ImGui window, leaving `GImGui->NavWindow` stuck on `"library-discs"` `BeginChild` (which also lacked `NoNav | NoInputs | NoScrollWithMouse`).
+   - **Fix:** Added `ModalLayer`, `ModalState`, `TopLayer()`, `LayerHasInput()`. Upgraded `DrawDiscContextMenu()` to a topmost focused window (`##nx-disc-context` with `FocusWindow`, `NavMoveRequestCancel`, dimmer backdrop, click-catcher, `InvisibleButton` rows), added `s_ctx_guard` 1-frame close guard and exact `saved_selected_path` / `saved_grid_idx` / `saved_scroll_y` restore. Applied `ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse` to all `BeginChild` windows when overlays are active (`library-discs`, `DrawDiscShelf`, `DrawDashboardSettings`, Trophy details/collections, `nx-cheat-list`, `nx-sgdb-results`, `nx-fwd-list`).
+
+4. **Live Hardware Regression Fixes Discovered & Verified in This Session:**
+   - **`ChoiceDialog` / `+ Menu` / Anchored Dropdown D-pad Freeze (`src/core/fullscreen_ui_switch.inl`):** `if (AnyOverlayActive()) ImGui::NavMoveRequestCancel();` ran before `ImGuiFullscreen::EndLayout()`, canceling D-pad nav requests queued inside `DrawChoiceDialog()`. Changed to `if (!s_modal_blocked && (s_ctx_blocked || !s_launching_path.empty())) ImGui::NavMoveRequestCancel();` so ImGui modals receive full D-pad nav while background remains locked.
+   - **Long Cheat Description Clipping (`src/core/fullscreen_ui_cheats.inl`):** Added width-measured `"..."` ellipsis truncation (`max_title_w = main_w - pad_x - LayoutScale(98.0f)`) and widened clip margin to `LayoutScale(96.0f)`.
+
+## Verification Results
+- **Host Test Suites (5/5 PASS):**
+  - `scripts/test-nx-dashboard.sh`: **PASS 150 checks** (Settings tiles, `ModalGuard`, `ModalStack`, `BeginChild` lockout, `BeginPopupModal` D-pad regression, L/R TopNav, Contextual panel placement, `SwitchTouchGesture`, `NXLavaBackground`)
+  - `scripts/test-nx-artwork.sh`: **PASS** (Fill/Fit aspect preservation, pan/zoom clamp, key mask, JSON parsers, batch policy)
+  - `scripts/test-nx-audio.sh`: **PASS** (seamless 32s loop `seam=0.01140/0.01302`, `peak=0.366`, 11 SFX envelopes, mixer & mute)
+  - `scripts/test-nx-cards.sh`: **PASS** (save, multi-block import/export, duplicate names, icons, integrity, stale writes, backup/restore)
+  - `scripts/test-nx-achievements.sh`: **PASS** (`66` real rcheevos/local store checks, trophy tier boundaries, `19` batch-download checks, `34` support-report/redaction checks, compatibility fixtures, trace replay)
+- **Live Switch OLED Verification (`sys-autopilot`, full-RAM Sphaira launch of `7c9a4de6...`):**
+  - **Lava-lamp background animation:** Verified across 3 sequential Home screenshots (`steps/3207`, `3219`, `3223`) — continuous independent drift, rotation, fading, and respawn across entire screen.
+  - **Exclusive contextual menu & nested modal lockout:** `UP` from Library top row focuses `Title (A-Z)` sort pill (never enters Top Pill Nav). `X` on `Batman & Robin` opens contextual panel beside disc (`B Close | A Select`). `DOWN` x3 advances highlight to `Mods & Cheats` while `Batman & Robin` remains completely frozen. `R` while open does NOT switch tabs. Opening nested `Mods & Cheats` modal + `DOWN` x3 moves to `Infinite Coins` with `R` blocked and Library frozen; `B` restores `Batman & Robin` without launching.
+  - **`+ Menu` D-pad fix:** `+` opens anchored above bottom-right prompt; `DOWN` x2 visibly highlights `Connect Controllers` while Library stays frozen and `R` stays blocked (`steps/3358`).
+  - **`Mods & Cheats` ellipsis fix:** Long row 7 description ends cleanly with `"..."` before `OFF` badge (`steps/3362`).
+  - **Settings & Themes:** Anchored `Theme` dropdown renders sharply below setting (`steps/3366`). Verified **DuckStation Light** (Nordic Mist light grey, `steps/3370`), **PlayStation 30th Anniversary** (heritage grey + PS1 diagonal stripes, `steps/3374`), and restored **DuckStation Dark** OLED (`steps/3378`). Spot-checked `Recents`, `Achievements` (3D sculpted trophies), and `Personalization`.
+  - **In-Game Quick Menu & Modernized Settings:** Launched `Pink Panther - Pinkadelic Pursuit` (stock-clock `G: 24.87 | V: 49.74 | 100% (100%)` PAL full speed). Opened Quick Menu (`LSTICK`+`RSTICK`): long title displays cleanly on 1 line with zero clock/metadata overlap and rotating disc (`steps/3394`, `3406`). Opened `Per-Game Settings` -> `Graphics & Perf`: unified modern Switch Settings shell, no legacy desktop top icon bar, uniform dimming, ASCII `-` overrides banner (`steps/3398`). Cleanly exited without saving back to Home (`steps/3419`).
+  - **Production install untouched:** Re-verified `/switch/duckstation/duckstation.nro` SHA-256 unchanged.
+
+## Manual Physical Touch Verification Checklist
+`sys-autopilot` cannot inject physical capacitive touch events; perform these quick checks in handheld mode:
+1. **Tap:** Single tap on a disc in Home, Library, and Recents selects/launches cleanly.
+2. **Drag-scroll:** Vertical swipe/drag in Library, Recents, Settings, and Achievements scrolls smoothly without selecting or launching any item underneath on finger lift.
+3. **Momentum:** Quick vertical flick in Library/Settings continues scrolling smoothly and decelerates naturally; no accidental click when stopping.
+4. **Long-press:** Hold finger stationary on a disc for `>= 0.48s` — contextual options menu opens once beside the disc and does NOT launch the game on lift. Moving finger `>= 14px` before `0.48s` switches to drag-scroll and cancels long-press.
+5. **Adjust Image pan:** Dragging inside the preview rectangle in `Artwork -> Adjust Image` pans artwork smoothly without triggering underlying UI elements.
+6. **Modal touch dismiss:** Tapping outside the contextual options panel or anchored dropdown dismisses it without activating underlying discs or tabs.

@@ -235,6 +235,18 @@ void SwitchInputSource::ReloadBindings()
   auto lock=Host::GetSettingsLock();
   InputManager::ReloadBindings(*Host::GetSettingsInterface(),*Host::GetSettingsInterfaceForBindings());
 }
+namespace {
+std::atomic<bool> s_touch_lp_pending{false};
+std::atomic<float> s_touch_lp_x{0.0f};
+std::atomic<float> s_touch_lp_y{0.0f};
+std::atomic<bool> s_touch_dragging_flag{false};
+std::atomic<bool> s_touch_drag_pending{false};
+std::atomic<float> s_touch_drag_dx{0.0f};
+std::atomic<float> s_touch_drag_dy{0.0f};
+std::atomic<float> s_touch_drag_sx{0.0f};
+std::atomic<float> s_touch_drag_sy{0.0f};
+} // namespace
+
 void SwitchInputSource::PollEvents()
 {
   if(!System::IsValidOrInitializing()) m_player_limit=8;
@@ -243,15 +255,41 @@ void SwitchInputSource::PollEvents()
   if(appletGetFocusState()!=AppletFocusState_InFocus) {
     ResetAll();
     m_touch_active = false;
-    m_touch_dragging = false;
-    m_touch_pressed_ui = false;
-    m_touch_park_frames = 0;
+    m_touch_gesture.Reset();
+    s_touch_dragging_flag.store(false, std::memory_order_relaxed);
+    s_touch_lp_pending.store(false, std::memory_order_relaxed);
+    s_touch_drag_pending.store(false, std::memory_order_relaxed);
     m_baseline_connections = true;
     return;
   }
   if(RefreshTopology()) ReloadBindings();
   for(u32 i=0;i<NUM_CONTROLLERS;i++) if(m_controllers[i].connected) UpdateState(i);
   UpdateTouch();
+}
+
+bool SwitchInputSource::ConsumeTouchLongPress(float* out_x, float* out_y)
+{
+  if (!s_touch_lp_pending.exchange(false, std::memory_order_acq_rel))
+    return false;
+  if (out_x) *out_x = s_touch_lp_x.load(std::memory_order_relaxed);
+  if (out_y) *out_y = s_touch_lp_y.load(std::memory_order_relaxed);
+  return true;
+}
+
+bool SwitchInputSource::ConsumeTouchDragDelta(float* out_dx, float* out_dy, float* out_start_x, float* out_start_y)
+{
+  if (!s_touch_drag_pending.exchange(false, std::memory_order_acq_rel))
+    return false;
+  if (out_dx) *out_dx = s_touch_drag_dx.load(std::memory_order_relaxed);
+  if (out_dy) *out_dy = s_touch_drag_dy.load(std::memory_order_relaxed);
+  if (out_start_x) *out_start_x = s_touch_drag_sx.load(std::memory_order_relaxed);
+  if (out_start_y) *out_start_y = s_touch_drag_sy.load(std::memory_order_relaxed);
+  return true;
+}
+
+bool SwitchInputSource::IsTouchDragging()
+{
+  return s_touch_dragging_flag.load(std::memory_order_relaxed);
 }
 
 void SwitchInputSource::UpdateTouch()
@@ -266,19 +304,12 @@ void SwitchInputSource::UpdateTouch()
 
   if (!FullscreenUI::HasActiveWindow())
   {
-    if (m_touch_active || m_touch_pressed_ui || m_touch_park_frames > 0)
-    {
-      if (m_touch_pressed_ui)
-      {
-        ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
-        ImGuiManager::ProcessPointerButtonEvent(left_btn, 0.0f);
-      }
-      ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
-      m_touch_active = false;
-      m_touch_dragging = false;
-      m_touch_pressed_ui = false;
-      m_touch_park_frames = 0;
-    }
+    m_touch_gesture.Reset();
+    m_touch_active = false;
+    s_touch_dragging_flag.store(false, std::memory_order_relaxed);
+    s_touch_lp_pending.store(false, std::memory_order_relaxed);
+    s_touch_drag_pending.store(false, std::memory_order_relaxed);
+    ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
     return;
   }
 
@@ -288,7 +319,14 @@ void SwitchInputSource::UpdateTouch()
   const ImVec2 disp = ImGui::GetIO().DisplaySize;
   const float sx = disp.x > 0.0f ? (disp.x / 1280.0f) : 1.0f;
   const float sy = disp.y > 0.0f ? (disp.y / 720.0f) : 1.0f;
+  const double now = static_cast<double>(Common::Timer::GetCurrentValue()) /
+                     static_cast<double>(Common::Timer::ConvertSecondsToValue(1.0));
+  const float dt = (m_touch_last_time > 0.0) ? static_cast<float>(now - m_touch_last_time) : (1.0f / 60.0f);
+  m_touch_last_time = now;
 
+  bool finger_down = false;
+  u32 finger_id = m_touch_finger_id;
+  float tx = 0.0f, ty = 0.0f;
   if (state.count > 0)
   {
     const HidTouchState* chosen = &state.touches[0];
@@ -303,96 +341,60 @@ void SwitchInputSource::UpdateTouch()
         }
       }
     }
-
-    const float tx = static_cast<float>(chosen->x) * sx;
-    const float ty = static_cast<float>(chosen->y) * sy;
-
-    if (!m_touch_active)
-    {
-      m_touch_active = true;
-      m_touch_dragging = false;
-      m_touch_finger_id = chosen->finger_id;
-      m_touch_start_x = m_touch_last_x = tx;
-      m_touch_start_y = m_touch_last_y = ty;
-      m_touch_park_frames = 0;
-      ImGuiManager::UpdateMousePosition(tx, ty);
-      ImGuiManager::ProcessPointerButtonEvent(left_btn, 1.0f);
-      m_touch_pressed_ui = true;
-      return;
-    }
-
-    const float dx = tx - m_touch_last_x;
-    const float dy = ty - m_touch_last_y;
-    m_touch_last_x = tx;
-    m_touch_last_y = ty;
-
-    const float total_dx = tx - m_touch_start_x;
-    const float total_dy = ty - m_touch_start_y;
-    const float drag_thresh = 14.0f * sy;
-    const bool vertical_swipe = std::abs(total_dy) >= drag_thresh && std::abs(total_dy) >= std::abs(total_dx);
-    const bool shelf_swipe = !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) &&
-                             std::abs(total_dx) >= drag_thresh * 1.25f &&
-                             m_touch_start_y >= disp.y * (340.0f / 720.0f);
-
-    if (!m_touch_dragging && (vertical_swipe || shelf_swipe))
-    {
-      m_touch_dragging = true;
-      if (m_touch_pressed_ui)
-      {
-        // Release off-widget so swipe scrolling never triggers an unintended tap.
-        ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
-        ImGuiManager::ProcessPointerButtonEvent(left_btn, 0.0f);
-        m_touch_pressed_ui = false;
-      }
-    }
-
-    if (m_touch_dragging)
-    {
-      ImGuiManager::UpdateMousePosition(m_touch_start_x, m_touch_start_y);
-      if (std::abs(dy) > 0.25f)
-      {
-        InputBindingKey wy{};
-        wy.source_type = InputSourceType::Pointer;
-        wy.source_subtype = InputSubclass::PointerAxis;
-        wy.data = static_cast<u32>(InputPointerAxis::WheelY);
-        ImGuiManager::ProcessPointerAxisEvent(wy, dy / (36.0f * sy));
-      }
-      if (std::abs(dx) > 0.25f && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
-      {
-        InputBindingKey wx{};
-        wx.source_type = InputSourceType::Pointer;
-        wx.source_subtype = InputSubclass::PointerAxis;
-        wx.data = static_cast<u32>(InputPointerAxis::WheelX);
-        ImGuiManager::ProcessPointerAxisEvent(wx, dx / (36.0f * sx));
-      }
-    }
-    else
-    {
-      ImGuiManager::UpdateMousePosition(tx, ty);
-    }
+    finger_down = true;
+    finger_id = chosen->finger_id;
+    m_touch_finger_id = finger_id;
+    tx = static_cast<float>(chosen->x) * sx;
+    ty = static_cast<float>(chosen->y) * sy;
   }
-  else
+  m_touch_active = finger_down;
+
+  const auto out = m_touch_gesture.Update(finger_down, finger_id, tx, ty, sx, sy, now, dt);
+  s_touch_dragging_flag.store(out.is_dragging, std::memory_order_relaxed);
+
+  if (out.set_mouse_pos)
+    ImGuiManager::UpdateMousePosition(out.mouse_x, out.mouse_y);
+  if (out.emit_mouse_down)
+    ImGuiManager::ProcessPointerButtonEvent(left_btn, 1.0f);
+  if (out.emit_mouse_up)
+    ImGuiManager::ProcessPointerButtonEvent(left_btn, 0.0f);
+  if (out.park_mouse)
+    ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+
+  if (out.long_press_triggered)
   {
-    if (m_touch_active)
-    {
-      m_touch_active = false;
-      if (m_touch_pressed_ui)
-      {
-        if (!m_touch_dragging)
-          ImGuiManager::UpdateMousePosition(m_touch_last_x, m_touch_last_y);
-        else
-          ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
-        ImGuiManager::ProcessPointerButtonEvent(left_btn, 0.0f);
-        m_touch_pressed_ui = false;
-      }
-      m_touch_dragging = false;
-      m_touch_park_frames = 2;
-    }
-    else if (m_touch_park_frames > 0)
-    {
-      if (--m_touch_park_frames == 0)
-        ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
-    }
+    s_touch_lp_x.store(out.long_press_x, std::memory_order_relaxed);
+    s_touch_lp_y.store(out.long_press_y, std::memory_order_relaxed);
+    s_touch_lp_pending.store(true, std::memory_order_release);
+  }
+  if (out.is_dragging)
+  {
+    s_touch_drag_dx.store(out.drag_dx, std::memory_order_relaxed);
+    s_touch_drag_dy.store(out.drag_dy, std::memory_order_relaxed);
+    s_touch_drag_sx.store(out.drag_start_x, std::memory_order_relaxed);
+    s_touch_drag_sy.store(out.drag_start_y, std::memory_order_relaxed);
+    s_touch_drag_pending.store(true, std::memory_order_release);
+  }
+
+  if (std::abs(out.wheel_y) > 0.001f)
+  {
+    if (out.is_dragging)
+      ImGuiManager::UpdateMousePosition(out.drag_start_x, out.drag_start_y);
+    InputBindingKey wy{};
+    wy.source_type = InputSourceType::Pointer;
+    wy.source_subtype = InputSubclass::PointerAxis;
+    wy.data = static_cast<u32>(InputPointerAxis::WheelY);
+    ImGuiManager::ProcessPointerAxisEvent(wy, out.wheel_y);
+  }
+  if (std::abs(out.wheel_x) > 0.001f && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+  {
+    if (out.is_dragging)
+      ImGuiManager::UpdateMousePosition(out.drag_start_x, out.drag_start_y);
+    InputBindingKey wx{};
+    wx.source_type = InputSourceType::Pointer;
+    wx.source_subtype = InputSubclass::PointerAxis;
+    wx.data = static_cast<u32>(InputPointerAxis::WheelX);
+    ImGuiManager::ProcessPointerAxisEvent(wx, out.wheel_x);
   }
 }
 void SwitchInputSource::UpdateState(u32 player)
@@ -416,7 +418,6 @@ void SwitchInputSource::UpdateState(u32 player)
       FullscreenUI::HasActiveWindow())
   {
     ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
-    m_touch_park_frames = 0;
   }
   if(data.menu.Update(data.layout,sample,Common::Timer::GetCurrentValue()/static_cast<double>(Common::Timer::ConvertSecondsToValue(1.0)))) {
     ResetAll();
