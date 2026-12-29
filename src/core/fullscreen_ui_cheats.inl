@@ -777,11 +777,20 @@ void DrawNXCheatManagerModal()
     ImGui::PopStyleColor();
 
     ImGui::Separator();
-    ImGui::PushFont(g_medium_font);
-    ImGui::TextColored(UIDisabledColor,
-                       ICON_FA_EXCLAMATION_TRIANGLE "  Cheats may affect stability or saves.   |   "
-                       "D-Pad: Move   |   A: Toggle / Apply   |   B: Close");
-    ImGui::PopFont();
+    const float footer_y = ImGui::GetCursorScreenPos().y + LayoutScale(18.0f);
+    const ImU32 fg = ImGui::GetColorU32(UIPrimaryTextColor);
+    ImGui::GetWindowDrawList()->AddText(g_medium_font, LayoutScale(14.5f),
+                                        ImVec2(ImGui::GetCursorScreenPos().x, footer_y - LayoutScale(8.0f)),
+                                        ImGui::GetColorU32(UIDisabledColor),
+                                        ICON_FA_EXCLAMATION_TRIANGLE "  Cheats may affect stability or saves.");
+    const std::array<NXUIAssets::PromptItem, 3> ch_prompts = {{
+      {NXUIAssets::PromptIcon::DPad, "Move"},
+      {NXUIAssets::PromptIcon::A, "Toggle"},
+      {NXUIAssets::PromptIcon::B, "Close"},
+    }};
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const ImVec2 ws = ImGui::GetWindowSize();
+    NXUIAssets::DrawPromptBar(ch_prompts, wp.x + ws.x - LayoutScale(22.0f), footer_y, 14.5f, 22.0f, false, fg, fg);
   }
   ImGui::End();
   ImGui::PopStyleColor(3);

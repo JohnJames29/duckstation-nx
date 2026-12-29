@@ -138,7 +138,7 @@ float MeasurePromptItem(PromptIcon icon, const char* label, float font_size, flo
   ImFont* f = ImGuiFullscreen::g_medium_font ? ImGuiFullscreen::g_medium_font : ImGui::GetFont();
   const float fs = ImGuiFullscreen::LayoutScale(font_size);
   const float is = ImGuiFullscreen::LayoutScale(icon_size);
-  const float gap = ImGuiFullscreen::LayoutScale(5.5f);
+  const float gap = ImGuiFullscreen::LayoutScale(7.5f);
   const float tw = label && *label ? f->CalcTextSizeA(fs, FLT_MAX, 0.0f, label).x : 0.0f;
   return is + (tw > 0.0f ? gap + tw : 0.0f);
 }
@@ -148,7 +148,7 @@ void DrawPromptItem(ImDrawList* dl, PromptIcon icon, const char* label, ImVec2 p
 {
   const float fs = ImGuiFullscreen::LayoutScale(font_size);
   const float is = ImGuiFullscreen::LayoutScale(icon_size);
-  const float gap = ImGuiFullscreen::LayoutScale(5.5f);
+  const float gap = ImGuiFullscreen::LayoutScale(7.5f);
   ImFont* f = ImGuiFullscreen::g_medium_font ? ImGuiFullscreen::g_medium_font : ImGui::GetFont();
 
   const float iy = std::floor(pos.y - is * 0.5f + 0.5f);
@@ -174,9 +174,9 @@ int DrawPromptBar(std::span<const PromptItem> items, float right_x, float center
                   bool outline, ImU32 text_col, ImU32 icon_tint)
 {
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float gap = ImGuiFullscreen::LayoutScale(18.0f);
-  const float hit_pad_x = ImGuiFullscreen::LayoutScale(6.0f);
-  const float hit_h = ImGuiFullscreen::LayoutScale(icon_size + 12.0f);
+  const float gap = ImGuiFullscreen::LayoutScale(24.0f);
+  const float hit_pad_x = ImGuiFullscreen::LayoutScale(8.0f);
+  const float hit_h = ImGuiFullscreen::LayoutScale(icon_size + 14.0f);
   float total_w = 0.0f;
   for (size_t i = 0; i < items.size(); i++)
   {
@@ -219,9 +219,9 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
 {
 #ifdef __SWITCH__
   ImFont* f = ImGuiFullscreen::g_medium_font ? ImGuiFullscreen::g_medium_font : ImGui::GetFont();
-  const float num_px = ImGuiFullscreen::LayoutScale(13.5f);
-  const float max_h = ImGuiFullscreen::LayoutScale(28.0f);
-  const float gap = ImGuiFullscreen::LayoutScale(18.0f);
+  const float num_px = ImGuiFullscreen::LayoutScale(17.0f);
+  const float max_h = ImGuiFullscreen::LayoutScale(36.0f);
+  const float gap = ImGuiFullscreen::LayoutScale(22.0f);
   float x = left_x;
   int drawn = 0;
 
@@ -246,9 +246,9 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     {
       const float aspect = static_cast<float>(tex->GetWidth()) / static_cast<float>(tex->GetHeight());
       draw_w = max_h * aspect;
-      if (draw_w > ImGuiFullscreen::LayoutScale(54.0f))
+      if (draw_w > ImGuiFullscreen::LayoutScale(66.0f))
       {
-        draw_w = ImGuiFullscreen::LayoutScale(54.0f);
+        draw_w = ImGuiFullscreen::LayoutScale(66.0f);
         draw_h = draw_w / aspect;
       }
     }
@@ -328,8 +328,9 @@ void DrawTexturedDisc(ImDrawList* dl, GPUTexture* art_tex, ImVec2 center, float 
   if (is_selected)
   {
     const ImVec4 gv = ImGui::ColorConvertU32ToFloat4(glow_color);
-    dl->AddCircleFilled(center, r_out * 1.13f, ImGui::ColorConvertFloat4ToU32(ImVec4(gv.x, gv.y, gv.z, dark_theme ? 0.22f : 0.18f)), segs);
-    dl->AddCircle(center, r_out * 1.06f, glow_color, segs, ImGuiFullscreen::LayoutScale(2.6f));
+    dl->AddCircleFilled(center, r_out * 1.15f,
+                        ImGui::ColorConvertFloat4ToU32(ImVec4(gv.x, gv.y, gv.z, dark_theme ? 0.28f : 0.22f)), segs);
+    dl->AddCircle(center, r_out * 1.07f, glow_color, segs, ImGuiFullscreen::LayoutScale(3.2f));
   }
 
   // Textured annulus (real transparent center hole) via ImDrawList primitives

@@ -6,12 +6,57 @@
 #include <span>
 
 namespace NXDashboardNavigation {
+
 inline void FocusItem()
 {
   auto* window = ImGui::GetCurrentWindow();
   ImGui::FocusWindow(window);
   ImGui::SetFocusID(ImGui::GetItemID(), window);
   ImGui::NavMoveRequestCancel();
+}
+
+// Tracks active modal/popup state and keeps background input locked for 1 extra frame
+// after dismissal so closing A/B presses never leak through to the underlying menu.
+struct ModalGuard
+{
+  int last_active_frame = -100;
+  bool was_active = false;
+
+  bool Update(bool modal_active, int frame, bool& just_closed)
+  {
+    just_closed = (was_active && !modal_active);
+    if (modal_active)
+      last_active_frame = frame;
+    was_active = modal_active;
+    return modal_active || (frame <= last_active_frame + 1);
+  }
+};
+
+// Main top navigation bar switches exclusively on L/R (or direct touch), never D-pad.
+inline int StepTopTabLR(int current_tab, int count, bool l_pressed, bool r_pressed, bool blocked)
+{
+  if (blocked || count <= 0)
+    return current_tab;
+  if (l_pressed && !r_pressed)
+    return (current_tab + count - 1) % count;
+  if (r_pressed && !l_pressed)
+    return (current_tab + 1) % count;
+  return current_tab;
+}
+
+// Places a contextual panel directly beside an anchor disc/control, flipping left/right
+// and clamping within screen boundaries so it never clips off-screen or covers the header.
+inline ImVec2 PlaceContextualPanel(ImVec2 anchor_center, float anchor_r, float panel_w, float panel_h,
+                                   float min_x, float max_x, float min_y, float max_y)
+{
+  constexpr float kGap = 18.0f;
+  float px = anchor_center.x + anchor_r + kGap;
+  if (px + panel_w > max_x)
+    px = anchor_center.x - anchor_r - kGap - panel_w;
+  px = std::clamp(px, min_x, std::max(min_x, max_x - panel_w));
+  float py = anchor_center.y - panel_h * 0.45f;
+  py = std::clamp(py, min_y, std::max(min_y, max_y - panel_h));
+  return ImVec2(px, py);
 }
 
 // Absolute positioning puts the Settings sidebar inside ImGui's vertical
@@ -42,4 +87,5 @@ inline int SettingsTarget(std::span<const ImGuiID> tiles, bool& focus_sidebar)
   }
   return -1;
 }
-}
+
+} // namespace NXDashboardNavigation

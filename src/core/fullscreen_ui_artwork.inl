@@ -652,10 +652,20 @@ void DrawNXArtworkModals()
       }
       ImGui::EndGroup();
 
-      ImGui::SetCursorPosY(sz.y - LayoutScale(50.0f));
+      ImGui::SetCursorPosY(sz.y - LayoutScale(52.0f));
       ImGui::Separator();
-      ImGui::TextColored(UIDisabledColor,
-                         "D-Pad / Drag: Pan   |   L/R: Zoom   |   X: Fill / Fit   |   Y: Reset   |   A: Save   |   B: Cancel");
+      const float fy = ImGui::GetCursorScreenPos().y + LayoutScale(19.0f);
+      const ImU32 pfg = ImGui::GetColorU32(UIPrimaryTextColor);
+      const std::array<NXUIAssets::PromptItem, 7> adj_prompts = {{
+        {NXUIAssets::PromptIcon::DPad, "Pan"},
+        {NXUIAssets::PromptIcon::L, "Out"},
+        {NXUIAssets::PromptIcon::R, "In"},
+        {NXUIAssets::PromptIcon::X, "Fit/Fill"},
+        {NXUIAssets::PromptIcon::Y, "Reset"},
+        {NXUIAssets::PromptIcon::A, "Save"},
+        {NXUIAssets::PromptIcon::B, "Cancel"},
+      }};
+      NXUIAssets::DrawPromptBar(adj_prompts, pos.x + sz.x - LayoutScale(24.0f), fy, 14.5f, 22.0f, false, pfg, pfg);
     }
     ImGui::End();
     ImGui::PopStyleColor(3);

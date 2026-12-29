@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Redesigned Switch dashboard shell & views.
-// Centered floating rounded top pill nav, full-screen ambient rotating PS symbols,
-// circular PS1 disc Library/Home/Recents with spin-to-launch, compact contextual options
-// panel beside selected disc, realistic Switch controllers, and Kenney Switch prompts.
+// Polished Switch dashboard shell & views (from checkpoint 52b2250):
+//   - L/R-only (or touch) enlarged floating rounded Top Pill Nav (D-pad never enters it)
+//   - Unified ModalGuard exclusive input lockout & exact focus restoration
+//   - Genuine continuous upward-drifting lava-lamp PlayStation symbol background
+//   - Circular PS1 disc Library/Home/Recents with spin-to-launch & strong selection ring
+//   - Compact contextual Game Options panel anchored beside selected disc (auto-flipping)
+//   - Anchored + Menu popup above bottom-right prompt
+//   - Enlarged typography, realistic Switch controllers, and official Kenney Switch prompts
 namespace FullscreenUI {
 namespace {
 
-// Exact order from approved hand-drawn sketches: Home, Library, Recents, Achievements, Settings
 enum class DashboardPage { Home, Library, Recents, Achievements, Settings };
 DashboardPage s_dashboard_page = DashboardPage::Home;
 constexpr const char* page_names[] = {"Home", "Library", "Recents", "Achievements", "Settings"};
@@ -21,9 +24,9 @@ std::vector<std::string> s_favorites, s_collection_paths;
 std::vector<const GameList::Entry*> s_visible, s_recent, s_starred;
 u64 s_index_revision = ~u64(0);
 
+// Top Pill Nav is controlled strictly via L/R shoulder buttons or direct touch — never D-pad.
 enum class FocusZone
 {
-  TopNav,
   HomeHero,
   HomeRecent,
   HomeFavorites,
@@ -36,6 +39,8 @@ enum class FocusZone
 };
 FocusZone s_focus_zone = FocusZone::HomeHero;
 bool s_apply_zone_focus = true, s_scroll_to_zone_item = false, s_nav_consumed = false;
+NXDashboardNavigation::ModalGuard s_modal_guard;
+bool s_modal_blocked = false;
 int s_filter = 0, s_previous_controller_count = -1;
 bool s_index_dirty = true, s_dashboard_initialized = false;
 int s_home_hero_idx = 0, s_home_recent_idx = 0, s_home_fav_idx = 0;
@@ -58,7 +63,7 @@ struct DiscContextState
   bool open = false;
   int open_frame = 0;
   std::string path;
-  ImVec2 disc_center{}; // in 1280x720 virtual space
+  ImVec2 disc_center{}; // virtual 1280x720
   float disc_radius = 68.0f;
   int focus_idx = 0;
   float open_t = 0.0f;
@@ -66,7 +71,6 @@ struct DiscContextState
 };
 DiscContextState s_ctx;
 
-// Disc artwork override cache (EmuFolders::Covers/discs/<title or serial>.{png,jpg,jpeg,webp})
 std::unordered_map<std::string, std::string> s_disc_art_paths;
 std::string s_featured_path, s_featured_serial;
 std::unique_ptr<GPUTexture> s_featured_texture;
@@ -105,12 +109,14 @@ std::string CleanDisplayTitle(const std::string& raw)
 
 bool ModalActive()
 {
-  return AreAnyDialogsOpen() || ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) || s_save_state_selector_open;
+  return AreAnyDialogsOpen() || ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) || s_save_state_selector_open ||
+         s_about_window_open || (s_input_binding_type != InputBindingInfo::Type::Unknown) ||
+         IsNXCheatManagerOpen() || IsNXArtworkOrForwarderModalOpen();
 }
 
 bool AnyOverlayActive()
 {
-  return ModalActive() || s_ctx.open || !s_launching_path.empty();
+  return s_modal_blocked || s_ctx.open || !s_launching_path.empty();
 }
 
 bool NavUp()
@@ -245,7 +251,15 @@ GPUTexture* GetDiscTexture(const GameList::Entry* e)
   return GetGameListCover(e);
 }
 
-void DashboardPageTo(DashboardPage page, bool enter_content = false)
+void FocusDefaultZoneForPage(DashboardPage page)
+{
+  if (page == DashboardPage::Home) EnterZone(FocusZone::HomeHero);
+  else if (page == DashboardPage::Settings) EnterZone(FocusZone::SettingsCats);
+  else if (page == DashboardPage::Achievements) EnterZone(FocusZone::TrophyList, true);
+  else EnterZone(FocusZone::LibGrid, true);
+}
+
+void DashboardPageTo(DashboardPage page)
 {
   CloseDiscContextMenu(false);
   if (s_dashboard_page == DashboardPage::Settings && page != DashboardPage::Settings)
@@ -266,34 +280,19 @@ void DashboardPageTo(DashboardPage page, bool enter_content = false)
     auto lock = Host::GetSettingsLock();
     PopulateGameListDirectoryCache(Host::Internal::GetBaseSettingsLayer());
   }
-  if (!enter_content)
-    EnterZone(FocusZone::TopNav);
-  else if (page == DashboardPage::Home)
-    EnterZone(FocusZone::HomeHero);
-  else if (page == DashboardPage::Settings)
-    EnterZone(FocusZone::SettingsCats);
-  else if (page == DashboardPage::Achievements)
-    EnterZone(FocusZone::TrophyList, true);
-  else
-    EnterZone(FocusZone::LibGrid, true);
-}
-
-void SelectDashboardPageKeepTopNav(DashboardPage page)
-{
-  if (s_dashboard_page == page)
-    return;
-  DashboardPageTo(page, false);
+  FocusDefaultZoneForPage(page);
 }
 
 void OpenLibrarySetup()
 {
-  DashboardPageTo(DashboardPage::Settings, true);
+  DashboardPageTo(DashboardPage::Settings);
   s_settings_category = 5; // Manage Games
 }
 
 void ManageCollections(const GameList::Entry* entry);
 std::string Metadata(const GameList::Entry& e);
 
+// Contextual "+ Menu" anchored right above the bottom-right "+ Menu" prompt (never a giant centered popup).
 void OpenDashboardOptions()
 {
   ImGuiFullscreen::ChoiceDialogOptions options = {
@@ -310,7 +309,8 @@ void OpenDashboardOptions()
     options.emplace_back("Collections...", false);
     options.emplace_back("Game information", false);
   }
-  OpenChoiceDialog("Options", false, std::move(options), [path](s32 i, const std::string&, bool) {
+  OpenAnchoredChoiceDialog("Menu", ImRect(LayoutScale(930, 646), LayoutScale(1248, 654)), false, std::move(options),
+                           [path](s32 i, const std::string&, bool) {
     CloseChoiceDialog();
     switch (i) {
       case 0: s_current_main_window = MainWindowType::StartGame; QueueResetFocus(); break;
@@ -322,21 +322,30 @@ void OpenDashboardOptions()
       case 6:
       case 7:
       case 8: {
-        const auto lock = GameList::GetLock();
-        if (const auto* entry = GameList::GetEntryForPath(path.c_str()))
+        GameList::Entry e_copy;
+        bool ok = false;
         {
-          if (i == 6) HandleGameListOptions(entry);
-          else if (i == 7) ManageCollections(entry);
+          const auto lock = GameList::GetLock();
+          if (const auto* entry = GameList::GetEntryForPath(path.c_str()))
+          {
+            e_copy = *entry;
+            ok = true;
+          }
+        }
+        if (ok)
+        {
+          if (i == 6) HandleGameListOptions(&e_copy);
+          else if (i == 7) ManageCollections(&e_copy);
           else
           {
-            std::string info = Metadata(*entry);
-            if (!entry->serial.empty()) info += "\n" + entry->serial;
-            if (const auto* game = GameDatabase::GetEntryForSerial(entry->serial); game && game->max_players)
+            std::string info = Metadata(e_copy);
+            if (!e_copy.serial.empty()) info += "\n" + e_copy.serial;
+            if (const auto* game = GameDatabase::GetEntryForSerial(e_copy.serial); game && game->max_players)
               info += fmt::format("\nPlayers: {}-{}", std::max<unsigned>(1, game->min_players), game->max_players);
-            if (!entry->disc_set_name.empty() && entry->disc_set_index >= 0)
-              info += fmt::format("\n{} | Disc {}", entry->disc_set_name, entry->disc_set_index + 1);
-            info += "\n" + entry->path;
-            ImGuiFullscreen::OpenInfoMessageDialog(entry->title, std::move(info));
+            if (!e_copy.disc_set_name.empty() && e_copy.disc_set_index >= 0)
+              info += fmt::format("\n{} | Disc {}", e_copy.disc_set_name, e_copy.disc_set_index + 1);
+            info += "\n" + e_copy.path;
+            ImGuiFullscreen::OpenInfoMessageDialog(CleanDisplayTitle(e_copy.title), std::move(info));
           }
         }
         break;
@@ -415,10 +424,9 @@ void UpdateDashboardIndex()
   if (found == entries.end()) s_selected_path = entries.empty() ? std::string() : entries.front()->path;
 }
 
-// Virtual 1280 x 720 coordinate helpers
 ImFont* SwitchFontForSize(float size)
 {
-  return (size <= 19.5f && g_medium_font) ? g_medium_font : g_large_font;
+  return (size <= 20.5f && g_medium_font) ? g_medium_font : g_large_font;
 }
 ImVec2 Point(float x, float y) { return LayoutScale(x, y); }
 ImVec2 SnapPoint(float x, float y)
@@ -443,21 +451,18 @@ void CenteredLabelScreen(ImDrawList* dl, float cx_px, float y_px, float max_w_px
 {
   ImFont* const font = SwitchFontForSize(font_size_virt);
   const float px = LayoutScale(font_size_virt);
-  const float wrap_w = (max_lines > 1) ? max_w_px : 0.0f;
   const float max_h = px * (max_lines == 1 ? 1.38f : 2.38f);
-  const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, wrap_w, text);
-  const float line_w = std::min(ts.x, max_w_px);
-  const float tx = std::floor(cx_px - line_w * 0.5f + 0.5f);
   const float ty = std::floor(y_px + 0.5f);
   dl->PushClipRect(ImVec2(std::floor(cx_px - max_w_px * 0.5f - 2.0f), ty - 2.0f),
                    ImVec2(std::floor(cx_px + max_w_px * 0.5f + 2.0f), ty + max_h), true);
   if (max_lines <= 1)
   {
+    const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, 0.0f, text);
+    const float tx = std::floor(cx_px - std::min(ts.x, max_w_px) * 0.5f + 0.5f);
     dl->AddText(font, px, ImVec2(tx, ty), Ink(color), text);
   }
   else
   {
-    // Draw up to 2 centered lines cleanly without clipping mid-word on shelf/grid titles
     const char* s = text;
     const char* end = text + std::strlen(text);
     const char* wrap_pt = font->CalcWordWrapPositionA(px / font->FontSize, s, end, max_w_px);
@@ -495,7 +500,7 @@ void CenteredLabelScreen(ImDrawList* dl, float cx_px, float y_px, float max_w_px
   dl->PopClipRect();
 }
 
-void Panel(float x, float y, float w, float h, float r = 16.0f, bool shadow = false)
+void Panel(float x, float y, float w, float h, float r = 18.0f, bool shadow = false)
 {
   auto* dl = ImGui::GetWindowDrawList();
   const ImVec2 a = Point(x, y);
@@ -503,7 +508,7 @@ void Panel(float x, float y, float w, float h, float r = 16.0f, bool shadow = fa
   const float rad = LayoutScale(r);
   if (shadow)
     dl->AddRectFilled(a + LayoutScale(0, 6), b + LayoutScale(0, 6),
-                      IM_COL32(0, 0, 0, s_theme == NXTheme::Dark ? 88 : 26), rad);
+                      IM_COL32(0, 0, 0, s_theme == NXTheme::Dark ? 92 : 28), rad);
   dl->AddRectFilled(a, b, Ink(UIPrimaryColor), rad);
   dl->AddRect(a, b, Ink(UIPrimaryLineColor), rad, 0, LayoutScale(1.0f));
 }
@@ -520,7 +525,7 @@ void DrawActivePill(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, bool foc
 }
 
 bool Control(const char* id, const char* text, float x, float y, float w, float h, bool primary = false,
-             bool enabled = true, bool centered = false, float font_size = 15.5f, float rounding = 10.0f,
+             bool enabled = true, bool centered = false, float font_size = 17.0f, float rounding = 10.0f,
              bool focus_this = false)
 {
   const ImVec2 a = Point(x, y);
@@ -553,7 +558,7 @@ bool Control(const char* id, const char* text, float x, float y, float w, float 
     const ImVec4 fill = enabled ? ((focused || hovered) ? UIPrimaryLightColor : UISecondaryColor) : UIPrimaryDarkColor;
     dl->AddRectFilled(a, b, Ink(fill), LayoutScale(rounding));
     dl->AddRect(a, b, Ink((focused || hovered) ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(rounding), 0,
-                LayoutScale((focused || hovered) ? 1.8f : 1.0f));
+                LayoutScale((focused || hovered) ? 2.0f : 1.0f));
   }
 
   const ImVec4 text_col = enabled
@@ -574,7 +579,7 @@ bool Control(const char* id, const char* text, float x, float y, float w, float 
   }
   else
   {
-    Label(x + 13, y + (h - font_size) * 0.5f, w - 22, font_size, text, text_col);
+    Label(x + 14, y + (h - font_size) * 0.5f - 0.5f, w - 24, font_size, text, text_col);
   }
   return clicked;
 }
@@ -584,16 +589,17 @@ void Stripes(ImDrawList* dl, float x, float top, float h)
   ImGuiFullscreen::DrawAnniversaryStripes(dl, Point(x, top), LayoutScale(h));
 }
 
-// Full-screen barely visible ambient floating & rotating PlayStation symbols (sketch #2).
+// Genuine continuous upward-drifting lava-lamp PlayStation symbol field.
+// Every symbol drifts smoothly upward from bottom to top at its own speed, path,
+// rotation rate, size, and opacity — fading in and out seamlessly.
 void DrawFullScreenAmbientSymbols()
 {
   auto* dl = ImGui::GetWindowDrawList();
   const bool dark = s_theme == NXTheme::Dark;
   if (dark)
   {
-    // Subtle deep OLED indigo wash
-    const ImU32 glow_tr = IM_COL32(36, 78, 178, 22);
-    const ImU32 glow_bl = IM_COL32(30, 62, 152, 20);
+    const ImU32 glow_tr = IM_COL32(36, 78, 178, 24);
+    const ImU32 glow_bl = IM_COL32(30, 62, 152, 22);
     const ImU32 zero = IM_COL32(10, 13, 20, 0);
     dl->AddRectFilledMultiColor(Point(580, 0), Point(1280, 420), zero, glow_tr, zero, zero);
     dl->AddRectFilledMultiColor(Point(0, 320), Point(600, 720), zero, zero, zero, glow_bl);
@@ -605,55 +611,50 @@ void DrawFullScreenAmbientSymbols()
     dl->AddRectFilledMultiColor(Point(580, 0), Point(1280, 420), zero, glow, zero, zero);
   }
 
-  struct SymbolSpec { float bx, by, r, period, phase, rot_spd, sway_x, sway_y, alpha; int shape; };
-  static constexpr SymbolSpec kField[22] = {
-    { 72, 110, 18, 22.0f, 0.05f,  0.11f, 16, 18, 0.068f, 2},
-    {185, 220, 23, 27.0f, 0.32f, -0.08f, 20, 15, 0.055f, 1},
-    {112, 395, 21, 19.5f, 0.64f,  0.14f, 14, 22, 0.072f, 0},
-    {228, 535, 19, 25.0f, 0.18f, -0.10f, 18, 16, 0.058f, 1},
-    { 88, 610, 22, 31.0f, 0.77f,  0.09f, 16, 14, 0.062f, 2},
-    {340, 155, 24, 28.0f, 0.44f,  0.07f, 22, 18, 0.048f, 3},
-    {365, 360, 17, 23.0f, 0.88f, -0.13f, 15, 20, 0.060f, 0},
-    {318, 612, 20, 26.5f, 0.25f,  0.10f, 18, 16, 0.054f, 3},
-    {515, 210, 22, 29.0f, 0.53f, -0.09f, 16, 20, 0.046f, 0},
-    {565, 445, 25, 33.0f, 0.12f,  0.06f, 20, 16, 0.044f, 1},
-    {495, 590, 18, 21.0f, 0.71f,  0.12f, 14, 18, 0.052f, 2},
-    {710, 185, 20, 24.5f, 0.37f, -0.11f, 18, 16, 0.048f, 1},
-    {745, 365, 22, 27.5f, 0.81f,  0.08f, 16, 22, 0.046f, 3},
-    {695, 540, 19, 22.5f, 0.48f, -0.12f, 15, 16, 0.052f, 0},
-    {890, 140, 18, 26.0f, 0.09f,  0.13f, 20, 14, 0.064f, 2},
-    {935, 320, 24, 30.5f, 0.59f, -0.07f, 18, 18, 0.052f, 0},
-    {880, 505, 21, 24.0f, 0.29f,  0.11f, 16, 20, 0.058f, 3},
-    {1085, 125, 22, 28.5f, 0.67f, -0.09f, 18, 16, 0.066f, 0},
-    {1165, 265, 20, 21.5f, 0.22f,  0.14f, 14, 18, 0.060f, 1},
-    {1045, 425, 23, 29.5f, 0.84f, -0.08f, 16, 20, 0.056f, 2},
-    {1188, 520, 19, 25.5f, 0.41f,  0.12f, 14, 15, 0.064f, 3},
-    {1125, 615, 21, 23.5f, 0.74f, -0.10f, 16, 14, 0.054f, 1},
+  struct SymbolSpec { float bx, r, period, phase, sway_amp, sway_freq, rot_spd, peak_alpha; int shape; };
+  static constexpr SymbolSpec kLava[20] = {
+    {  62, 22, 12.8f, 0.04f, 28, 1.15f,  0.24f, 0.135f, 2},
+    { 138, 27, 16.4f, 0.41f, 36, 0.85f, -0.18f, 0.115f, 1},
+    { 218, 19, 11.2f, 0.78f, 22, 1.35f,  0.34f, 0.140f, 0},
+    { 302, 25, 18.2f, 0.22f, 40, 0.92f, -0.22f, 0.105f, 3},
+    { 388, 20, 13.5f, 0.63f, 26, 1.25f,  0.29f, 0.125f, 1},
+    { 468, 29, 19.4f, 0.11f, 34, 0.78f, -0.16f, 0.095f, 2},
+    { 548, 21, 12.1f, 0.52f, 30, 1.18f,  0.32f, 0.118f, 0},
+    { 626, 24, 15.6f, 0.87f, 24, 1.04f, -0.26f, 0.102f, 3},
+    { 704, 18, 10.9f, 0.31f, 32, 1.42f,  0.38f, 0.128f, 1},
+    { 782, 26, 17.8f, 0.69f, 38, 0.88f, -0.20f, 0.108f, 0},
+    { 858, 22, 13.9f, 0.15f, 26, 1.22f,  0.27f, 0.122f, 2},
+    { 936, 28, 18.6f, 0.56f, 36, 0.82f, -0.19f, 0.100f, 3},
+    {1012, 20, 11.7f, 0.91f, 24, 1.31f,  0.35f, 0.132f, 1},
+    {1088, 25, 16.2f, 0.37f, 34, 0.95f, -0.25f, 0.118f, 0},
+    {1162, 23, 14.3f, 0.74f, 28, 1.12f,  0.31f, 0.126f, 2},
+    {1224, 19, 12.4f, 0.08f, 22, 1.28f, -0.36f, 0.138f, 3},
+    { 176, 30, 19.2f, 0.66f, 44, 0.76f,  0.17f, 0.095f, 3},
+    { 508, 23, 14.8f, 0.27f, 30, 1.08f, -0.28f, 0.110f, 1},
+    { 894, 24, 15.1f, 0.83f, 32, 0.98f,  0.23f, 0.112f, 2},
+    {1122, 27, 17.1f, 0.49f, 38, 0.86f, -0.21f, 0.104f, 0},
   };
 
   const float t_now = static_cast<float>(ImGui::GetTime());
   const bool animate = s_animate_symbols && !s_reduce_animations;
-  for (int i = 0; i < 22; i++)
+  for (int i = 0; i < 20; i++)
   {
-    const auto& s = kField[i];
-    float px = s.bx;
-    float py = s.by;
-    float ang = i * 0.45f;
-    float a = s.alpha * (dark ? 0.92f : 1.05f);
-    if (animate)
-    {
-      const float phase = t_now / s.period + s.phase;
-      const float u = std::fmod(phase, 1.0f);
-      px += s.sway_x * std::sin(phase * 6.2831853f + i * 0.7f);
-      py += s.sway_y * std::cos(phase * 4.7123890f + i * 1.1f);
-      ang += t_now * s.rot_spd;
-      // Gentle breathing fade without ever becoming distracting
-      a *= 0.45f + 0.55f * (0.5f + 0.5f * std::sin(u * 6.2831853f));
-    }
+    const auto& s = kLava[i];
+    const float u = animate ? std::fmod(t_now / s.period + s.phase, 1.0f) : s.phase;
+    const float py = 760.0f - u * 810.0f; // continuous bottom -> top drift
+    const float px = s.bx + s.sway_amp * std::sin(u * 6.2831853f * s.sway_freq + i * 1.17f) +
+                     (animate ? 6.0f * std::cos(t_now * 0.31f + i * 0.8f) : 0.0f);
+    const float ang = i * 0.55f + (animate ? t_now * s.rot_spd : 0.0f);
+    // Smooth natural fade-in at bottom and fade-out at top
+    const float env = std::pow(std::max(0.0f, std::sin(u * 3.14159265f)), 1.25f);
+    const float a = s.peak_alpha * (dark ? 0.96f : 1.10f) * env;
+    if (a < 0.005f)
+      continue;
     ImVec4 col = UIBackgroundTextColor;
     col.w = a;
-    NXUIAssets::DrawRotatedSymbol(dl, s.shape, Point(px, py), LayoutScale(s.r), ang, Ink(col),
-                                  std::max(1.2f, LayoutScale(2.1f)));
+    const float rad = s.r * (0.90f + 0.10f * std::sin(u * 6.2831853f + i));
+    NXUIAssets::DrawRotatedSymbol(dl, s.shape, Point(px, py), LayoutScale(rad), ang, Ink(col),
+                                  std::max(1.4f, LayoutScale(2.3f)));
   }
 
   if (s_theme == NXTheme::Anniversary)
@@ -661,13 +662,13 @@ void DrawFullScreenAmbientSymbols()
     Stripes(dl, 1174, 0, 56);
     ImVec4 wm = UIDisabledColor;
     wm.w = 0.24f;
-    Label(1042, 608, 42, 34, ICON_PF_PLAYSTATION, wm);
-    Label(1086, 606, 56, 35, "30", wm);
-    Label(1126, 624, 24, 15, "th", wm);
+    Label(1038, 600, 42, 34, ICON_PF_PLAYSTATION, wm);
+    Label(1082, 598, 56, 35, "30", wm);
+    Label(1122, 616, 24, 15, "th", wm);
   }
 }
 
-// Centered, stationary floating rounded Top Pill Nav (sketches #1, #2, #3).
+// Enlarged centered floating rounded Top Pill Nav — controlled ONLY by L/R or direct touch.
 void DrawTopNavBar()
 {
   auto* dl = ImGui::GetWindowDrawList();
@@ -675,98 +676,67 @@ void DrawTopNavBar()
   const bool anniversary = s_theme == NXTheme::Anniversary;
   const int active_page = static_cast<int>(s_dashboard_page);
 
-  // Subtle corner wordmark (minimalist — never crowds the floating pill)
-  dl->AddImage(s_app_icon_texture.get(), Point(28, 22), Point(58, 52));
-  Label(66, 26, 175, 19.0f, "DuckStation-NX", UIBackgroundTextColor);
+  // Corner brand mark (enlarged for handheld & TV legibility)
+  dl->AddImage(s_app_icon_texture.get(), Point(26, 20), Point(62, 56));
+  Label(72, 26, 200, 21.5f, "DuckStation-NX", UIBackgroundTextColor);
 
-  // L / R global page switching when no modal or contextual tab is active
+  // L / R global switching (exclusively shoulder buttons or touch taps)
   if (!AnyOverlayActive())
   {
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false))
+    const int next_page = NXDashboardNavigation::StepTopTabLR(
+      active_page, 5, ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false),
+      ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false), AnyOverlayActive());
+    if (next_page != active_page)
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      DashboardPageTo(static_cast<DashboardPage>((active_page + 4) % 5), false);
-    }
-    else if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false))
-    {
-      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      DashboardPageTo(static_cast<DashboardPage>((active_page + 1) % 5), false);
+      DashboardPageTo(static_cast<DashboardPage>(next_page));
     }
   }
 
-  // TopNav keyboard / gamepad navigation
-  if (s_focus_zone == FocusZone::TopNav && !AnyOverlayActive())
-  {
-    int target = active_page;
-    if (NavLeft())
-      target = (active_page + 4) % 5;
-    else if (NavRight())
-      target = (active_page + 1) % 5;
-    if (target != active_page)
-      SelectDashboardPageKeepTopNav(static_cast<DashboardPage>(target));
-    else if (NavDown() || (!AnyOverlayActive() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
-                                                    ImGui::IsKeyPressed(ImGuiKey_Enter, false))))
-    {
-      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
-      if (s_dashboard_page == DashboardPage::Home)
-        EnterZone(FocusZone::HomeHero);
-      else if (s_dashboard_page == DashboardPage::Settings)
-        EnterZone(FocusZone::SettingsCats);
-      else if (s_dashboard_page == DashboardPage::Achievements)
-        EnterZone(FocusZone::TrophyList, true);
-      else
-        EnterZone(FocusZone::LibGrid, true);
-    }
-  }
-
-  // Pill dimensions centered on 1280px canvas
-  constexpr float kPillX = 430.0f;
-  constexpr float kPillW = 420.0f;
-  constexpr float kPillY = 14.0f;
-  constexpr float kPillH = 50.0f;
-  constexpr float kSlotW = 76.0f;
+  constexpr float kPillX = 394.0f;
+  constexpr float kPillW = 492.0f;
+  constexpr float kPillY = 10.0f;
+  constexpr float kPillH = 58.0f;
+  constexpr float kSlotW = 90.0f;
   constexpr float kStartX = kPillX + (kPillW - kSlotW * 5.0f) * 0.5f;
 
   const ImVec2 pa = Point(kPillX, kPillY);
   const ImVec2 pb = Point(kPillX + kPillW, kPillY + kPillH);
   const float rad = LayoutScale(kPillH * 0.5f);
 
-  // Soft floating shadow + frosted surface + hairline border
   dl->AddRectFilled(pa + LayoutScale(0, 6), pb + LayoutScale(0, 6),
-                    IM_COL32(0, 0, 0, dark ? 115 : 34), rad);
-  dl->AddRectFilled(pa, pb, dark ? IM_COL32(20, 26, 38, 232) : Ink(UIPrimaryColor), rad);
-  dl->AddRect(pa, pb,
-              s_focus_zone == FocusZone::TopNav ? Ink(UITextHighlightColor) : Ink(UIPrimaryLineColor),
-              rad, 0, LayoutScale(s_focus_zone == FocusZone::TopNav ? 1.8f : 1.1f));
+                    IM_COL32(0, 0, 0, dark ? 120 : 34), rad);
+  dl->AddRectFilled(pa, pb, dark ? IM_COL32(20, 26, 38, 236) : Ink(UIPrimaryColor), rad);
+  dl->AddRect(pa, pb, Ink(UIPrimaryLineColor), rad, 0, LayoutScale(1.2f));
 
-  // Kenney L / R shoulder prompt icons flanking the pill (touch-interactive too)
-  const ImU32 lr_tint = Ink(ImGuiFullscreen::ModAlpha(UIBackgroundTextColor, 0.80f));
+  // Enlarged Kenney L / R shoulder prompt icons flanking the pill (touch-interactive)
+  const ImU32 lr_tint = Ink(ImGuiFullscreen::ModAlpha(UIBackgroundTextColor, 0.88f));
   if (GPUTexture* l_tex = NXUIAssets::GetPromptTexture(NXUIAssets::PromptIcon::L, false))
   {
-    const ImVec2 lp0 = Point(kPillX - 38.0f, kPillY + 13.0f);
-    const ImVec2 lp1 = Point(kPillX - 14.0f, kPillY + 37.0f);
+    const ImVec2 lp0 = Point(kPillX - 46.0f, kPillY + 14.0f);
+    const ImVec2 lp1 = Point(kPillX - 16.0f, kPillY + 44.0f);
     dl->AddImage(l_tex, lp0, lp1, {0, 0}, {1, 1}, lr_tint);
-    ImGui::SetCursorScreenPos(Point(kPillX - 44.0f, kPillY + 6.0f));
-    if (ImGui::InvisibleButton("##nav_l", Point(34.0f, 38.0f)) && !AnyOverlayActive())
+    ImGui::SetCursorScreenPos(Point(kPillX - 52.0f, kPillY + 6.0f));
+    if (ImGui::InvisibleButton("##nav_l", Point(42.0f, 46.0f)) && !AnyOverlayActive())
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      DashboardPageTo(static_cast<DashboardPage>((active_page + 4) % 5), false);
+      DashboardPageTo(static_cast<DashboardPage>((active_page + 4) % 5));
     }
   }
   if (GPUTexture* r_tex = NXUIAssets::GetPromptTexture(NXUIAssets::PromptIcon::R, false))
   {
-    const ImVec2 rp0 = Point(kPillX + kPillW + 14.0f, kPillY + 13.0f);
-    const ImVec2 rp1 = Point(kPillX + kPillW + 38.0f, kPillY + 37.0f);
+    const ImVec2 rp0 = Point(kPillX + kPillW + 16.0f, kPillY + 14.0f);
+    const ImVec2 rp1 = Point(kPillX + kPillW + 46.0f, kPillY + 44.0f);
     dl->AddImage(r_tex, rp0, rp1, {0, 0}, {1, 1}, lr_tint);
     ImGui::SetCursorScreenPos(Point(kPillX + kPillW + 10.0f, kPillY + 6.0f));
-    if (ImGui::InvisibleButton("##nav_r", Point(34.0f, 38.0f)) && !AnyOverlayActive())
+    if (ImGui::InvisibleButton("##nav_r", Point(42.0f, 46.0f)) && !AnyOverlayActive())
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      DashboardPageTo(static_cast<DashboardPage>((active_page + 1) % 5), false);
+      DashboardPageTo(static_cast<DashboardPage>((active_page + 1) % 5));
     }
   }
 
-  // Gliding active highlight capsule
+  // Bold gliding active capsule highlight
   const float target_x = kStartX + active_page * kSlotW + 6.0f;
   if (s_top_pill_x < 0.0f || s_reduce_animations)
     s_top_pill_x = target_x;
@@ -781,22 +751,17 @@ void DrawTopNavBar()
     dl->AddRectFilled(ha, hb, Ink(UIPrimaryLightColor), hrad);
     const float sw = (hb.x - ha.x - LayoutScale(20.0f)) * 0.25f;
     for (int j = 0; j < 4; j++)
-      dl->AddRectFilled(ImVec2(ha.x + LayoutScale(10.0f) + j * sw, hb.y - LayoutScale(3.5f)),
+      dl->AddRectFilled(ImVec2(ha.x + LayoutScale(10.0f) + j * sw, hb.y - LayoutScale(4.5f)),
                         ImVec2(ha.x + LayoutScale(10.0f) + (j + 1) * sw, hb.y - LayoutScale(1.0f)),
                         ImGuiFullscreen::AnniversaryColors[j]);
   }
   else
   {
-    const ImU32 pill_fill = s_focus_zone == FocusZone::TopNav
-                              ? Ink(UISecondaryStrongColor)
-                              : Ink(ImGuiFullscreen::ModAlpha(UISecondaryStrongColor, dark ? 0.85f : 0.90f));
-    if (s_focus_zone == FocusZone::TopNav)
-      dl->AddRectFilled(ha - LayoutScale(2, 2), hb + LayoutScale(2, 2),
-                        IM_COL32(59, 130, 246, 56), hrad + LayoutScale(2));
-    dl->AddRectFilled(ha, hb, pill_fill, hrad);
+    dl->AddRectFilled(ha - LayoutScale(2, 2), hb + LayoutScale(2, 2),
+                      IM_COL32(59, 130, 246, dark ? 72 : 42), hrad + LayoutScale(2));
+    dl->AddRectFilled(ha, hb, Ink(UISecondaryStrongColor), hrad);
   }
 
-  ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
   for (int i = 0; i < 5; i++)
   {
     const float sx = kStartX + i * kSlotW;
@@ -804,11 +769,6 @@ void DrawTopNavBar()
     ImGui::SetCursorScreenPos(Point(sx, kPillY + 3.0f));
     ImGui::PushID(i + 500);
     const bool clicked = ImGui::InvisibleButton("##topnav_slot", Point(kSlotW, kPillH - 6.0f));
-    if (s_apply_zone_focus && s_focus_zone == FocusZone::TopNav && active)
-    {
-      FocusDashboardItem();
-      s_apply_zone_focus = false;
-    }
     const bool hovered = !IsGamepadInputSource() && ImGui::IsItemHovered();
     ImGui::PopID();
 
@@ -819,47 +779,45 @@ void DrawTopNavBar()
     const ImVec4 ic_col = active
       ? (anniversary ? UIPrimaryTextColor : ImVec4(1, 1, 1, 1))
       : (hovered ? UIBackgroundTextColor : UIDisabledColor);
-    const float ic_px = LayoutScale(20.0f);
-    ImFont* const f = g_large_font;
-    const ImVec2 isz = f->CalcTextSizeA(ic_px, FLT_MAX, 0.0f, page_icons[i]);
+    const float ic_px = LayoutScale(24.0f);
+    const ImVec2 isz = g_large_font->CalcTextSizeA(ic_px, FLT_MAX, 0.0f, page_icons[i]);
     const float cx = LayoutScale(sx + kSlotW * 0.5f);
     const float cy = LayoutScale(kPillY + kPillH * 0.5f);
-    dl->AddText(f, ic_px, ImVec2(std::floor(cx - isz.x * 0.5f + 0.5f), std::floor(cy - isz.y * 0.5f + 0.5f)),
+    dl->AddText(g_large_font, ic_px, ImVec2(std::floor(cx - isz.x * 0.5f + 0.5f), std::floor(cy - isz.y * 0.5f + 0.5f)),
                 Ink(ic_col), page_icons[i]);
 
     if (clicked && !AnyOverlayActive())
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
-      DashboardPageTo(static_cast<DashboardPage>(i), false);
+      DashboardPageTo(static_cast<DashboardPage>(i));
     }
   }
-  ImGui::PopStyleColor();
 
-  // Subtle top-right active destination label (helps first-time users immediately recognize each icon)
+  // Right active tab label (enlarged for TV readability)
   const char* dest_name = page_names[active_page];
-  const float r_px = LayoutScale(16.0f);
+  const float r_px = LayoutScale(18.5f);
   ImFont* const rf = g_medium_font ? g_medium_font : g_large_font;
   const ImVec2 rsz = rf->CalcTextSizeA(r_px, FLT_MAX, 0.0f, dest_name);
-  const float rx = LayoutScale(anniversary ? 1152.0f : 1246.0f) - rsz.x;
-  dl->AddText(rf, r_px, ImVec2(std::floor(rx + 0.5f), std::floor(LayoutScale(30.0f) + 0.5f)),
+  const float rx = LayoutScale(anniversary ? 1152.0f : 1248.0f) - rsz.x;
+  dl->AddText(rf, r_px, ImVec2(std::floor(rx + 0.5f), std::floor(LayoutScale(28.0f) + 0.5f)),
               Ink(UIDisabledColor), dest_name);
 }
 
 void DrawDashboardFooter(bool home)
 {
-  if (ModalActive())
+  if (s_modal_blocked)
     return;
   auto* dl = ImGui::GetWindowDrawList();
   const bool dark = s_theme == NXTheme::Dark;
   const bool anniversary = s_theme == NXTheme::Anniversary;
-  dl->AddLine(Point(28, 661), Point(1252, 661), Ink(ImGuiFullscreen::ModAlpha(UIBackgroundLineColor, 0.65f)),
+  dl->AddLine(Point(28, 655), Point(1252, 655), Ink(ImGuiFullscreen::ModAlpha(UIBackgroundLineColor, 0.65f)),
               LayoutScale(1.0f));
 
-  // Bottom-left realistic Nintendo Switch hardware controllers + player numbers
-  NXUIAssets::DrawRealisticControllersBar(dl, LayoutScale(32.0f), LayoutScale(690.5f),
+  // Enlarged bottom-left realistic Nintendo Switch hardware controllers + player numbers
+  NXUIAssets::DrawRealisticControllersBar(dl, LayoutScale(32.0f), LayoutScale(687.0f),
                                           Ink(UIBackgroundTextColor), Ink(UIDisabledColor), dark);
   if (anniversary)
-    Stripes(dl, 1174, 662, 58);
+    Stripes(dl, 1174, 656, 64);
 
   const bool library = s_dashboard_page == DashboardPage::Library || s_dashboard_page == DashboardPage::Recents;
   const bool achievements = s_dashboard_page == DashboardPage::Achievements;
@@ -871,22 +829,9 @@ void DrawDashboardFooter(bool home)
   std::vector<NXUIAssets::PromptItem> items;
   if (s_ctx.open)
   {
-    items = {
-      {cancel_ic, "Close"},
-      {confirm_ic, "Select"},
-    };
+    items = {{cancel_ic, "Close"}, {confirm_ic, "Select"}};
   }
-  else if (home)
-  {
-    items = {
-      {NXUIAssets::PromptIcon::Y, "Search"},
-      {NXUIAssets::PromptIcon::X, "Options"},
-      {NXUIAssets::PromptIcon::Plus, "Menu"},
-      {cancel_ic, "Back"},
-      {confirm_ic, "Play"},
-    };
-  }
-  else if (library)
+  else if (home || library)
   {
     items = {
       {NXUIAssets::PromptIcon::Y, "Search"},
@@ -915,11 +860,11 @@ void DrawDashboardFooter(bool home)
     };
   }
 
-  const float right_x = LayoutScale(anniversary ? 1154.0f : 1248.0f);
+  const float right_x = LayoutScale(anniversary ? 1152.0f : 1248.0f);
   const ImU32 prompt_fg = Ink(UIBackgroundTextColor);
-  const int clicked = NXUIAssets::DrawPromptBar(items, right_x, LayoutScale(690.5f), 14.5f, 22.0f,
+  const int clicked = NXUIAssets::DrawPromptBar(items, right_x, LayoutScale(687.0f), 17.5f, 29.0f,
                                                 false, prompt_fg, prompt_fg);
-  if (clicked >= 0)
+  if (clicked >= 0 && !s_modal_blocked)
   {
     const char* lbl = items[clicked].label;
     if (std::strcmp(lbl, "Search") == 0) OpenDashboardSearch();
@@ -937,9 +882,9 @@ void DrawDashboardFooter(bool home)
     {
       if (achievements && s_trophy_game) { s_trophy_game = 0; EnterZone(FocusZone::TrophyList, true); }
       else if (settings && s_nx_card) CloseNXCard();
-      else if (s_focus_zone != FocusZone::TopNav) EnterZone(FocusZone::TopNav);
+      else if (s_focus_zone == FocusZone::SettingsContent) EnterZone(FocusZone::SettingsCats);
       else if (home) { s_current_main_window = MainWindowType::Exit; QueueResetFocus(); }
-      else DashboardPageTo(DashboardPage::Home, false);
+      else DashboardPageTo(DashboardPage::Home);
     }
   }
 }
@@ -959,7 +904,7 @@ void OpenDashboardSearch()
   SwitchInputSource::RequestInputReset();
   if (R_SUCCEEDED(result)) {
     s_search = value;
-    DashboardPageTo(DashboardPage::Library, true);
+    DashboardPageTo(DashboardPage::Library);
   }
 }
 
@@ -1009,7 +954,7 @@ void OpenDashboardFilter(bool include_sort = false)
   for (int i = 0; i < static_cast<int>(std::size(filter_names)); i++) choices.emplace_back(filter_names[i], s_filter == i);
   choices.emplace_back("Collections...", false);
   if (include_sort) choices.emplace_back("Sort games...", false);
-  OpenAnchoredChoiceDialog("Filter", ImRect(Point(946, 114), Point(1086, 148)), false, std::move(choices), [](s32 i, const std::string&, bool) {
+  OpenAnchoredChoiceDialog("Filter", ImRect(Point(928, 118), Point(1080, 154)), false, std::move(choices), [](s32 i, const std::string&, bool) {
     CloseChoiceDialog();
     if (i < 0) return;
     if (i == static_cast<s32>(std::size(filter_names))) { ManageCollections(nullptr); return; }
@@ -1027,7 +972,7 @@ void OpenDashboardSort()
   ImGuiFullscreen::ChoiceDialogOptions choices;
   for (int i = 0; i < 8; i++) choices.emplace_back(sort_names[i], sort == i);
   choices.emplace_back("Reverse order", reverse);
-  OpenAnchoredChoiceDialog("Sort", ImRect(Point(784, 114), Point(934, 148)), false, std::move(choices), [reverse](s32 i, const std::string&, bool) {
+  OpenAnchoredChoiceDialog("Sort", ImRect(Point(752, 118), Point(916, 154)), false, std::move(choices), [reverse](s32 i, const std::string&, bool) {
     CloseChoiceDialog();
     if (i < 0) return;
     if (i == 8) Host::SetBaseBoolSettingValue("Main", "FullscreenUIGameSortReverse", !reverse);
@@ -1071,11 +1016,11 @@ bool CanResume(const GameList::Entry& entry)
 void DrawRegionBadge(ImDrawList* dl, float x, float y, const char* text, float* out_width = nullptr)
 {
   ImFont* const font = g_medium_font ? g_medium_font : g_large_font;
-  const float fsize = LayoutScale(13.5f);
+  const float fsize = LayoutScale(14.5f);
   const ImVec2 ts = font->CalcTextSizeA(fsize, FLT_MAX, 0.0f, text);
-  const float pad_x = LayoutScale(8.0f);
+  const float pad_x = LayoutScale(9.0f);
   const float bw = ts.x + pad_x * 2.0f;
-  const float bh = LayoutScale(22.0f);
+  const float bh = LayoutScale(24.0f);
   const ImVec2 a = SnapPoint(x, y);
   const ImVec2 b(std::floor(a.x + bw + 0.5f), std::floor(a.y + bh + 0.5f));
   dl->AddRectFilled(a, b, Ink(UIPrimaryDarkColor), LayoutScale(6));
@@ -1092,17 +1037,16 @@ void DrawGameStatusRow(float x, float y, const GameList::Entry& entry)
   const auto seconds = std::max<std::time_t>(0, entry.total_played_time);
   const std::string time_str = fmt::format(ICON_FA_CLOCK "  {:02}:{:02}:{:02}",
                                            seconds / 3600, seconds / 60 % 60, seconds % 60);
-  Label(x, y + 2, 74, 15.0f, ICON_FA_COMPACT_DISC "  PS1", UIPrimaryTextColor);
+  Label(x, y + 2, 82, 16.5f, ICON_FA_COMPACT_DISC "  PS1", UIPrimaryTextColor);
   float rw = 0.0f;
-  DrawRegionBadge(dl, x + 76.0f, y, Settings::GetDiscRegionName(entry.region), &rw);
-  Label(x + 92.0f + rw, y + 2, 160, 15.0f, time_str.c_str(), UIDisabledColor);
+  DrawRegionBadge(dl, x + 84.0f, y, Settings::GetDiscRegionName(entry.region), &rw);
+  Label(x + 102.0f + rw, y + 2, 180, 16.5f, time_str.c_str(), UIDisabledColor);
 }
 
 float DiscLaunchAngle(const std::string& path)
 {
   if (s_launching_path != path)
     return 0.0f;
-  // Smooth accelerating spin (~2.5 revolutions in 0.42s)
   const float u = std::clamp(s_launch_timer / kLaunchSpinDuration, 0.0f, 1.0f);
   return u * u * 16.0f;
 }
@@ -1143,31 +1087,26 @@ void DrawFeaturedBackdrop(const GameList::Entry& entry)
     if (!image || s_cover_image_map[entry.path].empty())
       return;
   }
-  const ImVec2 a = Point(680, 82), b = Point(1220, 306);
+  const ImVec2 a = Point(680, 84), b = Point(1224, 306);
   const float ratio = ((b.x - a.x) / (b.y - a.y)) * image->GetHeight() / image->GetWidth();
   const ImVec2 uv_span(std::min(1.0f, ratio), std::min(1.0f, 1.0f / ratio));
   const ImVec2 uv0(0.5f - uv_span.x * 0.5f, 0.5f - uv_span.y * 0.5f);
   const ImVec2 uv1(0.5f + uv_span.x * 0.5f, 0.5f + uv_span.y * 0.5f);
   auto* dl = ImGui::GetWindowDrawList();
-  // Smooth vertex-alpha image fade (zero seam against translucent UIPrimaryColor on ALL 3 themes)
-  const float r = LayoutScale(20.0f);
-  const ImVec2 pa = a;
-  const ImVec2 pb = b;
   const int v0_idx = dl->VtxBuffer.Size;
-  dl->AddImageRounded(image, pa, pb, uv0, uv1, IM_COL32(255, 255, 255, 200), r, ImDrawFlags_RoundCornersRight);
+  dl->AddImageRounded(image, a, b, uv0, uv1, IM_COL32(255, 255, 255, 200), LayoutScale(20.0f), ImDrawFlags_RoundCornersRight);
   const int v1_idx = dl->VtxBuffer.Size;
-  const float span_x = std::max(1.0f, pb.x - pa.x);
+  const float span_x = std::max(1.0f, b.x - a.x);
   for (int vi = v0_idx; vi < v1_idx; vi++)
   {
     ImDrawVert& v = dl->VtxBuffer[vi];
-    const float t = std::clamp((v.pos.x - pa.x) / (span_x * 0.72f), 0.0f, 1.0f);
+    const float t = std::clamp((v.pos.x - a.x) / (span_x * 0.72f), 0.0f, 1.0f);
     const float ease = t * t * (3.0f - 2.0f * t);
     const u32 alpha = static_cast<u32>(ease * (s_theme == NXTheme::Dark ? 195.0f : 175.0f));
     v.col = (v.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
   }
 }
 
-// Compact animated contextual Game Options tab rendered beside selected disc (sketch #1).
 void DrawDiscContextMenu()
 {
   if (!s_ctx.open)
@@ -1217,21 +1156,16 @@ void DrawDiscContextMenu()
   const int n = static_cast<int>(actions.size());
   s_ctx.focus_idx = std::clamp(s_ctx.focus_idx, 0, n - 1);
 
-  const float w = 274.0f;
-  const float header_h = 46.0f;
-  const float item_h = 34.0f;
+  const float w = 302.0f;
+  const float header_h = 50.0f;
+  const float item_h = 38.0f;
   const float h = header_h + n * (item_h + 2.0f) + 14.0f;
 
-  // Place cleanly beside selected disc (prefer right side, flip left if near right edge)
-  float px = s_ctx.disc_center.x + s_ctx.disc_radius + 18.0f;
-  if (px + w > 1236.0f)
-    px = s_ctx.disc_center.x - s_ctx.disc_radius - 18.0f - w;
-  px = std::clamp(px, 44.0f, 1236.0f - w);
-  float py = s_ctx.disc_center.y - h * 0.45f;
-  py = std::clamp(py, 118.0f, 648.0f - h);
-  const float slide_x = (1.0f - ease) * (px >= s_ctx.disc_center.x ? -12.0f : 12.0f);
+  const ImVec2 panel_pos = NXDashboardNavigation::PlaceContextualPanel(
+    s_ctx.disc_center, s_ctx.disc_radius, w, h, 40.0f, 1240.0f, 126.0f, 644.0f);
+  const float slide_x = (1.0f - ease) * (panel_pos.x >= s_ctx.disc_center.x ? -12.0f : 12.0f);
 
-  const bool can_input = !ModalActive() && ImGui::GetFrameCount() > s_ctx.open_frame;
+  const bool can_input = !s_modal_blocked && ImGui::GetFrameCount() > s_ctx.open_frame;
   int invoke_id = -1;
   if (can_input)
   {
@@ -1261,11 +1195,10 @@ void DrawDiscContextMenu()
 
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   const bool dark = s_theme == NXTheme::Dark;
-  const ImVec2 a = Point(px + slide_x, py);
-  const ImVec2 b = Point(px + slide_x + w, py + h);
-  const float rad = LayoutScale(16.0f);
+  const ImVec2 a = Point(panel_pos.x + slide_x, panel_pos.y);
+  const ImVec2 b = Point(panel_pos.x + slide_x + w, panel_pos.y + h);
+  const float rad = LayoutScale(18.0f);
 
-  // Tap outside to dismiss
   if (can_input && ImGui::IsMouseClicked(0))
   {
     const ImVec2 mp = ImGui::GetIO().MousePos;
@@ -1276,46 +1209,44 @@ void DrawDiscContextMenu()
     }
   }
 
-  // Soft shadow + frosted contextual tab surface
   dl->AddRectFilled(a + LayoutScale(0, 10), b + LayoutScale(0, 10),
-                    IM_COL32(0, 0, 0, static_cast<int>((dark ? 155 : 54) * ease)), rad);
+                    IM_COL32(0, 0, 0, static_cast<int>((dark ? 165 : 58) * ease)), rad);
   ImVec4 bg = ImGuiFullscreen::UIPopupBackgroundColor;
   bg.w *= ease;
   dl->AddRectFilled(a, b, Ink(bg), rad);
   ImVec4 bd = UITextHighlightColor;
-  bd.w = 0.50f * ease;
-  dl->AddRect(a, b, Ink(bd), rad, 0, LayoutScale(1.4f));
+  bd.w = 0.56f * ease;
+  dl->AddRect(a, b, Ink(bd), rad, 0, LayoutScale(1.6f));
 
-  // Header
   ImFont* const hf = g_medium_font ? g_medium_font : g_large_font;
-  const float hfs = LayoutScale(16.0f);
-  dl->PushClipRect(Point(px + slide_x + 14, py + 10), Point(px + slide_x + w - 14, py + 38), true);
-  dl->AddText(hf, hfs, Point(px + slide_x + 16, py + 13), Ink(ImGuiFullscreen::ModAlpha(UIPrimaryTextColor, ease)),
-              clean_title.c_str());
+  dl->PushClipRect(Point(panel_pos.x + slide_x + 16, panel_pos.y + 10),
+                   Point(panel_pos.x + slide_x + w - 16, panel_pos.y + 42), true);
+  dl->AddText(hf, LayoutScale(18.0f), Point(panel_pos.x + slide_x + 18, panel_pos.y + 14),
+              Ink(ImGuiFullscreen::ModAlpha(UIPrimaryTextColor, ease)), clean_title.c_str());
   dl->PopClipRect();
-  dl->AddLine(Point(px + slide_x + 14, py + header_h - 4), Point(px + slide_x + w - 14, py + header_h - 4),
+  dl->AddLine(Point(panel_pos.x + slide_x + 16, panel_pos.y + header_h - 4),
+              Point(panel_pos.x + slide_x + w - 16, panel_pos.y + header_h - 4),
               Ink(ImGuiFullscreen::ModAlpha(UIPrimaryLineColor, ease)));
 
-  // Action rows (full touch + controller support)
   for (int i = 0; i < n; i++)
   {
-    const float ry = py + header_h + 4 + i * (item_h + 2.0f);
-    const ImVec2 ra = Point(px + slide_x + 8, ry);
-    const ImVec2 rb = Point(px + slide_x + w - 8, ry + item_h);
+    const float ry = panel_pos.y + header_h + 4 + i * (item_h + 2.0f);
+    const ImVec2 ra = Point(panel_pos.x + slide_x + 10, ry);
+    const ImVec2 rb = Point(panel_pos.x + slide_x + w - 10, ry + item_h);
     const bool hovered = can_input && ImGui::IsMouseHoveringRect(ra, rb, false);
     if (hovered)
       s_ctx.focus_idx = i;
     const bool sel = (s_ctx.focus_idx == i) && actions[i].enabled;
     if (sel)
     {
-      dl->AddRectFilled(ra, rb, Ink(ImGuiFullscreen::ModAlpha(UISecondaryStrongColor, (s_theme == NXTheme::Anniversary ? 0.25f : 0.92f) * ease)),
-                        LayoutScale(9.0f));
+      dl->AddRectFilled(ra, rb, Ink(ImGuiFullscreen::ModAlpha(UISecondaryStrongColor,
+                        (s_theme == NXTheme::Anniversary ? 0.28f : 0.94f) * ease)), LayoutScale(10.0f));
     }
     const ImVec4 tcol = !actions[i].enabled ? UIDisabledColor
       : (sel && s_theme != NXTheme::Anniversary ? ImVec4(1, 1, 1, ease)
                                                 : ImGuiFullscreen::ModAlpha(UIPrimaryTextColor, ease));
-    dl->AddText(hf, LayoutScale(14.5f), Point(px + slide_x + 18, ry + 8), Ink(tcol), actions[i].icon);
-    dl->AddText(hf, LayoutScale(14.5f), Point(px + slide_x + 44, ry + 8), Ink(tcol), actions[i].label);
+    dl->AddText(hf, LayoutScale(16.5f), Point(panel_pos.x + slide_x + 20, ry + 9), Ink(tcol), actions[i].icon);
+    dl->AddText(hf, LayoutScale(16.5f), Point(panel_pos.x + slide_x + 50, ry + 9), Ink(tcol), actions[i].label);
 
     if (can_input && hovered && ImGui::IsMouseReleased(0) && actions[i].enabled)
       invoke_id = actions[i].id;
@@ -1331,7 +1262,7 @@ void DrawDiscContextMenu()
       case 2: HandleGameListOptions(&e_copy); break;
       case 3: SwitchToGameSettings(&e_copy); break;
       case 4: OpenNXCheatManagerModal(e_copy.serial, e_copy.title, clean_title, false); break;
-      case 5: DashboardPageTo(DashboardPage::Achievements, true); break;
+      case 5: DashboardPageTo(DashboardPage::Achievements); break;
       case 6:
         ToggleMembership("GameList", "NXFavorites", e_copy.path, s_favorites);
         EnterZone(s_ctx.return_zone, false);
@@ -1360,22 +1291,22 @@ void DrawDiscShelf(const char* id, const std::vector<const GameList::Entry*>& en
   auto* dl = ImGui::GetWindowDrawList();
   const bool dark = s_theme == NXTheme::Dark;
   const ImU32 glow = Ink(UITextHighlightColor);
-  dl->AddRectFilled(Point(64, y + 4), Point(68, y + 20), Ink(UISecondaryStrongColor), LayoutScale(2));
-  Label(78, y, 900, 20, id, UIBackgroundTextColor);
-  if (entries.empty()) { Label(78, y + 44, 940, 15.5f, empty, UIDisabledColor); return; }
+  dl->AddRectFilled(Point(60, y + 4), Point(65, y + 22), Ink(UISecondaryStrongColor), LayoutScale(2.5f));
+  Label(75, y, 900, 22, id, UIBackgroundTextColor);
+  if (entries.empty()) { Label(75, y + 44, 940, 17, empty, UIDisabledColor); return; }
 
   const int n = static_cast<int>(entries.size());
   zone_idx = std::clamp(zone_idx, 0, n - 1);
 
-  ImGui::SetCursorScreenPos(Point(60, y + 24));
+  ImGui::SetCursorScreenPos(Point(56, y + 26));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(5.0f));
-  ImGui::BeginChild(id, Point(1160, 146), 0, ImGuiWindowFlags_HorizontalScrollbar);
-  const float stride = LayoutScale(142.0f);
+  ImGui::BeginChild(id, Point(1168, 148), 0, ImGuiWindowFlags_HorizontalScrollbar);
+  const float stride = LayoutScale(148.0f);
   if (s_scroll_to_zone_item && s_focus_zone == zone)
   {
     const float item_l = zone_idx * stride;
-    const float item_r = item_l + LayoutScale(132.0f);
+    const float item_r = item_l + LayoutScale(136.0f);
     const float sx = ImGui::GetScrollX();
     const float ww = ImGui::GetWindowWidth();
     if (item_l < sx)
@@ -1394,7 +1325,7 @@ void DrawDiscShelf(const char* id, const std::vector<const GameList::Entry*>& en
     ImGui::SetCursorPos({i * stride + LayoutScale(6), LayoutScale(2)});
     ImGui::PushID(e->path.c_str());
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ImVec2 sz = Point(126, 136);
+    const ImVec2 sz = Point(132, 138);
     const bool clicked = ImGui::InvisibleButton("##disc_shelf", sz);
     if (s_apply_zone_focus && s_focus_zone == zone && static_cast<int>(i) == zone_idx)
     {
@@ -1403,14 +1334,13 @@ void DrawDiscShelf(const char* id, const std::vector<const GameList::Entry*>& en
     }
     const bool hovered = !IsGamepadInputSource() && ImGui::IsItemHovered();
     const bool sel = (s_focus_zone == zone && static_cast<int>(i) == zone_idx) || hovered;
-    const float r_base = 42.0f;
-    const float r_draw = (sel ? 47.0f : r_base) * DiscLaunchScale(e->path);
+    const float r_draw = (sel ? 47.0f : 42.0f) * DiscLaunchScale(e->path);
     const ImVec2 center(p.x + sz.x * 0.5f, p.y + LayoutScale(49.0f));
     NXUIAssets::DrawTexturedDisc(cdl, GetDiscTexture(e), center, LayoutScale(r_draw), DiscLaunchAngle(e->path),
                                  IM_COL32_WHITE, sel, dark, glow, InList(s_favorites, e->path));
 
     const std::string ct = CleanDisplayTitle(e->title);
-    CenteredLabelScreen(cdl, center.x, p.y + LayoutScale(101.0f), sz.x - LayoutScale(6.0f), 11.8f, ct.c_str(),
+    CenteredLabelScreen(cdl, center.x, p.y + LayoutScale(101.0f), sz.x - LayoutScale(6.0f), 13.5f, ct.c_str(),
                         sel ? UIPrimaryTextColor : UIDisabledColor, 2);
 
     if (sel && !AnyOverlayActive() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false))
@@ -1449,7 +1379,6 @@ void DrawDashboardHome()
     const int max_idx = has_recent ? 2 : 1;
     if (NavLeft() && s_home_hero_idx > min_idx) { s_home_hero_idx--; s_apply_zone_focus = true; }
     else if (NavRight() && s_home_hero_idx < max_idx) { s_home_hero_idx++; s_apply_zone_focus = true; }
-    else if (NavUp()) EnterZone(FocusZone::TopNav);
     else if (NavDown())
     {
       if (!s_recent.empty()) EnterZone(FocusZone::HomeRecent, true);
@@ -1472,56 +1401,55 @@ void DrawDashboardHome()
     else if (NavUp()) EnterZone(!s_recent.empty() ? FocusZone::HomeRecent : FocusZone::HomeHero, true);
   }
 
-  Panel(60, 82, 1160, 224, 20.0f, true);
+  Panel(56, 84, 1168, 222, 20.0f, true);
   if (has_recent)
   {
     const auto& e = *s_recent.front();
     DrawFeaturedBackdrop(e);
-    const ImVec2 hcenter = Point(182, 194);
-    const float hr = 82.0f * DiscLaunchScale(e.path);
+    const ImVec2 hcenter = Point(180, 195);
+    const float hr = 84.0f * DiscLaunchScale(e.path);
     NXUIAssets::DrawTexturedDisc(ImGui::GetWindowDrawList(), GetDiscTexture(&e), hcenter, LayoutScale(hr),
                                  DiscLaunchAngle(e.path), IM_COL32_WHITE,
                                  s_focus_zone == FocusZone::HomeHero, dark, Ink(UITextHighlightColor),
                                  InList(s_favorites, e.path));
 
     const std::string ct = CleanDisplayTitle(e.title);
-    Label(298, 112, 740, 30, ct.c_str(), UIPrimaryTextColor);
-    Label(298, 150, 740, 15.5f, Metadata(e).c_str(), UIDisabledColor);
+    Label(298, 108, 740, 33, ct.c_str(), UIPrimaryTextColor);
+    Label(298, 149, 740, 17, Metadata(e).c_str(), UIDisabledColor);
     DrawGameStatusRow(298, 182, e);
 
-    if (Control("hero_resume", ICON_FA_PLAY "   Resume", 298, 224, 156, 40, can_resume, can_resume, true, 15.5f, 10.0f,
+    if (Control("hero_resume", ICON_FA_PLAY "   Resume", 298, 224, 162, 44, can_resume, can_resume, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 0))
     { s_focus_zone = FocusZone::HomeHero; s_home_hero_idx = 0; ResumeEntry(e); }
-    if (Control("hero_play", ICON_FA_PLAY "   Play", 468, 224, 148, 40, !can_resume, true, true, 15.5f, 10.0f,
+    if (Control("hero_play", ICON_FA_PLAY "   Play", 476, 224, 152, 44, !can_resume, true, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 1))
     { s_focus_zone = FocusZone::HomeHero; s_home_hero_idx = 1; StartDiscLaunch(e.path); }
-    if (Control("hero_opts", ICON_FA_SLIDERS_H "   Options", 630, 224, 142, 40, false, true, true, 15.5f, 10.0f,
+    if (Control("hero_opts", ICON_FA_SLIDERS_H "   Options", 644, 224, 150, 44, false, true, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 2))
-    { OpenDiscContextMenu(e, ImVec2(182, 194), 82.0f, FocusZone::HomeHero); }
+    { OpenDiscContextMenu(e, ImVec2(180, 195), 84.0f, FocusZone::HomeHero); }
 
     if (s_focus_zone == FocusZone::HomeHero && !AnyOverlayActive() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false))
-      OpenDiscContextMenu(e, ImVec2(182, 194), 82.0f, FocusZone::HomeHero);
+      OpenDiscContextMenu(e, ImVec2(180, 195), 84.0f, FocusZone::HomeHero);
   }
   else
   {
-    const ImVec2 hcenter = Point(182, 194);
-    NXUIAssets::DrawTexturedDisc(ImGui::GetWindowDrawList(), nullptr, hcenter, LayoutScale(78.0f), 0.0f,
+    const ImVec2 hcenter = Point(180, 195);
+    NXUIAssets::DrawTexturedDisc(ImGui::GetWindowDrawList(), nullptr, hcenter, LayoutScale(80.0f), 0.0f,
                                  IM_COL32_WHITE, false, dark, Ink(UITextHighlightColor), false);
-    Label(298, 128, 860, 30, "Welcome to DuckStation-NX", UIPrimaryTextColor);
-    Label(298, 168, 840, 17, "Scan your PlayStation discs in Manage Games to begin.", UIDisabledColor);
-    if (Control("open_lib", "Open Library", 298, 222, 176, 42, true, true, true, 15.5f, 10.0f,
+    Label(298, 126, 860, 32, "Welcome to DuckStation-NX", UIPrimaryTextColor);
+    Label(298, 168, 840, 18.5f, "Scan your PlayStation discs in Manage Games to begin.", UIDisabledColor);
+    if (Control("open_lib", "Open Library", 298, 222, 188, 44, true, true, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 0))
-      DashboardPageTo(DashboardPage::Library, true);
-    if (Control("open_setup", "Manage Games", 488, 222, 180, 42, false, true, true, 15.5f, 10.0f,
+      DashboardPageTo(DashboardPage::Library);
+    if (Control("open_setup", "Manage Games", 502, 222, 192, 44, false, true, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 1))
       OpenLibrarySetup();
   }
 
-  DrawDiscShelf("Recently Played", s_recent, 326, "Play a game to populate your recent discs.", FocusZone::HomeRecent, s_home_recent_idx);
+  DrawDiscShelf("Recently Played", s_recent, 324, "Play a game to populate your recent discs.", FocusZone::HomeRecent, s_home_recent_idx);
   DrawDiscShelf("Favorites", s_starred, 492, "Open a disc's Options (X) to add it to Favorites.", FocusZone::HomeFavorites, s_home_fav_idx);
 }
 
-// Disc-based full-width Library & Recents (sketches #1 & #3) — NO permanent right inspector panel!
 void DrawDashboardLibrary(bool recents)
 {
   const bool dark = s_theme == NXTheme::Dark;
@@ -1551,7 +1479,6 @@ void DrawDashboardLibrary(bool recents)
     s_lib_toolbar_idx = std::clamp(s_lib_toolbar_idx, 0, max_tb);
     if (NavLeft() && s_lib_toolbar_idx > 0) { s_lib_toolbar_idx--; s_apply_zone_focus = true; }
     else if (NavRight() && s_lib_toolbar_idx < max_tb) { s_lib_toolbar_idx++; s_apply_zone_focus = true; }
-    else if (NavUp()) EnterZone(FocusZone::TopNav);
     else if (NavDown()) EnterZone(FocusZone::LibGrid, true);
   }
   else if (s_focus_zone == FocusZone::LibGrid)
@@ -1585,10 +1512,10 @@ void DrawDashboardLibrary(bool recents)
     }
   }
 
-  // Minimalist slim top header row (y=78..114)
-  Label(62, 82, 340, 25, recents ? "Recents" : "Library", UIBackgroundTextColor);
+  // Enlarged slim header row
+  Label(58, 82, 340, 27, recents ? "Recents" : "Library", UIBackgroundTextColor);
   const std::string cnt_str = fmt::format("{} {}", n, n == 1 ? "disc" : "discs");
-  Label(recents ? 174.0f : 168.0f, 89, 200, 15, cnt_str.c_str(), UIDisabledColor);
+  Label(recents ? 176.0f : 168.0f, 89, 200, 17, cnt_str.c_str(), UIDisabledColor);
 
   const auto tb_focus = [](int idx) {
     return s_apply_zone_focus && s_focus_zone == FocusZone::LibToolbar && s_lib_toolbar_idx == idx;
@@ -1598,45 +1525,44 @@ void DrawDashboardLibrary(bool recents)
     const int sort = std::clamp(Host::GetBaseIntSettingValue("Main", "FullscreenUIGameSort", DEFAULT_LIBRARY_SORT), 0, 7);
     const bool reversed = Host::GetBaseBoolSettingValue("Main", "FullscreenUIGameSortReverse", false);
     const char* sort_name = sort == 2 ? (reversed ? "Title (Z-A)" : "Title (A-Z)") : sort_names[sort];
-    if (Control("sort", sort_name, 784, 80, 150, 34, false, true, false, 14.0f, 17.0f, tb_focus(0)))
+    if (Control("sort", sort_name, 752, 80, 164, 38, false, true, false, 15.5f, 19.0f, tb_focus(0)))
     { s_focus_zone = FocusZone::LibToolbar; s_lib_toolbar_idx = 0; OpenDashboardSort(); }
-    Label(914, 88, 14, 13, ICON_FA_CHEVRON_DOWN, UIDisabledColor);
+    Label(894, 90, 14, 14, ICON_FA_CHEVRON_DOWN, UIDisabledColor);
 
     if (Control("filter", s_collection.empty() ? filter_names[s_filter] : s_collection.c_str(),
-                946, 80, 140, 34, false, true, false, 14.0f, 17.0f, tb_focus(1)))
+                928, 80, 152, 38, false, true, false, 15.5f, 19.0f, tb_focus(1)))
     { s_focus_zone = FocusZone::LibToolbar; s_lib_toolbar_idx = 1; OpenDashboardFilter(); }
-    Label(1066, 88, 14, 13, ICON_FA_CHEVRON_DOWN, UIDisabledColor);
+    Label(1058, 90, 14, 14, ICON_FA_CHEVRON_DOWN, UIDisabledColor);
 
     if (Control("search", s_search.empty() ? ICON_FA_SEARCH "  Search..." : s_search.c_str(),
-                1098, 80, 124, 34, false, true, false, 14.0f, 17.0f, tb_focus(2)))
+                1092, 80, 134, 38, false, true, false, 15.5f, 19.0f, tb_focus(2)))
     { s_focus_zone = FocusZone::LibToolbar; s_lib_toolbar_idx = 2; OpenDashboardSearch(); }
   }
   else
   {
-    if (Control("open_all", ICON_FA_GAMEPAD "  All Discs", 1072, 80, 150, 34, false, true, true, 14.0f, 17.0f, tb_focus(0)))
-      DashboardPageTo(DashboardPage::Library, true);
+    if (Control("open_all", ICON_FA_GAMEPAD "  All Discs", 1066, 80, 160, 38, false, true, true, 15.5f, 19.0f, tb_focus(0)))
+      DashboardPageTo(DashboardPage::Library);
   }
 
   if (entries.empty())
   {
-    Panel(60, 134, 1160, 180, 18.0f);
-    Label(92, 166, 900, 22, recents ? "No recently played discs yet" : "No PlayStation discs match your filter", UIPrimaryTextColor);
-    if (Control("manage", "Manage Games", 92, 222, 182, 40, true, true, true, 15.5f, 10.0f,
+    Panel(56, 138, 1168, 184, 18.0f);
+    Label(92, 170, 900, 24, recents ? "No recently played discs yet" : "No PlayStation discs match your filter", UIPrimaryTextColor);
+    if (Control("manage", "Manage Games", 92, 228, 192, 44, true, true, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::LibGrid && s_lib_grid_idx == 0))
       OpenLibrarySetup();
-    if (!recents && Control("reset", "Clear Search & Filters", 288, 222, 212, 40, false, true, true, 15.5f, 10.0f,
+    if (!recents && Control("reset", "Clear Search & Filters", 300, 228, 224, 44, false, true, true, 17.0f, 10.0f,
                             s_apply_zone_focus && s_focus_zone == FocusZone::LibGrid && s_lib_grid_idx == 1))
     { s_search.clear(); s_filter = 0; s_collection.clear(); s_index_dirty = true; }
     return;
   }
 
-  // Full-width transparent disc canvas (NO boxy card around the grid — clean floating discs!)
-  ImGui::SetCursorScreenPos(Point(44, 124));
+  ImGui::SetCursorScreenPos(Point(40, 126));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
-  ImGui::BeginChild(recents ? "recent-discs" : "library-discs", Point(1192, 526), 0, ImGuiWindowFlags_NoBackground);
+  ImGui::BeginChild(recents ? "recent-discs" : "library-discs", Point(1200, 520), 0, ImGuiWindowFlags_NoBackground);
   const float cell_w = ImGui::GetContentRegionAvail().x / cols;
-  const float cell_h = LayoutScale(216.0f);
+  const float cell_h = LayoutScale(226.0f);
   const float row_stride = cell_h + LayoutScale(8.0f);
 
   if (s_scroll_to_zone_item && s_focus_zone == FocusZone::LibGrid)
@@ -1680,17 +1606,16 @@ void DrawDashboardLibrary(bool recents)
         const bool focused_disc = (s_focus_zone == FocusZone::LibGrid && was_selected) || hovered;
         const bool launching = (s_launching_path == e->path);
 
-        const float r_draw = (focused_disc ? 74.0f : 65.0f) * DiscLaunchScale(e->path);
+        const float r_draw = (focused_disc ? 76.0f : 65.0f) * DiscLaunchScale(e->path);
         const ImVec2 center(p.x + cell_w * 0.5f, p.y + LayoutScale(92.0f));
         NXUIAssets::DrawTexturedDisc(cdl, GetDiscTexture(e), center, LayoutScale(r_draw), DiscLaunchAngle(e->path),
                                      IM_COL32_WHITE, focused_disc || launching, dark, glow,
                                      InList(s_favorites, e->path));
 
         const std::string ct = CleanDisplayTitle(e->title);
-        CenteredLabelScreen(cdl, center.x, p.y + LayoutScale(174.0f), cell_w - LayoutScale(18.0f), 14.0f, ct.c_str(),
+        CenteredLabelScreen(cdl, center.x, p.y + LayoutScale(176.0f), cell_w - LayoutScale(18.0f), 15.5f, ct.c_str(),
                             (focused_disc || was_selected) ? UIPrimaryTextColor : UIDisabledColor, 2);
 
-        // Open compact contextual panel directly beside selected disc on X
         if (!AnyOverlayActive() && was_selected && s_focus_zone == FocusZone::LibGrid &&
             ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false))
         {
@@ -1883,8 +1808,7 @@ void DrawDashboardSettings(bool achievements)
     PopulateGameListDirectoryCache(Host::Internal::GetBaseSettingsLayer());
   }
 
-  // Left frosted category rail beneath centered Top Pill Nav (x=54..294)
-  Panel(54, 78, 240, 570, 18.0f, true);
+  Panel(46, 80, 260, 562, 18.0f, true);
   auto SetSettingsCategory = [](int cat) {
     if (s_settings_category == cat)
       return;
@@ -1893,8 +1817,7 @@ void DrawDashboardSettings(bool achievements)
     s_settings_category = cat;
     s_cat_fade = s_reduce_animations ? 1.0f : 0.25f;
   };
-  if (s_focus_zone != FocusZone::TopNav && s_focus_zone != FocusZone::SettingsCats &&
-      s_focus_zone != FocusZone::SettingsContent)
+  if (s_focus_zone != FocusZone::SettingsCats && s_focus_zone != FocusZone::SettingsContent)
     s_focus_zone = FocusZone::SettingsCats;
   s_settings_category = std::clamp(s_settings_category, 0, static_cast<int>(std::size(categories)) - 1);
   if (s_focus_zone == FocusZone::SettingsCats) {
@@ -1902,9 +1825,9 @@ void DrawDashboardSettings(bool achievements)
     if (NavDown()) {
       cat = std::min(cat + 1, static_cast<int>(std::size(categories)) - 1);
       s_nav_consumed = true;
-    } else if (NavUp()) {
-      if (cat > 0) { cat--; s_nav_consumed = true; }
-      else { EnterZone(FocusZone::TopNav); }
+    } else if (NavUp() && cat > 0) {
+      cat--;
+      s_nav_consumed = true;
     }
     if (cat != s_settings_category) {
       SetSettingsCategory(cat);
@@ -1918,8 +1841,8 @@ void DrawDashboardSettings(bool achievements)
 
   auto* dl = ImGui::GetWindowDrawList();
   const bool anniversary = s_theme == NXTheme::Anniversary;
-  constexpr float kCatTop = 90.0f;
-  constexpr float kCatStep = 54.6f;
+  constexpr float kCatTop = 92.0f;
+  constexpr float kCatStep = 53.8f;
   constexpr float kCatH = 44.0f;
   const float cat_target_y = kCatTop + s_settings_category * kCatStep;
   if (s_cat_pill_y < 0.0f || s_reduce_animations)
@@ -1927,16 +1850,16 @@ void DrawDashboardSettings(bool achievements)
   else
     s_cat_pill_y += (cat_target_y - s_cat_pill_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
 
-  DrawActivePill(dl, Point(64, s_cat_pill_y), Point(284, s_cat_pill_y + kCatH), 10.0f,
+  DrawActivePill(dl, Point(56, s_cat_pill_y), Point(296, s_cat_pill_y + kCatH), 10.0f,
                  s_focus_zone == FocusZone::SettingsCats);
 
   ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
   for (int i = 0; i < static_cast<int>(std::size(categories)); i++) {
     const float y = kCatTop + i * kCatStep;
-    const ImVec2 a = Point(64, y), b = Point(284, y + kCatH);
+    const ImVec2 a = Point(56, y), b = Point(296, y + kCatH);
     ImGui::SetCursorScreenPos(a);
     ImGui::PushID(i);
-    const bool clicked = ImGui::InvisibleButton("##cat", Point(220, kCatH));
+    const bool clicked = ImGui::InvisibleButton("##cat", Point(240, kCatH));
     if (s_apply_zone_focus && s_focus_zone == FocusZone::SettingsCats && i == s_settings_category) {
       FocusDashboardItem();
       s_apply_zone_focus = false;
@@ -1954,8 +1877,8 @@ void DrawDashboardSettings(bool achievements)
     const ImVec4 tcol = (active && !anniversary && (s_focus_zone == FocusZone::SettingsCats || s_theme != NXTheme::Light))
       ? ImVec4(1, 1, 1, 1)
       : (active ? UIPrimaryTextColor : (focused ? UIBackgroundTextColor : UIDisabledColor));
-    Label(82, y + 12, 26, 17.0f, categories[i].icon, tcol);
-    Label(114, y + 13, 160, 16.0f, categories[i].name, tcol);
+    Label(74, y + 12, 28, 17.5f, categories[i].icon, tcol);
+    Label(108, y + 12, 178, 17.5f, categories[i].name, tcol);
     if (clicked && !AnyOverlayActive()) {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
       SetSettingsCategory(i);
@@ -1964,13 +1887,12 @@ void DrawDashboardSettings(bool achievements)
   }
   ImGui::PopStyleColor();
 
-  // Airy right Settings content panel with anchored dropdowns (sketch #2)
-  Panel(310, 78, 916, 570, 18.0f, true);
+  Panel(322, 80, 912, 562, 18.0f, true);
   const auto& cat = categories[s_settings_category];
-  Label(336, 94, 36, 26, cat.icon, UIPrimaryTextColor);
-  Label(374, 90, 760, 23, cat.name, UIPrimaryTextColor);
-  Label(374, 118, 800, 14.5f, cat.subtitle, UIDisabledColor);
-  dl->AddLine(Point(332, 146), Point(1204, 146), Ink(UIPrimaryLineColor));
+  Label(350, 96, 36, 26, cat.icon, UIPrimaryTextColor);
+  Label(390, 92, 760, 25, cat.name, UIPrimaryTextColor);
+  Label(390, 121, 800, 15.5f, cat.subtitle, UIDisabledColor);
+  dl->AddLine(Point(344, 150), Point(1212, 150), Ink(UIPrimaryLineColor));
 
   static int s_prev_settings_category = -1;
   if (s_prev_settings_category != s_settings_category) {
@@ -1980,9 +1902,9 @@ void DrawDashboardSettings(bool achievements)
     s_was_in_settings_content = false;
   }
 
-  ImGui::SetCursorScreenPos(Point(324, 152));
+  ImGui::SetCursorScreenPos(Point(336, 156));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-  if (ImGui::BeginChild("settings-content", Point(888, 484), 0, 0)) {
+  if (ImGui::BeginChild("settings-content", Point(884, 474), 0, 0)) {
     if (s_apply_zone_focus && s_focus_zone == FocusZone::SettingsContent) {
       s_apply_zone_focus = false;
       ImGuiWindow* win = ImGui::GetCurrentWindow();
@@ -2058,7 +1980,7 @@ void DrawDashboardSettings(bool achievements)
     s_cat_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_cat_fade + ImGui::GetIO().DeltaTime * 7.5f);
     ImVec4 veil = UIPrimaryColor;
     veil.w = (1.0f - s_cat_fade) * 0.72f;
-    dl->AddRectFilled(Point(312, 148), Point(1224, 646), Ink(veil), LayoutScale(16));
+    dl->AddRectFilled(Point(324, 152), Point(1232, 640), Ink(veil), LayoutScale(16));
   }
 }
 
@@ -2069,7 +1991,7 @@ static bool RestoreDashboardPage()
   if (s_dashboard_page == DashboardPage::Home ||
       (s_current_main_window != MainWindowType::Settings && s_current_main_window != MainWindowType::GameListSettings))
     return false;
-  DashboardPageTo(s_dashboard_page, s_dashboard_page == DashboardPage::Settings);
+  DashboardPageTo(s_dashboard_page);
   if (s_dashboard_page == DashboardPage::Settings)
     s_settings_caches_ready = false;
   return true;
@@ -2088,8 +2010,14 @@ static void ResetDashboardMedia()
 void DrawSwitchShell(bool home)
 {
   s_nav_consumed = false;
+  bool modal_just_closed = false;
+  s_modal_blocked = s_modal_guard.Update(ModalActive(), ImGui::GetFrameCount(), modal_just_closed);
+  if (modal_just_closed && !s_ctx.open)
+  {
+    s_apply_zone_focus = true;
+    s_scroll_to_zone_item = true;
+  }
 
-  // Advance spinning disc launch transition before booting authentic PS1 BIOS
   if (!s_launching_path.empty())
   {
     s_launch_timer += std::min(ImGui::GetIO().DeltaTime, 0.05f);
@@ -2164,7 +2092,7 @@ void DrawSwitchShell(bool home)
         s_page_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_page_fade + ImGui::GetIO().DeltaTime * 7.5f);
         ImVec4 veil = UIBackgroundColor;
         veil.w = (1.0f - s_page_fade) * 0.72f;
-        ImGui::GetWindowDrawList()->AddRectFilled(Point(0, 68), Point(1280, 658), Ink(veil));
+        ImGui::GetWindowDrawList()->AddRectFilled(Point(0, 72), Point(1280, 654), Ink(veil));
       }
       if (s_theme_fade < 1.0f) {
         s_theme_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_theme_fade + ImGui::GetIO().DeltaTime * 5.0f);
@@ -2176,7 +2104,6 @@ void DrawSwitchShell(bool home)
       DrawDashboardFooter(is_home);
       ImGui::PopStyleVar();
 
-      // Spin-to-launch subtle fade into authentic PS1 BIOS
       if (!s_launching_path.empty())
       {
         const float u = std::clamp(s_launch_timer / kLaunchSpinDuration, 0.0f, 1.0f);
@@ -2195,13 +2122,17 @@ void DrawSwitchShell(bool home)
             CloseNXCard();
           } else if (s_focus_zone == FocusZone::SettingsContent) {
             EnterZone(FocusZone::SettingsCats);
-          } else if (s_focus_zone != FocusZone::TopNav) {
-            EnterZone(FocusZone::TopNav);
+          } else if (s_focus_zone == FocusZone::HomeRecent || s_focus_zone == FocusZone::HomeFavorites) {
+            EnterZone(FocusZone::HomeHero);
+          } else if (s_focus_zone == FocusZone::LibToolbar) {
+            EnterZone(FocusZone::LibGrid, true);
+          } else if (s_focus_zone == FocusZone::TrophyToolbar) {
+            EnterZone(FocusZone::TrophyList, true);
           } else if (is_home) {
             s_current_main_window = MainWindowType::Exit;
             QueueResetFocus();
           } else {
-            DashboardPageTo(DashboardPage::Home, false);
+            DashboardPageTo(DashboardPage::Home);
           }
         }
         else if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) || ImGui::IsKeyPressed(ImGuiKey_F1, false))
@@ -2217,11 +2148,9 @@ void DrawSwitchShell(bool home)
     }
     EndFullscreenWindow();
 
-    // Render compact contextual Game Options tab above dashboard layer
     DrawDiscContextMenu();
   }
 
-  // Minimalistic disc-glow startup splash (skippable; authentic PS1 BIOS preserved on game launch)
   if (splash_active)
   {
     const float elapsed = static_cast<float>(ImGui::GetTime() - s_startup_time);
@@ -2239,40 +2168,37 @@ void DrawSwitchShell(bool home)
     dl->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, bg_col);
 
     const ImVec2 center = Point(640.0f, 300.0f);
-    const float disc_r = LayoutScale(62.0f + 16.0f * ease_in);
-    const ImU32 glow_col = dark ? IM_COL32(59, 130, 246, static_cast<int>(210 * alpha))
-                                : IM_COL32(30, 100, 218, static_cast<int>(190 * alpha));
-    // Soft expanding circular disc ring
+    const float disc_r = LayoutScale(64.0f + 16.0f * ease_in);
+    const ImU32 glow_col = dark ? IM_COL32(59, 130, 246, static_cast<int>(215 * alpha))
+                                : IM_COL32(30, 100, 218, static_cast<int>(195 * alpha));
     dl->AddCircle(center, disc_r * 1.45f,
-                  dark ? IM_COL32(96, 165, 250, static_cast<int>(38 * (1.0f - in_t * 0.5f) * bg_alpha))
-                       : IM_COL32(30, 100, 218, static_cast<int>(34 * (1.0f - in_t * 0.5f) * bg_alpha)),
+                  dark ? IM_COL32(96, 165, 250, static_cast<int>(42 * (1.0f - in_t * 0.5f) * bg_alpha))
+                       : IM_COL32(30, 100, 218, static_cast<int>(38 * (1.0f - in_t * 0.5f) * bg_alpha)),
                   64, LayoutScale(1.4f));
-    dl->AddCircle(center, disc_r, glow_col, 64, LayoutScale(2.2f));
+    dl->AddCircle(center, disc_r, glow_col, 64, LayoutScale(2.4f));
     dl->AddCircle(center, disc_r * 0.28f, glow_col, 48, LayoutScale(1.4f));
 
-    // Centered DuckStation emblem
-    const float logo_r = LayoutScale(42.0f);
+    const float logo_r = LayoutScale(44.0f);
     dl->AddImage(s_app_icon_texture.get(), ImVec2(center.x - logo_r, center.y - logo_r),
                  ImVec2(center.x + logo_r, center.y + logo_r), {0, 0}, {1, 1},
                  IM_COL32(255, 255, 255, static_cast<int>(255 * alpha)));
 
-    // Minimal wordmark
-    const float px = LayoutScale(32.0f);
+    const float px = LayoutScale(34.0f);
     const char* title = "DuckStation-NX";
     const ImVec2 tsz = g_large_font->CalcTextSizeA(px, FLT_MAX, 0.0f, title);
     dl->AddText(g_large_font, px,
-                ImVec2(std::floor(center.x - tsz.x * 0.5f + 0.5f), std::floor(LayoutScale(402.0f) + 0.5f)),
+                ImVec2(std::floor(center.x - tsz.x * 0.5f + 0.5f), std::floor(LayoutScale(404.0f) + 0.5f)),
                 dark ? IM_COL32(243, 246, 252, static_cast<int>(255 * alpha))
                      : IM_COL32(22, 28, 38, static_cast<int>(255 * alpha)),
                 title);
-    const float spx = LayoutScale(15.5f);
+    const float spx = LayoutScale(17.5f);
     const char* sub = "PlayStation\xC2\xAE Emulator";
     ImFont* const sf = g_medium_font ? g_medium_font : g_large_font;
     const ImVec2 ssz = sf->CalcTextSizeA(spx, FLT_MAX, 0.0f, sub);
     dl->AddText(sf, spx,
-                ImVec2(std::floor(center.x - ssz.x * 0.5f + 0.5f), std::floor(LayoutScale(446.0f) + 0.5f)),
-                dark ? IM_COL32(142, 155, 181, static_cast<int>(230 * alpha))
-                     : IM_COL32(88, 101, 120, static_cast<int>(230 * alpha)),
+                ImVec2(std::floor(center.x - ssz.x * 0.5f + 0.5f), std::floor(LayoutScale(450.0f) + 0.5f)),
+                dark ? IM_COL32(142, 155, 181, static_cast<int>(235 * alpha))
+                     : IM_COL32(88, 101, 120, static_cast<int>(235 * alpha)),
                 sub);
   }
 }

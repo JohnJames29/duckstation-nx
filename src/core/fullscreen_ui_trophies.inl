@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Redesigned Achievements page (sketch #3):
-//   Full-width 5-column horizontal trophy summary (100% Complete, Platinum, Gold, Silver, Bronze)
-//   using bespoke 3D sculpted PlayStation-inspired trophy PNGs + inline source pills +
-//   circular mini-disc game rows & sleek progress bars.
+// Polished Achievements page (sketch #3) — enlarged typography & 3D trophy renders.
 std::future<NXTrophies::Collection> s_trophy_read;
 NXTrophies::Collection s_trophy_collection;
 std::string s_trophy_account, s_requested_account;
@@ -82,16 +79,16 @@ void OpenTrophySourceMenu()
     {"Unofficial local", s_trophy_unofficial},
     {"RetroAchievements settings...", false},
   };
-  OpenAnchoredChoiceDialog("Trophy Source", ImRect(Point(780, 114), Point(1120, 146)), false, std::move(choices),
+  OpenAnchoredChoiceDialog("Trophy Source", ImRect(Point(750, 118), Point(1120, 152)), false, std::move(choices),
     [has_acc = !account.empty()](s32 i, const std::string&, bool) {
     CloseChoiceDialog();
     if (i == 0) { s_trophy_local = true; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true; }
     else if (i == 1) {
-      if (!has_acc) { DashboardPageTo(DashboardPage::Settings, true); s_settings_category = 6; return; }
+      if (!has_acc) { DashboardPageTo(DashboardPage::Settings); s_settings_category = 6; return; }
       s_trophy_local = false; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
     }
     else if (i == 2) { s_trophy_local = true; s_trophy_unofficial = true; s_trophy_game = 0; s_trophy_refresh = true; }
-    else if (i == 3) { DashboardPageTo(DashboardPage::Settings, true); s_settings_category = 6; }
+    else if (i == 3) { DashboardPageTo(DashboardPage::Settings); s_settings_category = 6; }
   });
 }
 
@@ -118,8 +115,7 @@ void DrawTrophyCollection()
                                s_trophy_local ? std::string() : account, s_trophy_unofficial);
   }
 
-  // Inline source selector pills beneath stationary top nav (x=760..1224, y=82..112)
-  Label(58, 84, 340, 24, "Achievements", UIBackgroundTextColor);
+  Label(54, 83, 340, 27, "Achievements", UIBackgroundTextColor);
   const bool has_account = !account.empty();
   const auto next_toolbar_idx = [has_account](int cur, int dir) {
     for (int step = cur + dir; step >= 0 && step <= 3; step += dir)
@@ -143,10 +139,6 @@ void DrawTrophyCollection()
       const int nxt = next_toolbar_idx(s_trophy_toolbar_idx, +1);
       if (nxt != s_trophy_toolbar_idx) { s_trophy_toolbar_idx = nxt; s_apply_zone_focus = true; }
     }
-    else if (NavUp())
-    {
-      EnterZone(FocusZone::TopNav);
-    }
     else if (NavDown())
     {
       if (s_trophy_game > 0) { s_trophy_detail_idx = -1; EnterZone(FocusZone::TrophyList); }
@@ -158,44 +150,43 @@ void DrawTrophyCollection()
     return (s_apply_zone_focus && s_focus_zone == z &&
             (z == FocusZone::TrophyToolbar ? s_trophy_toolbar_idx == idx : s_trophy_detail_idx == idx));
   };
-  if (Control("tr_local", "Local", 796, 82, 86, 30, s_trophy_local && !s_trophy_unofficial, true, true, 13.5f, 15.0f,
+  if (Control("tr_local", "Local", 760, 80, 94, 34, s_trophy_local && !s_trophy_unofficial, true, true, 15.0f, 17.0f,
               ctrl_focus(FocusZone::TrophyToolbar, 0)))
   {
     s_focus_zone = FocusZone::TrophyToolbar; s_trophy_toolbar_idx = 0;
     s_trophy_local = true; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("tr_account", "Account", 890, 82, 102, 30, !s_trophy_local, has_account, true, 13.5f, 15.0f,
+  if (Control("tr_account", "Account", 862, 80, 112, 34, !s_trophy_local, has_account, true, 15.0f, 17.0f,
               ctrl_focus(FocusZone::TrophyToolbar, 1)))
   {
     s_focus_zone = FocusZone::TrophyToolbar; s_trophy_toolbar_idx = 1;
     s_trophy_local = false; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("tr_unofficial", "Unofficial", 1000, 82, 110, 30, s_trophy_unofficial, true, true, 13.5f, 15.0f,
+  if (Control("tr_unofficial", "Unofficial", 982, 80, 122, 34, s_trophy_unofficial, true, true, 15.0f, 17.0f,
               ctrl_focus(FocusZone::TrophyToolbar, 2)))
   {
     s_focus_zone = FocusZone::TrophyToolbar; s_trophy_toolbar_idx = 2;
     s_trophy_unofficial = true; s_trophy_local = true; s_trophy_game = 0; s_trophy_refresh = true;
   }
-  if (Control("tr_setup", ICON_FA_COG "  Setup", 1118, 82, 104, 30, false, true, true, 13.5f, 15.0f,
+  if (Control("tr_setup", ICON_FA_COG "  Setup", 1112, 80, 116, 34, false, true, true, 15.0f, 17.0f,
               ctrl_focus(FocusZone::TrophyToolbar, 3)))
   {
     s_focus_zone = FocusZone::TrophyToolbar; s_trophy_toolbar_idx = 3;
-    DashboardPageTo(DashboardPage::Settings, true);
+    DashboardPageTo(DashboardPage::Settings);
     s_settings_category = 6;
     return;
   }
 
   if (s_trophy_read.valid() || requested != s_trophy_account)
   {
-    Panel(56, 126, 1168, 96, 18.0f, true);
-    Label(92, 162, 900, 19, "Loading trophy collections...", UIDisabledColor);
+    Panel(52, 126, 1176, 100, 18.0f, true);
+    Label(92, 162, 900, 21, "Loading trophy collections...", UIDisabledColor);
     return;
   }
 
   const auto& collection = s_trophy_collection;
   auto* dl = ImGui::GetWindowDrawList();
 
-  // Game trophy detail view
   if (s_trophy_game)
   {
     const size_t selected = s_trophy_game - 1;
@@ -221,8 +212,8 @@ void DrawTrophyCollection()
       }
     }
 
-    Panel(56, 126, 1168, 102, 18.0f, true);
-    if (Control("back_trophies", ICON_FA_UNDO "  Back", 76, 156, 104, 42, false, true, true, 14.5f, 10.0f,
+    Panel(52, 126, 1176, 106, 18.0f, true);
+    if (Control("back_trophies", ICON_FA_UNDO "  Back", 72, 157, 112, 44, false, true, true, 16.0f, 10.0f,
                 ctrl_focus(FocusZone::TrophyList, -1)))
     {
       s_trophy_game = 0;
@@ -230,33 +221,33 @@ void DrawTrophyCollection()
     }
 
     const GameList::Entry* entry = FindTrophyGameEntry(g.title);
-    NXUIAssets::DrawTexturedDisc(dl, entry ? GetDiscTexture(entry) : nullptr, Point(236, 177), LayoutScale(36.0f), 0.0f,
+    NXUIAssets::DrawTexturedDisc(dl, entry ? GetDiscTexture(entry) : nullptr, Point(240, 179), LayoutScale(38.0f), 0.0f,
                                  IM_COL32_WHITE, false, dark, Ink(UITextHighlightColor), false);
-    Label(292, 145, 480, 22, CleanDisplayTitle(g.title).c_str(), UIPrimaryTextColor);
+    Label(298, 144, 480, 24, CleanDisplayTitle(g.title).c_str(), UIPrimaryTextColor);
     const std::string sub = fmt::format("{} / {} achievements ({:.0f}%)  {}", earned, g.required, pct,
                                         g.Complete(true) ? "|  Hardcore Mastery" : g.Complete() ? "|  Platinum Earned" : "");
-    Label(292, 174, 480, 14.5f, sub.c_str(), UIDisabledColor);
-    dl->AddRectFilled(Point(292, 200), Point(560, 207), Ink(UIPrimaryDarkColor), LayoutScale(4));
+    Label(298, 175, 480, 16.0f, sub.c_str(), UIDisabledColor);
+    dl->AddRectFilled(Point(298, 203), Point(574, 211), Ink(UIPrimaryDarkColor), LayoutScale(4));
     if (pct > 0.0f)
-      dl->AddRectFilled(Point(292, 200), Point(292 + 268.0f * std::clamp(pct / 100.0f, 0.0f, 1.0f), 207),
+      dl->AddRectFilled(Point(298, 203), Point(298 + 276.0f * std::clamp(pct / 100.0f, 0.0f, 1.0f), 211),
                         Ink(UISecondaryStrongColor), LayoutScale(4));
 
-    dl->AddLine(Point(804, 142), Point(804, 212), Ink(UIPrimaryLineColor));
+    dl->AddLine(Point(804, 142), Point(804, 216), Ink(UIPrimaryLineColor));
     static constexpr NXTrophies::Tier order[] = {
       NXTrophies::Tier::Platinum, NXTrophies::Tier::Gold, NXTrophies::Tier::Silver, NXTrophies::Tier::Bronze};
     for (int k = 0; k < 4; k++)
     {
       const int idx = 3 - k;
       const float tx = 846.0f + k * 92.0f;
-      DrawTrophyEmblem(dl, Point(tx, 177), 34.0f, order[k], tc[idx] == 0);
-      Label(tx + 24, 165, 52, 20, fmt::format("{}", tc[idx]).c_str(), tc[idx] ? UIPrimaryTextColor : UIDisabledColor);
+      DrawTrophyEmblem(dl, Point(tx, 179), 38.0f, order[k], tc[idx] == 0);
+      Label(tx + 26, 165, 52, 22, fmt::format("{}", tc[idx]).c_str(), tc[idx] ? UIPrimaryTextColor : UIDisabledColor);
     }
 
-    ImGui::SetCursorScreenPos(Point(56, 240));
+    ImGui::SetCursorScreenPos(Point(52, 244));
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
-    ImGui::BeginChild("Trophy details", Point(1168, 408), 0, ImGuiWindowFlags_NoBackground);
+    ImGui::BeginChild("Trophy details", Point(1176, 398), 0, ImGuiWindowFlags_NoBackground);
     const float row_w = ImGui::GetWindowWidth() - (ImGui::GetScrollMaxY() > 0.0f ? LayoutScale(12.0f) : 0.0f);
-    const float row_h = LayoutScale(66);
+    const float row_h = LayoutScale(72);
     const float stride = row_h + LayoutScale(8);
     if (s_focus_zone == FocusZone::TrophyList && s_scroll_to_zone_item && s_trophy_detail_idx >= 0)
     {
@@ -286,37 +277,37 @@ void DrawTrophyCollection()
         auto* rdl = ImGui::GetWindowDrawList();
         rdl->AddRectFilled(p, p + ImVec2(row_w, row_h), Ink(focus ? UIPrimaryLightColor : UIPrimaryColor), LayoutScale(14));
         rdl->AddRect(p, p + ImVec2(row_w, row_h), Ink(focus ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(14), 0,
-                     LayoutScale(focus ? 1.8f : 1.0f));
+                     LayoutScale(focus ? 2.0f : 1.0f));
 
-        const ImVec2 ba(p.x + LayoutScale(14), p.y + LayoutScale(11));
-        const ImVec2 bb(ba.x + LayoutScale(44), ba.y + LayoutScale(44));
+        const ImVec2 ba(p.x + LayoutScale(14), p.y + LayoutScale(12));
+        const ImVec2 bb(ba.x + LayoutScale(48), ba.y + LayoutScale(48));
         rdl->AddRectFilled(ba, bb, Ink(UIPrimaryDarkColor), LayoutScale(8));
         if (t.earned && !t.badge_path.empty())
           rdl->AddImageRounded(GetCachedTextureAsync(t.badge_path.c_str()), ba, bb, {0, 0}, {1, 1}, IM_COL32_WHITE, LayoutScale(8));
         else
         {
           const char* sym = t.earned ? ICON_FA_TROPHY : ICON_FA_LOCK;
-          const ImVec2 ss = g_large_font->CalcTextSizeA(LayoutScale(19), FLT_MAX, 0.0f, sym);
-          rdl->AddText(g_large_font, LayoutScale(19), ImVec2((ba.x + bb.x - ss.x) * 0.5f, (ba.y + bb.y - ss.y) * 0.5f),
+          const ImVec2 ss = g_large_font->CalcTextSizeA(LayoutScale(21), FLT_MAX, 0.0f, sym);
+          rdl->AddText(g_large_font, LayoutScale(21), ImVec2((ba.x + bb.x - ss.x) * 0.5f, (ba.y + bb.y - ss.y) * 0.5f),
                        Ink(UIDisabledColor), sym);
         }
 
-        DrawTrophyEmblem(rdl, ImVec2(p.x + LayoutScale(88), p.y + row_h * 0.5f), 34.0f, tier, !t.earned);
+        DrawTrophyEmblem(rdl, ImVec2(p.x + LayoutScale(92), p.y + row_h * 0.5f), 38.0f, tier, !t.earned);
 
         const std::string title_txt = t.earned ? t.title : "Hidden trophy";
         const std::string desc_txt = t.earned ? t.description : "Earn this achievement to reveal its details.";
-        rdl->PushClipRect(p + Point(120, 6), p + ImVec2(row_w - LayoutScale(160), row_h - LayoutScale(6)), true);
-        rdl->AddText(g_medium_font, LayoutScale(18.0f),
-                     ImVec2(std::floor(p.x + LayoutScale(120) + 0.5f), std::floor(p.y + LayoutScale(11) + 0.5f)),
+        rdl->PushClipRect(p + Point(126, 6), p + ImVec2(row_w - LayoutScale(176), row_h - LayoutScale(6)), true);
+        rdl->AddText(g_medium_font, LayoutScale(20.0f),
+                     ImVec2(std::floor(p.x + LayoutScale(126) + 0.5f), std::floor(p.y + LayoutScale(11) + 0.5f)),
                      Ink(t.earned ? UIPrimaryTextColor : UIDisabledColor), title_txt.c_str());
-        rdl->AddText(g_medium_font, LayoutScale(14.0f),
-                     ImVec2(std::floor(p.x + LayoutScale(120) + 0.5f), std::floor(p.y + LayoutScale(36) + 0.5f)),
+        rdl->AddText(g_medium_font, LayoutScale(15.5f),
+                     ImVec2(std::floor(p.x + LayoutScale(126) + 0.5f), std::floor(p.y + LayoutScale(39) + 0.5f)),
                      Ink(UIDisabledColor), desc_txt.c_str());
         rdl->PopClipRect();
 
         const std::string pts = fmt::format("{}  |  {} pts", NXTrophies::Names[static_cast<u8>(tier)], t.points);
-        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(14.0f), FLT_MAX, 0.0f, pts.c_str());
-        rdl->AddText(g_medium_font, LayoutScale(14.0f),
+        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(15.5f), FLT_MAX, 0.0f, pts.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(15.5f),
                      ImVec2(std::floor(p.x + row_w - ps.x - LayoutScale(20) + 0.5f),
                             std::floor(p.y + (row_h - ps.y) * 0.5f + 0.5f)),
                      Ink(t.earned ? UIPrimaryTextColor : UIDisabledColor), pts.c_str());
@@ -347,9 +338,8 @@ void DrawTrophyCollection()
     return;
   }
 
-  // Sketch #3: Clean 5-column horizontal trophy summary banner:
-  //   100% Complete | Platinum | Gold | Silver | Bronze
-  Panel(56, 126, 1168, 108, 20.0f, true);
+  // Enlarged 5-column horizontal trophy summary banner
+  Panel(52, 126, 1176, 114, 20.0f, true);
   u32 games_complete = 0;
   for (const auto& g : collection.games)
   {
@@ -364,15 +354,15 @@ void DrawTrophyCollection()
     {NXUIAssets::TrophyIcon::Silver,      collection.counts[1], "Silver"},
     {NXUIAssets::TrophyIcon::Bronze,      collection.counts[0], "Bronze"},
   };
-  constexpr float kColW = 1168.0f / 5.0f;
+  constexpr float kColW = 1176.0f / 5.0f;
   for (int c = 0; c < 5; c++)
   {
-    const float x0 = 56.0f + c * kColW;
+    const float x0 = 52.0f + c * kColW;
     if (c > 0)
-      dl->AddLine(Point(x0, 148), Point(x0, 212), Ink(ImGuiFullscreen::ModAlpha(UIPrimaryLineColor, 0.65f)));
-    NXUIAssets::DrawTrophyIcon(dl, cols[c].icon, Point(x0 + 68.0f, 180.0f), c == 0 ? 58.0f : 52.0f, false);
-    Label(x0 + 108.0f, 148.0f, kColW - 116.0f, 32.0f, fmt::format("{}", cols[c].count).c_str(), UIPrimaryTextColor);
-    Label(x0 + 108.0f, 184.0f, kColW - 116.0f, 13.5f, cols[c].label, UIDisabledColor);
+      dl->AddLine(Point(x0, 148), Point(x0, 218), Ink(ImGuiFullscreen::ModAlpha(UIPrimaryLineColor, 0.65f)));
+    NXUIAssets::DrawTrophyIcon(dl, cols[c].icon, Point(x0 + 62.0f, 183.0f), c == 0 ? 64.0f : 58.0f, false);
+    Label(x0 + 104.0f, 146.0f, kColW - 112.0f, 36.0f, fmt::format("{}", cols[c].count).c_str(), UIPrimaryTextColor);
+    Label(x0 + 104.0f, 188.0f, kColW - 112.0f, 15.5f, cols[c].label, UIDisabledColor);
   }
 
   const int n_games = static_cast<int>(collection.games.size());
@@ -391,9 +381,9 @@ void DrawTrophyCollection()
     }
   }
 
-  ImGui::SetCursorScreenPos(Point(56, 248));
+  ImGui::SetCursorScreenPos(Point(52, 252));
   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
-  ImGui::BeginChild("Trophy collections", Point(1168, 400), 0, ImGuiWindowFlags_NoBackground);
+  ImGui::BeginChild("Trophy collections", Point(1176, 392), 0, ImGuiWindowFlags_NoBackground);
   if (collection.games.empty())
   {
     if (s_focus_zone == FocusZone::TrophyList)
@@ -413,7 +403,7 @@ void DrawTrophyCollection()
   else
   {
     const float row_w = ImGui::GetWindowWidth() - (ImGui::GetScrollMaxY() > 0.0f ? LayoutScale(12.0f) : 0.0f);
-    const float row_h = LayoutScale(76);
+    const float row_h = LayoutScale(80);
     const float stride = row_h + LayoutScale(10);
     if (s_focus_zone == FocusZone::TrophyList && s_scroll_to_zone_item)
     {
@@ -448,45 +438,41 @@ void DrawTrophyCollection()
         auto* rdl = ImGui::GetWindowDrawList();
         rdl->AddRectFilled(p, p + ImVec2(row_w, row_h), Ink(focus ? UIPrimaryLightColor : UIPrimaryColor), LayoutScale(16));
         rdl->AddRect(p, p + ImVec2(row_w, row_h), Ink(focus ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(16), 0,
-                     LayoutScale(focus ? 1.8f : 1.0f));
+                     LayoutScale(focus ? 2.0f : 1.0f));
 
-        // Circular mini-disc thumbnail matching the disc-based Library
         const GameList::Entry* entry = FindTrophyGameEntry(g.title);
-        NXUIAssets::DrawTexturedDisc(rdl, entry ? GetDiscTexture(entry) : nullptr, p + Point(48, 38), LayoutScale(27.0f),
+        NXUIAssets::DrawTexturedDisc(rdl, entry ? GetDiscTexture(entry) : nullptr, p + Point(50, 40), LayoutScale(29.0f),
                                      0.0f, IM_COL32_WHITE, false, dark, Ink(UITextHighlightColor), false);
 
-        // Title + PS1 subtitle
-        rdl->PushClipRect(p + Point(92, 6), p + Point(575, 42), true);
-        rdl->AddText(g_medium_font, LayoutScale(19.0f),
-                     ImVec2(std::floor(p.x + LayoutScale(92) + 0.5f), std::floor(p.y + LayoutScale(14) + 0.5f)),
+        rdl->PushClipRect(p + Point(96, 6), p + Point(575, 44), true);
+        rdl->AddText(g_medium_font, LayoutScale(20.5f),
+                     ImVec2(std::floor(p.x + LayoutScale(96) + 0.5f), std::floor(p.y + LayoutScale(14) + 0.5f)),
                      Ink(UIPrimaryTextColor), CleanDisplayTitle(g.title).c_str());
         rdl->PopClipRect();
-        rdl->AddText(g_medium_font, LayoutScale(13.5f),
-                     ImVec2(std::floor(p.x + LayoutScale(92) + 0.5f), std::floor(p.y + LayoutScale(42) + 0.5f)),
+        rdl->AddText(g_medium_font, LayoutScale(15.5f),
+                     ImVec2(std::floor(p.x + LayoutScale(96) + 0.5f), std::floor(p.y + LayoutScale(44) + 0.5f)),
                      Ink(UIDisabledColor), fmt::format("PS1  |  {} / {} trophies", earned, g.required).c_str());
 
-        // Progress percentage & bar
         const std::string pct_str = g.required ? fmt::format("{:.0f}%", pct) : "N/A";
-        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(17.0f), FLT_MAX, 0.0f, pct_str.c_str());
-        rdl->AddText(g_medium_font, LayoutScale(17.0f),
-                     ImVec2(std::floor(p.x + LayoutScale(748) - ps.x + 0.5f), std::floor(p.y + LayoutScale(16) + 0.5f)),
+        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(18.5f), FLT_MAX, 0.0f, pct_str.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(18.5f),
+                     ImVec2(std::floor(p.x + LayoutScale(752) - ps.x + 0.5f), std::floor(p.y + LayoutScale(16) + 0.5f)),
                      Ink(UIPrimaryTextColor), pct_str.c_str());
-        const ImVec2 bar_a = p + Point(596, 46);
-        const ImVec2 bar_b = p + Point(748, 53);
+        const ImVec2 bar_a = p + Point(598, 49);
+        const ImVec2 bar_b = p + Point(752, 57);
         rdl->AddRectFilled(bar_a, bar_b, Ink(UIPrimaryDarkColor), LayoutScale(4));
         if (pct > 0.0f)
-          rdl->AddRectFilled(bar_a, ImVec2(bar_a.x + LayoutScale(152.0f) * std::clamp(pct / 100.0f, 0.0f, 1.0f), bar_b.y),
+          rdl->AddRectFilled(bar_a, ImVec2(bar_a.x + LayoutScale(154.0f) * std::clamp(pct / 100.0f, 0.0f, 1.0f), bar_b.y),
                              Ink(UISecondaryStrongColor), LayoutScale(4));
 
-        // Divider + 4 sculpted 3D PlayStation tier counters
-        rdl->AddLine(p + Point(776, 16), p + Point(776, 60), Ink(UIPrimaryLineColor));
+        rdl->AddLine(p + Point(778, 16), p + Point(778, 64), Ink(UIPrimaryLineColor));
         for (int k = 0; k < 4; k++)
         {
           const int idx = 3 - k;
-          const float tx = 812.0f + k * 88.0f;
-          DrawTrophyEmblem(rdl, p + Point(tx, 38), 28.0f, tier_order[k], tc[idx] == 0);
-          rdl->AddText(g_medium_font, LayoutScale(17.5f),
-                       ImVec2(std::floor(p.x + LayoutScale(tx + 21) + 0.5f), std::floor(p.y + LayoutScale(27) + 0.5f)),
+          const float tx = 814.0f + k * 89.0f;
+          DrawTrophyEmblem(rdl, p + Point(tx, 40), 32.0f, tier_order[k], tc[idx] == 0);
+          rdl->AddText(g_medium_font, LayoutScale(18.5f),
+                       ImVec2(std::floor(p.x + LayoutScale(tx + 23) + 0.5f), std::floor(p.y + LayoutScale(28) + 0.5f)),
                        Ink(tc[idx] ? UIPrimaryTextColor : UIDisabledColor), fmt::format("{}", tc[idx]).c_str());
         }
 

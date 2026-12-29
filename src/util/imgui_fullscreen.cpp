@@ -862,6 +862,80 @@ void ImGuiFullscreen::DrawFullscreenFooter()
 
   if (prev_opacity < 1.0f)
   {
+#ifdef __SWITCH__
+    // Render official Kenney Nintendo Switch PNG prompts inside all ImGuiFullscreen dialog footers.
+    auto draw_kenney_footer = [&](const SmallStringBase& raw, float alpha) -> bool {
+      std::string_view sv(raw.c_str(), raw.length());
+      std::vector<std::pair<const char*, std::string>> items;
+      size_t start = 0;
+      while (start <= sv.size())
+      {
+        const size_t sep = sv.find('|', start);
+        std::string_view part = (sep == std::string_view::npos) ? sv.substr(start) : sv.substr(start, sep - start);
+        while (!part.empty() && part.front() == ' ') part.remove_prefix(1);
+        while (!part.empty() && part.back() == ' ') part.remove_suffix(1);
+        const size_t colon = part.find(':');
+        if (colon != std::string_view::npos)
+        {
+          std::string_view k = part.substr(0, colon);
+          std::string_view v = part.substr(colon + 1);
+          while (!k.empty() && k.back() == ' ') k.remove_suffix(1);
+          while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
+          const char* tp = (k == "D-Pad") ? "nx/prompts/switch_dpad.png"
+                         : (k == "A") ? "nx/prompts/switch_button_a.png"
+                         : (k == "B") ? "nx/prompts/switch_button_b.png"
+                         : (k == "X") ? "nx/prompts/switch_button_x.png"
+                         : (k == "Y") ? "nx/prompts/switch_button_y.png"
+                         : (k == "+") ? "nx/prompts/switch_button_plus.png"
+                         : (k == "-") ? "nx/prompts/switch_button_minus.png"
+                         : (k == "L") ? "nx/prompts/switch_button_l.png"
+                         : (k == "R") ? "nx/prompts/switch_button_r.png"
+                         : nullptr;
+          if (tp && !v.empty())
+            items.emplace_back(tp, std::string(v));
+        }
+        if (sep == std::string_view::npos) break;
+        start = sep + 1;
+      }
+      if (items.empty())
+        return false;
+
+      const float is = LayoutScale(26.0f);
+      const float fs = LayoutScale(17.5f);
+      const float igap = LayoutScale(7.0f);
+      const float gap = LayoutScale(22.0f);
+      const ImU32 fg = ImGui::GetColorU32(ImVec4(UIPrimaryTextColor.x, UIPrimaryTextColor.y, UIPrimaryTextColor.z, alpha));
+      float total_w = 0.0f;
+      for (size_t i = 0; i < items.size(); i++)
+      {
+        if (i > 0) total_w += gap;
+        total_w += is + igap + font->CalcTextSizeA(fs, FLT_MAX, 0.0f, items[i].second.c_str()).x;
+      }
+      float cx = right - padding - total_w;
+      const float cy = io.DisplaySize.y - height * 0.5f;
+      for (const auto& [tex_path, lbl] : items)
+      {
+        if (GPUTexture* t = GetCachedTexture(tex_path))
+          dl->AddImage(t, ImVec2(std::floor(cx + 0.5f), std::floor(cy - is * 0.5f + 0.5f)),
+                       ImVec2(std::floor(cx + is + 0.5f), std::floor(cy + is * 0.5f + 0.5f)),
+                       ImVec2(0, 0), ImVec2(1, 1), fg);
+        cx += is + igap;
+        dl->AddText(font, fs, ImVec2(std::floor(cx + 0.5f), std::floor(cy - fs * 0.52f + 0.5f)), fg, lbl.c_str());
+        cx += font->CalcTextSizeA(fs, FLT_MAX, 0.0f, lbl.c_str()).x + gap;
+      }
+      return true;
+    };
+    if (!draw_kenney_footer(s_fullscreen_footer_text, 1.0f - prev_opacity))
+    {
+      const ImVec2 text_size = font->CalcTextSizeA(font->FontSize, max_width, 0.0f, s_fullscreen_footer_text.c_str(),
+                                                   s_fullscreen_footer_text.end_ptr());
+      dl->AddText(
+        font, font->FontSize,
+        ImVec2(right - padding * 2.0f - text_size.x, io.DisplaySize.y - font->FontSize - padding),
+        ImGui::GetColorU32(ImVec4(UIPrimaryTextColor.x, UIPrimaryTextColor.y, UIPrimaryTextColor.z, 1.0f - prev_opacity)),
+        s_fullscreen_footer_text.c_str(), s_fullscreen_footer_text.end_ptr());
+    }
+#else
     const ImVec2 text_size = font->CalcTextSizeA(font->FontSize, max_width, 0.0f, s_fullscreen_footer_text.c_str(),
                                                  s_fullscreen_footer_text.end_ptr());
     dl->AddText(
@@ -869,6 +943,7 @@ void ImGuiFullscreen::DrawFullscreenFooter()
       ImVec2(right - padding * 2.0f - text_size.x, io.DisplaySize.y - font->FontSize - padding),
       ImGui::GetColorU32(ImVec4(UIPrimaryTextColor.x, UIPrimaryTextColor.y, UIPrimaryTextColor.z, 1.0f - prev_opacity)),
       s_fullscreen_footer_text.c_str(), s_fullscreen_footer_text.end_ptr());
+#endif
   }
 }
 
