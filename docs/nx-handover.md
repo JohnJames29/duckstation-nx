@@ -1,10 +1,10 @@
 # DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `7c9a4de68ef99732db9bc3712c6d6adc98f94613c96c9647c4390834d33f0fde`
+  - **Build SHA-256:** `1f14e55c9c73998832fd8341c8784becb9574111c46e108d8c0626551cc3fbc4`
   - **Build Size:** `27,020,265` bytes
 
 ## Root Causes & Fixes (from `71460ae`)
@@ -13,9 +13,13 @@
    - **Fix:** Added pure `SwitchTouchGesture` state machine (`Idle`, `Pending`, `Dragging`, `LongPressed`; `kLongPressSeconds = 0.48`, `kBaseDragThreshold = 14.0f`, `kBaseWheelUnit = 30.0f`, `kMomentumDecay = 6.5f`). Defers 2-frame tap (`MouseDown` -> `MouseUp` -> park) strictly until lift from `Pending`. Movement `>= 14px` transitions to `Dragging`, permanently cancels pending tap/long-press, emits smooth scroll deltas with exponential momentum decay, and never clicks on lift. Long-press (`>= 0.48s`) triggers contextual game options once with zero click on lift. Wired `ConsumeTouchLongPress` on Library/Recents/Home hero disc, hover suppression while dragging, and `ConsumeTouchDragDelta` for `Adjust Image` pan.
    - Also cleared touch gesture state and atomic flags (`s_touch_*`) cleanly on Switch applet focus loss and removed stale `m_touch_park_frames` references.
 
-2. **Continuous Lava-Lamp Background Animation (`src/core/nx_lava_background.h`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui.cpp`):**
-   - **Root cause:** Live `/switch/duckstation-nx/settings.ini` carried stale `Main/NXAnimateSymbols = false` from pre-redesign testing, and prior drawing used fixed-anchor sine offsets rather than independent particle lifecycles.
-   - **Fix:** Added pure `NXLavaBackground` particle engine (26 `xorshift32`-seeded PlayStation `△ ○ × □` symbols across 8 horizontal sectors on `1280x720`, pre-warmed ages, randomized size `16..31px`, upward speed `-26..-62 px/s`, horizontal drift `-10..10 px/s`, sway, rotation `±0.18..0.56 rad/s`, peak alpha `0.098..0.162`, lifetime `9.0..17.5s`, smoothstep fade-in/out, zero-pop respawn in least-populated sector). Migrated config key to `Main/NXAmbientBackground` (default `true`).
+2. **Calm Multidirectional Ambient Background (`src/core/nx_lava_background.h`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui.cpp`):**
+   - **Root cause:** Prior upward lava-lamp drift (`-26..-62 px/s`) and `9.8%–16.2%` alpha were too energetic and prominent behind menus; earlier live `settings.ini` also carried stale `Main/NXAnimateSymbols = false`.
+   - **Fix:** Migrated config key to `Main/NXAmbientBackground` (default `true`). Replaced upward motion with calm 2D `4x3` cell-balanced drifting (`24` `xorshift32` particles, live `CellForPos` `LeastPopulatedSector()` respawn, uniform cell spawning, random 360° heading at `2.8–7.2 px/s`, gentle perpendicular micro-wander, minimal rotation `±0.015–0.055 rad/s`, fixed radii `16–30px` with no pulsing, `18–36s` lifetimes, randomized `fade_in_frac 0.24–0.36` / `fade_out_frac 0.26–0.40`, smooth border fade, base `peak_alpha 0.032–0.078`, thin `1.75px` scaled stroke, softened dark corner wash).
+   - **Per-theme hardware-tuned opacity & tint:**
+     - **DuckStation Dark:** `theme_mult = 0.92f`, `ImVec4(0.76f, 0.83f, 0.95f)` (~3.0%–7.2% peak).
+     - **DuckStation Light:** `theme_mult = 1.18f`, `ImVec4(0.14f, 0.20f, 0.30f)` (~3.8%–9.2% alpha, matching perceived subtlety on `#D8DDE5`).
+     - **PlayStation 30th Anniversary:** `theme_mult = 1.32f`, `ImVec4(0.16f, 0.17f, 0.19f)` (~4.2%–10.3% alpha, matching perceived subtlety on `#C9CAC4`).
 
 3. **Centralized Exclusive Modal Input Stack & `BeginChild` Lockout (`src/core/nx_dashboard_navigation.h`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui_trophies.inl`, `src/core/fullscreen_ui_cheats.inl`, `src/core/fullscreen_ui_artwork.inl`):**
    - **Root cause:** `DrawDiscContextMenu()` drew onto `ImGui::GetForegroundDrawList()` without opening a focused ImGui window, leaving `GImGui->NavWindow` stuck on `"library-discs"` `BeginChild` (which also lacked `NoNav | NoInputs | NoScrollWithMouse`).
@@ -27,13 +31,16 @@
 
 ## Verification Results
 - **Host Test Suites (5/5 PASS):**
-  - `scripts/test-nx-dashboard.sh`: **PASS 150 checks** (Settings tiles, `ModalGuard`, `ModalStack`, `BeginChild` lockout, `BeginPopupModal` D-pad regression, L/R TopNav, Contextual panel placement, `SwitchTouchGesture`, `NXLavaBackground`)
+  - `scripts/test-nx-dashboard.sh`: **PASS 155 checks** (Settings tiles, `ModalGuard`, `ModalStack`, `BeginChild` lockout, `BeginPopupModal` D-pad regression, L/R TopNav, Contextual panel placement, `SwitchTouchGesture`, calm multidirectional `NXLavaBackground`)
   - `scripts/test-nx-artwork.sh`: **PASS** (Fill/Fit aspect preservation, pan/zoom clamp, key mask, JSON parsers, batch policy)
   - `scripts/test-nx-audio.sh`: **PASS** (seamless 32s loop `seam=0.01140/0.01302`, `peak=0.366`, 11 SFX envelopes, mixer & mute)
   - `scripts/test-nx-cards.sh`: **PASS** (save, multi-block import/export, duplicate names, icons, integrity, stale writes, backup/restore)
   - `scripts/test-nx-achievements.sh`: **PASS** (`66` real rcheevos/local store checks, trophy tier boundaries, `19` batch-download checks, `34` support-report/redaction checks, compatibility fixtures, trace replay)
-- **Live Switch OLED Verification (`sys-autopilot`, full-RAM Sphaira launch of `7c9a4de6...`):**
-  - **Lava-lamp background animation:** Verified across 3 sequential Home screenshots (`steps/3207`, `3219`, `3223`) — continuous independent drift, rotation, fading, and respawn across entire screen.
+- **Live Switch OLED Verification (`sys-autopilot`, full-RAM Sphaira launch of `1f14e55c...`):**
+  - **Calm multidirectional ambient background (3 themes verified):**
+    - **Dark OLED (`0.92f`):** Sequential Home frames (`steps/3483`, `3487`) + Library (`3490`) confirm ultra-slow multidirectional drift, minimal rotation, distinct whisper-faint opacities, balanced coverage, zero glow.
+    - **DuckStation Light (`1.18f`):** Verified on Library (`steps/3545`) — delicate matching presence across `#D8DDE5`.
+    - **PlayStation 30th Anniversary (`1.32f`):** Verified on Home (`steps/3542`) — balanced, subtle presence across `#C9CAC4`, restored Dark OLED (`steps/3548`).
   - **Exclusive contextual menu & nested modal lockout:** `UP` from Library top row focuses `Title (A-Z)` sort pill (never enters Top Pill Nav). `X` on `Batman & Robin` opens contextual panel beside disc (`B Close | A Select`). `DOWN` x3 advances highlight to `Mods & Cheats` while `Batman & Robin` remains completely frozen. `R` while open does NOT switch tabs. Opening nested `Mods & Cheats` modal + `DOWN` x3 moves to `Infinite Coins` with `R` blocked and Library frozen; `B` restores `Batman & Robin` without launching.
   - **`+ Menu` D-pad fix:** `+` opens anchored above bottom-right prompt; `DOWN` x2 visibly highlights `Connect Controllers` while Library stays frozen and `R` stays blocked (`steps/3358`).
   - **`Mods & Cheats` ellipsis fix:** Long row 7 description ends cleanly with `"..."` before `OFF` badge (`steps/3362`).

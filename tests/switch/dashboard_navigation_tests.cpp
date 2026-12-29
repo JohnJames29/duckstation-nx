@@ -69,50 +69,79 @@ static int TestLavaBackground()
   if (!bg.IsInitialized() || bg.Particles().size() != NXLavaBackground::kParticleCount)
     return -1;
 
-  // Verify initial distribution covers all 8 sectors
+  // Verify balanced 2D 4x3 grid coverage (12 cells, >=1 per cell)
   std::array<int, NXLavaBackground::kSectors> sec_counts{};
+  bool has_vy_pos = false, has_vy_neg = false, has_vx_pos = false, has_vx_neg = false;
+  float min_peak = 1.0f, max_peak = 0.0f;
   for (const auto& p : bg.Particles())
-    sec_counts[p.sector]++;
+  {
+    sec_counts[NXLavaBackground::CellForPos(p.x, p.y)]++;
+    if (p.vy > 0.0f) has_vy_pos = true;
+    if (p.vy < 0.0f) has_vy_neg = true;
+    if (p.vx > 0.0f) has_vx_pos = true;
+    if (p.vx < 0.0f) has_vx_neg = true;
+    const float spd = std::hypot(p.vx, p.vy);
+    if (spd < 2.5f || spd > 8.0f) return -2;
+    if (std::abs(p.rot_speed) > 0.06f) return -3;
+    if (p.peak_alpha < 0.030f || p.peak_alpha > 0.080f) return -4;
+    min_peak = std::min(min_peak, p.peak_alpha);
+    max_peak = std::max(max_peak, p.peak_alpha);
+  }
   for (int s = 0; s < NXLavaBackground::kSectors; s++)
-    if (sec_counts[s] < 2) return -2;
+    if (sec_counts[s] < 1) return -5;
+  if (!has_vy_pos || !has_vy_neg || !has_vx_pos || !has_vx_neg)
+    return -6;
+  if ((max_peak - min_peak) < 0.02f)
+    return -7;
 
-  // Verify continuous upward motion, rotation, and smooth fade/respawn over 20s
-  const auto p0_y = bg.Particles()[0].y;
-  const auto p0_ang = bg.Particles()[0].angle;
+  // Verify slow continuous drift and minimal rotation over simulated frames
+  const float p0_x = bg.Particles()[0].x;
+  const float p0_y = bg.Particles()[0].y;
+  const float p0_ang = bg.Particles()[0].angle;
   bg.Update(0.05f);
   bg.Update(0.05f);
-  if (!(bg.Particles()[0].y < p0_y) || std::abs(bg.Particles()[0].angle - p0_ang) < 0.001f)
-    return -3;
+  const float moved = std::hypot(bg.Particles()[0].x - p0_x, bg.Particles()[0].y - p0_y);
+  if (moved < 0.1f || moved > 2.0f || std::abs(bg.Particles()[0].angle - p0_ang) < 0.0005f)
+    return -8;
 
+  // Verify smooth respawns and bounded alpha over 45s
   int respawns_observed = 0;
-  float prev_age = bg.Particles()[0].age;
-  for (int step = 0; step < 500; step++) // 25s simulated time
+  std::array<float, NXLavaBackground::kParticleCount> prev_ages{};
+  for (size_t i = 0; i < prev_ages.size(); i++)
+    prev_ages[i] = bg.Particles()[i].age;
+  for (int step = 0; step < 900; step++)
   {
     bg.Update(0.05f);
-    const auto& p = bg.Particles()[0];
-    if (p.age < prev_age)
-      respawns_observed++;
-    prev_age = p.age;
-    // Alpha must always be smooth & bounded
-    const float a = NXLavaBackground::ComputeAlpha(p, 1.0f);
-    if (a < 0.0f || a > 0.20f)
-      return -4;
+    for (size_t i = 0; i < bg.Particles().size(); i++)
+    {
+      const auto& p = bg.Particles()[i];
+      if (p.age < prev_ages[i])
+        respawns_observed++;
+      prev_ages[i] = p.age;
+      const float a = NXLavaBackground::ComputeAlpha(p, 1.0f);
+      if (a < 0.0f || a > 0.10f)
+        return -9;
+    }
   }
   if (respawns_observed < 1)
-    return -5;
+    return -10;
 
   // Verify fade-in starts at exact zero opacity (zero popping on spawn)
   NXLavaBackground::Particle fresh{};
+  fresh.x = 640.0f;
+  fresh.y = 360.0f;
   fresh.age = 0.0f;
-  fresh.lifetime = 12.0f;
-  fresh.peak_alpha = 0.14f;
+  fresh.lifetime = 26.0f;
+  fresh.fade_in_frac = 0.28f;
+  fresh.fade_out_frac = 0.32f;
+  fresh.peak_alpha = 0.06f;
   if (NXLavaBackground::ComputeAlpha(fresh, 1.0f) != 0.0f)
-    return -6;
-  fresh.age = 6.0f;
-  if (NXLavaBackground::ComputeAlpha(fresh, 1.0f) < 0.13f)
-    return -7;
+    return -11;
+  fresh.age = 13.0f;
+  if (NXLavaBackground::ComputeAlpha(fresh, 1.0f) < 0.055f)
+    return -12;
 
-  return 7;
+  return 12;
 }
 
 int main()

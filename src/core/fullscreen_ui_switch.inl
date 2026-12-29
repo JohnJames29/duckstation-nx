@@ -610,23 +610,22 @@ void Stripes(ImDrawList* dl, float x, float top, float h)
 }
 
 // Genuine continuous dynamic lava-lamp particle system (26 particles across 8 sectors).
-// Particles continuously drift upward, sway, rotate, fade smoothly in/out, and respawn
-// seamlessly in the least-populated sector with freshly randomized parameters.
+// Calm, ultra-subtle multidirectional PlayStation symbol ambient background.
 void DrawFullScreenAmbientSymbols()
 {
   auto* dl = ImGui::GetWindowDrawList();
   const bool dark = s_theme == NXTheme::Dark;
   if (dark)
   {
-    const ImU32 glow_tr = IM_COL32(36, 78, 178, 24);
-    const ImU32 glow_bl = IM_COL32(30, 62, 152, 22);
+    const ImU32 glow_tr = IM_COL32(36, 78, 178, 16);
+    const ImU32 glow_bl = IM_COL32(30, 62, 152, 14);
     const ImU32 zero = IM_COL32(10, 13, 20, 0);
     dl->AddRectFilledMultiColor(Point(580, 0), Point(1280, 420), zero, glow_tr, zero, zero);
     dl->AddRectFilledMultiColor(Point(0, 320), Point(600, 720), zero, zero, zero, glow_bl);
   }
   else if (s_theme == NXTheme::Light)
   {
-    const ImU32 glow = IM_COL32(30, 100, 218, 12);
+    const ImU32 glow = IM_COL32(30, 100, 218, 10);
     const ImU32 zero = IM_COL32(216, 221, 229, 0);
     dl->AddRectFilledMultiColor(Point(580, 0), Point(1280, 420), zero, glow, zero, zero);
   }
@@ -636,16 +635,27 @@ void DrawFullScreenAmbientSymbols()
   if (s_animate_symbols && !s_reduce_animations)
     s_lava_bg.Update(ImGui::GetIO().DeltaTime);
 
-  const float theme_mult = dark ? 1.0f : 1.15f;
-  const float stroke = std::max(1.4f, LayoutScale(2.3f));
+  float theme_mult = 0.92f;
+  ImVec4 base_col(0.76f, 0.83f, 0.95f, 1.0f);
+  if (s_theme == NXTheme::Light)
+  {
+    theme_mult = 1.18f;
+    base_col = ImVec4(0.14f, 0.20f, 0.30f, 1.0f);
+  }
+  else if (s_theme == NXTheme::Anniversary)
+  {
+    theme_mult = 1.32f;
+    base_col = ImVec4(0.16f, 0.17f, 0.19f, 1.0f);
+  }
+  const float stroke = std::max(1.25f, LayoutScale(1.75f));
   for (const auto& p : s_lava_bg.Particles())
   {
     const float alpha = NXLavaBackground::ComputeAlpha(p, theme_mult);
-    if (alpha < 0.004f)
+    if (alpha < 0.002f)
       continue;
-    ImVec4 col = UIBackgroundTextColor;
+    ImVec4 col = base_col;
     col.w = alpha;
-    NXUIAssets::DrawRotatedSymbol(dl, p.shape, Point(NXLavaBackground::DrawX(p), p.y),
+    NXUIAssets::DrawRotatedSymbol(dl, p.shape, Point(NXLavaBackground::DrawX(p), NXLavaBackground::DrawY(p)),
                                   LayoutScale(NXLavaBackground::DrawRadius(p)), p.angle, Ink(col), stroke);
   }
 
