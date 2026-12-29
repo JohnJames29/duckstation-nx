@@ -156,6 +156,7 @@ struct AdjustImageState
   bool open = false;
   int open_frame = 0;
   bool forwarder_icon = false;
+  bool disc_art = false;
   std::string title;
   std::string dest_path;
   RGBA8Image src_img;
@@ -168,7 +169,8 @@ struct AdjustImageState
 AdjustImageState s_adjust_img;
 
 void OpenNXAdjustImageModal(const std::string& src_path, bool forwarder_icon, const std::string& title,
-                            const std::string& dest_path, std::function<void(const std::string&)> on_saved)
+                            const std::string& dest_path, std::function<void(const std::string&)> on_saved,
+                            bool disc_art = false)
 {
   RGBA8Image img;
   if (!img.LoadFromFile(src_path.c_str()) || !img.IsValid())
@@ -182,6 +184,7 @@ void OpenNXAdjustImageModal(const std::string& src_path, bool forwarder_icon, co
   s_adjust_img.open = true;
   s_adjust_img.open_frame = ImGui::GetFrameCount();
   s_adjust_img.forwarder_icon = forwarder_icon;
+  s_adjust_img.disc_art = disc_art;
   s_adjust_img.title = title;
   s_adjust_img.dest_path = dest_path;
   s_adjust_img.src_img = std::move(img);
@@ -423,6 +426,19 @@ std::string MakeCoverSavePath(const std::string& path, const std::string& serial
   return GameList::GetNewCoverImagePathForEntry(&dummy, "custom.png", false);
 }
 
+std::string MakeDiscArtSavePath(const std::string& raw_title)
+{
+  std::string safe = raw_title;
+  for (char& c : safe)
+  {
+    if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+      c = '_';
+  }
+  const std::string dir = Path::Combine(EmuFolders::Covers, "discs");
+  FileSystem::EnsureDirectoryExists(dir.c_str(), false);
+  return Path::Combine(dir, safe + ".png");
+}
+
 std::string MakeForwarderIconSavePath(const std::string& serial, const std::string& raw_title)
 {
   std::string base = serial.empty() ? raw_title : serial;
@@ -521,7 +537,9 @@ void DrawNXArtworkModals()
       ImDrawList* dl = ImGui::GetWindowDrawList();
       ImGui::PushFont(g_large_font);
       ImGui::TextColored(UIPrimaryTextColor, ICON_FA_SLIDERS_H "  Adjust Image - %s",
-                         s_adjust_img.forwarder_icon ? "HOME Icon (256x256)" : "Library Cover (512x512)");
+                         s_adjust_img.disc_art ? "Disc Art (512x512 Circle)"
+                           : s_adjust_img.forwarder_icon ? "HOME Icon (256x256)"
+                                                         : "Library Cover (512x512)");
       ImGui::PopFont();
       ImGui::TextColored(UIDisabledColor, "%s  |  Source: %ux%u", s_adjust_img.title.c_str(),
                          s_adjust_img.src_img.GetWidth(), s_adjust_img.src_img.GetHeight());
@@ -538,6 +556,15 @@ void DrawNXArtworkModals()
                             LayoutScale(s_adjust_img.forwarder_icon ? 24.0f : 10.0f));
       dl->AddRect(p0, p1, ImGui::GetColorU32(UITextHighlightColor),
                   LayoutScale(s_adjust_img.forwarder_icon ? 24.0f : 10.0f), 0, LayoutScale(2.0f));
+      if (s_adjust_img.disc_art)
+      {
+        const ImVec2 cc((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
+        const float rr = prev_px * 0.5f;
+        dl->AddCircle(cc, rr, ImGui::GetColorU32(UITextHighlightColor), 64, LayoutScale(2.2f));
+        dl->AddCircle(cc, rr * 0.28f, IM_COL32(255, 255, 255, 160), 48, LayoutScale(1.4f));
+        dl->AddCircleFilled(cc, rr * 0.145f, IM_COL32(10, 13, 20, 220), 32);
+        dl->AddCircle(cc, rr * 0.145f, IM_COL32(255, 255, 255, 200), 32, LayoutScale(1.6f));
+      }
 
       ImGui::InvisibleButton("##adj-drag", ImVec2(prev_px, prev_px));
       if (!child_open && ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 2.0f))
@@ -664,7 +691,7 @@ void DrawNXArtworkModals()
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
       if (s_art_modal.right_idx >= 0) s_art_modal.right_idx = std::min(std::max(0, n_right - 1), s_art_modal.right_idx + 1);
-      else s_art_modal.focus_idx = std::min(5, s_art_modal.focus_idx + 1);
+      else s_art_modal.focus_idx = std::min(6, s_art_modal.focus_idx + 1);
     }
     else if (pad_right && s_art_modal.right_idx < 0 && n_right > 0)
     {
@@ -714,7 +741,7 @@ void DrawNXArtworkModals()
 
       ImGui::SetCursorScreenPos(ImVec2(lp.x, lp.y + cov_sz + LayoutScale(14.0f)));
       ImGui::BeginGroup();
-      const ImVec2 absz(cov_sz, LayoutScale(38.0f));
+      const ImVec2 absz(cov_sz, LayoutScale(34.0f));
       const bool left_active = (s_art_modal.right_idx < 0);
       auto abtn = [&](int idx, const char* label) -> bool {
         const bool f = left_active && s_art_modal.focus_idx == idx;
@@ -734,8 +761,19 @@ void DrawNXArtworkModals()
           });
         }, filters);
       }
-      ImGui::Spacing();
-      if (abtn(1, ICON_FA_SLIDERS_H "  Adjust Current"))
+      if (abtn(1, ICON_FA_COMPACT_DISC "  Import Disc Art..."))
+      {
+        ImGuiFullscreen::FileSelectorFilters filters = {".png", ".jpg", ".jpeg", ".webp"};
+        OpenFileSelector(ICON_FA_COMPACT_DISC "  Choose Disc Art", false, [](const std::string& p) {
+          CloseFileSelector();
+          if (p.empty()) return;
+          const std::string dest = MakeDiscArtSavePath(s_art_modal.raw_title);
+          OpenNXAdjustImageModal(p, false, s_art_modal.clean_title, dest, [](const std::string&) {
+            ResetDashboardMedia();
+          }, true);
+        }, filters);
+      }
+      if (abtn(2, ICON_FA_SLIDERS_H "  Adjust Current"))
       {
         if (s_art_modal.current_cover.empty())
         {
@@ -749,17 +787,14 @@ void DrawNXArtworkModals()
                                  [](const std::string& saved) { s_art_modal.current_cover = saved; });
         }
       }
-      ImGui::Spacing();
-      if (abtn(2, ICON_FA_SEARCH "  SteamGridDB..."))
+      if (abtn(3, ICON_FA_SEARCH "  SteamGridDB..."))
       {
         if (!NXArtwork::HasApiKey()) OpenNXSteamGridDBKeyDialog();
         else StartArtworkSGDBSearch(s_art_modal.clean_title);
       }
-      ImGui::Spacing();
-      if (abtn(3, ICON_FA_KEY "  API Key"))
+      if (abtn(4, ICON_FA_KEY "  API Key"))
         OpenNXSteamGridDBKeyDialog();
-      ImGui::Spacing();
-      if (abtn(4, ICON_FA_TRASH "  Remove Cover"))
+      if (abtn(5, ICON_FA_TRASH "  Remove Cover"))
       {
         if (!s_art_modal.current_cover.empty())
         {
@@ -775,8 +810,7 @@ void DrawNXArtworkModals()
                                    });
         }
       }
-      ImGui::Spacing();
-      if (abtn(5, ICON_FA_TIMES "  Close (B)"))
+      if (abtn(6, ICON_FA_TIMES "  Close (B)"))
       {
         CloseNXArtworkModal();
         ImGui::EndGroup();

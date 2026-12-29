@@ -3307,13 +3307,14 @@ void ImGuiFullscreen::DrawNotifications(ImVec2& position, float spacing)
     const ImVec2 badge_max(badge_min.x + badge_size, badge_min.y + badge_size);
     if (is_trophy)
     {
-      dl->AddRectFilled(ImVec2(badge_min.x - LayoutScale(2.0f), badge_min.y - LayoutScale(2.0f)),
-                        ImVec2(badge_max.x + LayoutScale(2.0f), badge_max.y + LayoutScale(2.0f)),
-                        IM_COL32(0, 0, 0, (110 * opacity) / 255u), LayoutScale(8.0f));
-      dl->AddRect(ImVec2(badge_min.x - LayoutScale(2.0f), badge_min.y - LayoutScale(2.0f)),
-                  ImVec2(badge_max.x + LayoutScale(2.0f), badge_max.y + LayoutScale(2.0f)),
-                  (tier_accent & ~IM_COL32_A_MASK) | (((opacity * 190u) / 255u) << IM_COL32_A_SHIFT),
-                  LayoutScale(8.0f), 0, LayoutScale(1.2f));
+      const float pad = LayoutScale(2.0f);
+      dl->AddRectFilled(ImVec2(badge_min.x - pad, badge_min.y - pad),
+                        ImVec2(badge_max.x + pad, badge_max.y + pad),
+                        IM_COL32(8, 12, 20, (128 * opacity) / 255u), LayoutScale(9.0f));
+      dl->AddRect(ImVec2(badge_min.x - pad, badge_min.y - pad),
+                  ImVec2(badge_max.x + pad, badge_max.y + pad),
+                  (tier_accent & ~IM_COL32_A_MASK) | (((opacity * 195u) / 255u) << IM_COL32_A_SHIFT),
+                  LayoutScale(9.0f), 0, LayoutScale(1.2f));
     }
     if (!notif.badge_path.empty())
     {
@@ -3323,6 +3324,21 @@ void ImGuiFullscreen::DrawNotifications(ImVec2& position, float spacing)
         dl->AddImage(tex, badge_min, badge_max, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
                      IM_COL32(255, 255, 255, opacity));
       }
+    }
+    else if (is_trophy)
+    {
+#ifdef __SWITCH__
+      const char* trophy_rel = "nx/trophies/trophy_bronze.png";
+      if (notif.title.find("Platinum") != std::string::npos || notif.key == "achievement_mastery")
+        trophy_rel = "nx/trophies/trophy_platinum.png";
+      else if (notif.title.find("Gold") != std::string::npos)
+        trophy_rel = "nx/trophies/trophy_gold.png";
+      else if (notif.title.find("Silver") != std::string::npos)
+        trophy_rel = "nx/trophies/trophy_silver.png";
+      if (GPUTexture* ttex = GetCachedTexture(trophy_rel))
+        dl->AddImage(ttex, badge_min, badge_max, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                     IM_COL32(255, 255, 255, opacity));
+#endif
     }
 
     const ImVec2 title_min(badge_max.x + horizontal_spacing, box_min.y + vertical_padding);
@@ -3421,26 +3437,67 @@ void ImGuiFullscreen::SetTheme(bool light, bool anniversary)
   s_light_theme = light;
   s_anniversary_theme = anniversary;
 #ifdef __SWITCH__
-  // Shared surface roles for every fullscreen page, dialog and notification.
-  UIBackgroundColor = light ? (anniversary ? HEX_TO_IMVEC4(0xe5e8ee, 0xff) : HEX_TO_IMVEC4(0xdde1e9, 0xff))
-                            : HEX_TO_IMVEC4(0x0e1322, 0xff);
-  UIBackgroundTextColor = light ? HEX_TO_IMVEC4(0x161a22, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
-  UIBackgroundLineColor = light ? HEX_TO_IMVEC4(0xb8c0cc, 0xff) : HEX_TO_IMVEC4(0x25304b, 0xff);
-  UIBackgroundHighlightColor = light ? HEX_TO_IMVEC4(0xaacdfb, 0xff) : HEX_TO_IMVEC4(0x295be8, 0xff);
-  UIPopupBackgroundColor = light ? (anniversary ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0xe7ebf1, 0xff))
-                                 : HEX_TO_IMVEC4(0x151c2f, 0xff);
-  UIPrimaryColor = light ? (anniversary ? HEX_TO_IMVEC4(0xedf0f5, 0xff) : HEX_TO_IMVEC4(0xe7ebf1, 0xff))
-                         : HEX_TO_IMVEC4(0x151c2f, 0xff);
-  UIPrimaryLightColor = light ? HEX_TO_IMVEC4(0xb5d4fb, 0xff) : HEX_TO_IMVEC4(0x23335a, 0xff);
-  UIPrimaryDarkColor = light ? HEX_TO_IMVEC4(0xd2d7e0, 0xff) : HEX_TO_IMVEC4(0x0b101d, 0xff);
-  UIPrimaryTextColor = light ? HEX_TO_IMVEC4(0x161a22, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
-  UIDisabledColor = light ? HEX_TO_IMVEC4(0x5b6370, 0xff) : HEX_TO_IMVEC4(0x92a1c0, 0xff);
-  UITextHighlightColor = light ? HEX_TO_IMVEC4(0x1258a0, 0xff) : HEX_TO_IMVEC4(0x70b5ff, 0xff);
-  UIPrimaryLineColor = light ? HEX_TO_IMVEC4(0xb9c1cd, 0xff) : HEX_TO_IMVEC4(0x2c3959, 0xff);
-  UISecondaryColor = light ? HEX_TO_IMVEC4(0xd8dde6, 0xff) : HEX_TO_IMVEC4(0x1e2740, 0xff);
-  UISecondaryStrongColor = light ? HEX_TO_IMVEC4(0x2472d4, 0xff) : HEX_TO_IMVEC4(0x2f6bff, 0xff);
-  UISecondaryWeakColor = light ? HEX_TO_IMVEC4(0xc8defa, 0xff) : HEX_TO_IMVEC4(0x192a56, 0xff);
-  UISecondaryTextColor = light ? HEX_TO_IMVEC4(0x161a22, 0xff) : HEX_TO_IMVEC4(0xf4f7ff, 0xff);
+  // Completely redesigned surface palettes:
+  //   Dark:        Obsidian OLED (#0A0D14 bg, #141A26 surface, #3B82F6 accent)
+  //   Light:       Nordic Mist Light Grey (#D8DDE5 bg, #E8ECF1 surface, NO pure white)
+  //   Anniversary: 1994 Heritage Grey (#C9CAC4 bg, #DCDDD7 surface, #165AC8 accent)
+  if (!light)
+  {
+    UIBackgroundColor = HEX_TO_IMVEC4(0x0a0d14, 0xff);
+    UIBackgroundTextColor = HEX_TO_IMVEC4(0xf3f6fc, 0xff);
+    UIBackgroundLineColor = HEX_TO_IMVEC4(0x232d42, 0xff);
+    UIBackgroundHighlightColor = HEX_TO_IMVEC4(0x2563eb, 0xff);
+    UIPopupBackgroundColor = HEX_TO_IMVEC4(0x121824, 0xf6);
+    UIPrimaryColor = HEX_TO_IMVEC4(0x141a26, 0xec);
+    UIPrimaryLightColor = HEX_TO_IMVEC4(0x1d2536, 0xff);
+    UIPrimaryDarkColor = HEX_TO_IMVEC4(0x0e131d, 0xff);
+    UIPrimaryTextColor = HEX_TO_IMVEC4(0xf3f6fc, 0xff);
+    UIDisabledColor = HEX_TO_IMVEC4(0x8e9bb5, 0xff);
+    UITextHighlightColor = HEX_TO_IMVEC4(0x60a5fa, 0xff);
+    UIPrimaryLineColor = HEX_TO_IMVEC4(0x2a354d, 0xff);
+    UISecondaryColor = HEX_TO_IMVEC4(0x192131, 0xff);
+    UISecondaryStrongColor = HEX_TO_IMVEC4(0x3b82f6, 0xff);
+    UISecondaryWeakColor = HEX_TO_IMVEC4(0x17294a, 0xff);
+    UISecondaryTextColor = HEX_TO_IMVEC4(0xf3f6fc, 0xff);
+  }
+  else if (!anniversary)
+  {
+    UIBackgroundColor = HEX_TO_IMVEC4(0xd8dde5, 0xff);
+    UIBackgroundTextColor = HEX_TO_IMVEC4(0x161c26, 0xff);
+    UIBackgroundLineColor = HEX_TO_IMVEC4(0xb5bfce, 0xff);
+    UIBackgroundHighlightColor = HEX_TO_IMVEC4(0x9bc0f7, 0xff);
+    UIPopupBackgroundColor = HEX_TO_IMVEC4(0xeceff4, 0xf8);
+    UIPrimaryColor = HEX_TO_IMVEC4(0xe8ecf1, 0xf0);
+    UIPrimaryLightColor = HEX_TO_IMVEC4(0xc5daf8, 0xff);
+    UIPrimaryDarkColor = HEX_TO_IMVEC4(0xccd3de, 0xff);
+    UIPrimaryTextColor = HEX_TO_IMVEC4(0x161c26, 0xff);
+    UIDisabledColor = HEX_TO_IMVEC4(0x586578, 0xff);
+    UITextHighlightColor = HEX_TO_IMVEC4(0x1e64da, 0xff);
+    UIPrimaryLineColor = HEX_TO_IMVEC4(0xb5bfce, 0xff);
+    UISecondaryColor = HEX_TO_IMVEC4(0xf2f4f8, 0xff);
+    UISecondaryStrongColor = HEX_TO_IMVEC4(0x1e64da, 0xff);
+    UISecondaryWeakColor = HEX_TO_IMVEC4(0xc9dcf8, 0xff);
+    UISecondaryTextColor = HEX_TO_IMVEC4(0x161c26, 0xff);
+  }
+  else
+  {
+    UIBackgroundColor = HEX_TO_IMVEC4(0xc9cac4, 0xff);
+    UIBackgroundTextColor = HEX_TO_IMVEC4(0x1b1e23, 0xff);
+    UIBackgroundLineColor = HEX_TO_IMVEC4(0xa5a89f, 0xff);
+    UIBackgroundHighlightColor = HEX_TO_IMVEC4(0x9cb9e8, 0xff);
+    UIPopupBackgroundColor = HEX_TO_IMVEC4(0xe3e4df, 0xf8);
+    UIPrimaryColor = HEX_TO_IMVEC4(0xdcddd7, 0xf2);
+    UIPrimaryLightColor = HEX_TO_IMVEC4(0xc8d4e8, 0xff);
+    UIPrimaryDarkColor = HEX_TO_IMVEC4(0xbabcb5, 0xff);
+    UIPrimaryTextColor = HEX_TO_IMVEC4(0x1b1e23, 0xff);
+    UIDisabledColor = HEX_TO_IMVEC4(0x545861, 0xff);
+    UITextHighlightColor = HEX_TO_IMVEC4(0x165ac8, 0xff);
+    UIPrimaryLineColor = HEX_TO_IMVEC4(0xa5a89f, 0xff);
+    UISecondaryColor = HEX_TO_IMVEC4(0xe8e9e4, 0xff);
+    UISecondaryStrongColor = HEX_TO_IMVEC4(0x165ac8, 0xff);
+    UISecondaryWeakColor = HEX_TO_IMVEC4(0xc5d0e3, 0xff);
+    UISecondaryTextColor = HEX_TO_IMVEC4(0x1b1e23, 0xff);
+  }
   return;
 #endif
 

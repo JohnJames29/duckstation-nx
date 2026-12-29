@@ -13,6 +13,8 @@ add_library(core
   nx_artwork.h
   nx_trophies.cpp
   nx_trophies.h
+  nx_ui_assets.cpp
+  nx_ui_assets.h
   offline_achievements.cpp
   offline_achievements.h
   analog_controller.cpp

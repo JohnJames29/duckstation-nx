@@ -30,6 +30,7 @@
 #ifdef __SWITCH__
 #include "nx_artwork.h"
 #include "nx_trophies.h"
+#include "nx_ui_assets.h"
 #include "nx_compatibility.h"
 #include "nx_card_storage.h"
 #include "nx_dashboard_navigation.h"
@@ -1072,11 +1073,17 @@ bool FullscreenUI::LoadResources()
   for (u32 i = 0; i < static_cast<u32>(GameDatabase::CompatibilityRating::Count); i++)
     s_game_compatibility_textures[i] = LoadTexture(TinyString::from_format("fullscreenui/star-{}.png", i).c_str());
 
+#ifdef __SWITCH__
+  NXUIAssets::Initialize();
+#endif
   return true;
 }
 
 void FullscreenUI::DestroyResources()
 {
+#ifdef __SWITCH__
+  NXUIAssets::Shutdown();
+#endif
   s_app_icon_texture.reset();
   s_fallback_playlist_texture.reset();
   s_fallback_psf_texture.reset();
@@ -5846,130 +5853,41 @@ void FullscreenUI::DrawSwitchSymbol(ImDrawList* dl, int shape, float x, float y,
 
 void FullscreenUI::DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float rounding, bool focused)
 {
+  const float rad = LayoutScale(rounding);
   if (s_theme == NXTheme::Anniversary)
   {
-    dl->AddRectFilled(a, b, ImGui::GetColorU32(UIPrimaryColor), LayoutScale(rounding));
-    const float h = (b.y - a.y - LayoutScale(4)) * 0.25f;
+    dl->AddRectFilled(a, b, ImGui::GetColorU32(UIPrimaryLightColor), rad);
+    const float h = (b.y - a.y - LayoutScale(6)) * 0.25f;
     for (int j = 0; j < 4; j++)
-      dl->AddRectFilled(ImVec2(a.x + LayoutScale(2), a.y + LayoutScale(2) + j * h),
-                        ImVec2(a.x + LayoutScale(7), a.y + LayoutScale(2) + (j + 1) * h),
+      dl->AddRectFilled(ImVec2(a.x + LayoutScale(3), a.y + LayoutScale(3) + j * h),
+                        ImVec2(a.x + LayoutScale(7), a.y + LayoutScale(3) + (j + 1) * h),
                         ImGuiFullscreen::AnniversaryColors[j]);
-    dl->AddRect(a, b, ImGui::GetColorU32(focused ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(rounding), 0,
-                LayoutScale(focused ? 2.0f : 1.0f));
+    dl->AddRect(a, b, ImGui::GetColorU32(focused ? UITextHighlightColor : UIPrimaryLineColor), rad, 0,
+                LayoutScale(focused ? 1.8f : 1.0f));
     return;
   }
   if (!focused)
   {
-    const ImVec4 muted = ImGuiFullscreen::ModAlpha(UISecondaryWeakColor, s_theme == NXTheme::Light ? 0.72f : 0.60f);
-    dl->AddRectFilled(a, b, ImGui::GetColorU32(muted), LayoutScale(rounding));
-    dl->AddRectFilled(ImVec2(a.x + LayoutScale(2), a.y + LayoutScale(7)),
-                      ImVec2(a.x + LayoutScale(6), b.y - LayoutScale(7)),
-                      ImGui::GetColorU32(UISecondaryStrongColor), LayoutScale(2.0f));
+    const ImVec4 muted = ImGuiFullscreen::ModAlpha(UISecondaryWeakColor, s_theme == NXTheme::Light ? 0.78f : 0.68f);
+    dl->AddRectFilled(a, b, ImGui::GetColorU32(muted), rad);
     dl->AddRect(a, b, ImGui::GetColorU32(ImGuiFullscreen::ModAlpha(UISecondaryStrongColor, 0.45f)),
-                LayoutScale(rounding), 0, LayoutScale(1.0f));
+                rad, 0, LayoutScale(1.0f));
     return;
   }
-  const ImU32 left_col = s_theme == NXTheme::Light ? IM_COL32(33, 104, 204, 255) : IM_COL32(41, 92, 232, 255);
-  const ImU32 right_col = s_theme == NXTheme::Light ? IM_COL32(58, 136, 240, 255) : IM_COL32(72, 128, 255, 255);
-  const ImU32 glow_col = s_theme == NXTheme::Light ? IM_COL32(39, 119, 217, 50) : IM_COL32(66, 132, 255, 62);
-  const ImU32 border_col = s_theme == NXTheme::Light ? IM_COL32(20, 82, 168, 255) : IM_COL32(150, 205, 255, 255);
-  dl->AddRectFilled(a - LayoutScale(3, 3), b + LayoutScale(3, 3), glow_col, LayoutScale(rounding + 3));
-  dl->AddRectFilledMultiColor(a, b, left_col, right_col, right_col, left_col);
-  dl->AddRect(a, b, border_col, LayoutScale(rounding), 0, LayoutScale(2.2f));
+  const ImU32 fill_col = s_theme == NXTheme::Light ? IM_COL32(30, 100, 218, 255) : IM_COL32(59, 130, 246, 255);
+  const ImU32 glow_col = s_theme == NXTheme::Light ? IM_COL32(30, 100, 218, 42) : IM_COL32(59, 130, 246, 56);
+  const ImU32 border_col = s_theme == NXTheme::Light ? IM_COL32(18, 72, 168, 220) : IM_COL32(147, 197, 253, 210);
+  dl->AddRectFilled(a - LayoutScale(2, 2), b + LayoutScale(2, 2), glow_col, rad + LayoutScale(2));
+  dl->AddRectFilled(a, b, fill_col, rad);
+  dl->AddRect(a, b, border_col, rad, 0, LayoutScale(1.6f));
 }
 
 void FullscreenUI::DrawSwitchControllersBar(ImDrawList* dl, float start_x)
 {
-  const auto px = [](float v) { return std::floor(LayoutScale(v) + 0.5f); };
-  const auto pt = [&px](float x, float y) { return ImVec2(px(x), px(y)); };
-  const ImU32 color = ImGui::GetColorU32(UIBackgroundTextColor);
-  const ImU32 subtle = ImGui::GetColorU32(UIDisabledColor);
-  const ImU32 line = ImGui::GetColorU32(UIBackgroundLineColor);
-  const float stroke = std::max(1.5f, LayoutScale(1.8f));
-  const float cy = 690.5f;
-  ImFont* const num_font = g_medium_font ? g_medium_font : g_large_font;
-  const float num_px = LayoutScale(16.0f);
-
-  float x = start_x;
-  for (u32 p = 0; p < SwitchInputSource::NUM_CONTROLLERS; p++)
-  {
-    const u32 style = SwitchInputSource::PhysicalStyle(p);
-    if (!style)
-      continue;
-
-    if (x > start_x)
-      dl->AddLine(pt(x - 12.0f, cy - 13.0f), pt(x - 12.0f, cy + 13.0f), line, std::max(1.0f, LayoutScale(1.2f)));
-
-    float icon_w = 0.0f;
-    if (style & HidNpadStyleTag_NpadHandheld)
-    {
-      icon_w = 44.0f;
-      dl->AddRect(pt(x, cy - 11.0f), pt(x + icon_w, cy + 11.0f), color, LayoutScale(4.5f), 0, stroke);
-      dl->AddLine(pt(x + 9.5f, cy - 10.5f), pt(x + 9.5f, cy + 10.5f), color, std::max(1.0f, LayoutScale(1.2f)));
-      dl->AddLine(pt(x + 34.5f, cy - 10.5f), pt(x + 34.5f, cy + 10.5f), color, std::max(1.0f, LayoutScale(1.2f)));
-      dl->AddRect(pt(x + 12.5f, cy - 8.0f), pt(x + 31.5f, cy + 8.0f), subtle, LayoutScale(1.5f), 0, std::max(1.0f, LayoutScale(1.1f)));
-      dl->AddCircleFilled(pt(x + 4.8f, cy - 4.0f), LayoutScale(2.0f), color, 12);
-      dl->AddCircleFilled(pt(x + 39.2f, cy + 3.5f), LayoutScale(2.0f), color, 12);
-    }
-    else if (style & HidNpadStyleTag_NpadJoyDual)
-    {
-      icon_w = 28.0f;
-      for (int j = 0; j < 2; j++)
-      {
-        const float jx = x + j * 16.0f;
-        dl->AddRect(pt(jx, cy - 12.0f), pt(jx + 12.0f, cy + 12.0f), color, LayoutScale(4.5f), 0, stroke);
-        dl->AddCircleFilled(pt(jx + 6.0f, j == 0 ? cy - 5.0f : cy + 5.0f), LayoutScale(2.1f), color, 12);
-        dl->AddCircleFilled(pt(jx + 6.0f, j == 0 ? cy + 4.5f : cy - 4.5f), LayoutScale(1.5f), color, 10);
-      }
-    }
-    else if (style & (HidNpadStyleTag_NpadJoyLeft | HidNpadStyleTag_NpadJoyRight))
-    {
-      icon_w = 34.0f;
-      const bool left = (style & HidNpadStyleTag_NpadJoyLeft) != 0;
-      dl->AddRect(pt(x, cy - 8.5f), pt(x + icon_w, cy + 8.5f), color, LayoutScale(5.5f), 0, stroke);
-      dl->AddCircleFilled(pt(x + (left ? 9.5f : 24.5f), cy), LayoutScale(2.5f), color, 12);
-      const float bx = x + (left ? 24.0f : 10.0f);
-      for (const ImVec2 off : {ImVec2(-2.6f, 0.0f), ImVec2(2.6f, 0.0f), ImVec2(0.0f, -2.6f), ImVec2(0.0f, 2.6f)})
-        dl->AddCircleFilled(pt(bx + off.x, cy + off.y), LayoutScale(1.15f), color, 8);
-    }
-    else
-    {
-      // Authentic Nintendo Switch Pro Controller outline (and GC variant if connected)
-      icon_w = 38.0f;
-      const ImU32 bg = ImGui::GetColorU32(UIBackgroundColor);
-      dl->AddRectFilled(pt(x + 3.0f, cy - 10.5f), pt(x + 35.0f, cy + 5.5f), color, LayoutScale(7.5f));
-      dl->AddRectFilled(pt(x + 4.8f, cy - 8.7f), pt(x + 33.2f, cy + 3.7f), bg, LayoutScale(6.0f));
-      // Flared angled grips
-      const ImVec2 lg[4] = {pt(x + 3.5f, cy - 2.0f), pt(x + 12.5f, cy + 1.0f), pt(x + 8.5f, cy + 11.5f), pt(x + 1.0f, cy + 9.5f)};
-      const ImVec2 rg[4] = {pt(x + 25.5f, cy + 1.0f), pt(x + 34.5f, cy - 2.0f), pt(x + 37.0f, cy + 9.5f), pt(x + 29.5f, cy + 11.5f)};
-      dl->AddQuad(lg[0], lg[1], lg[2], lg[3], color, stroke);
-      dl->AddQuad(rg[0], rg[1], rg[2], rg[3], color, stroke);
-      dl->AddRectFilled(pt(x + 5.0f, cy - 8.5f), pt(x + 33.0f, cy + 3.5f), bg, LayoutScale(5.5f));
-      // Shoulder trigger accents
-      dl->AddLine(pt(x + 7.0f, cy - 11.0f), pt(x + 14.5f, cy - 11.0f), color, std::max(1.2f, LayoutScale(1.4f)));
-      dl->AddLine(pt(x + 23.5f, cy - 11.0f), pt(x + 31.0f, cy - 11.0f), color, std::max(1.2f, LayoutScale(1.4f)));
-      // Upper-left thumbstick
-      dl->AddCircle(pt(x + 10.5f, cy - 4.2f), LayoutScale(2.7f), color, 12, std::max(1.1f, LayoutScale(1.3f)));
-      // Lower-left '+' D-pad
-      dl->AddLine(pt(x + 12.0f, cy + 1.5f), pt(x + 16.4f, cy + 1.5f), color, std::max(1.2f, LayoutScale(1.5f)));
-      dl->AddLine(pt(x + 14.2f, cy - 0.7f), pt(x + 14.2f, cy + 3.7f), color, std::max(1.2f, LayoutScale(1.5f)));
-      // Center '-' / '+' bridge ticks
-      dl->AddLine(pt(x + 15.6f, cy - 5.2f), pt(x + 17.6f, cy - 5.2f), subtle, std::max(1.0f, LayoutScale(1.2f)));
-      dl->AddLine(pt(x + 20.4f, cy - 5.2f), pt(x + 22.4f, cy - 5.2f), subtle, std::max(1.0f, LayoutScale(1.2f)));
-      // Upper-right ABXY diamond
-      for (const ImVec2 off : {ImVec2(0.0f, -2.3f), ImVec2(2.3f, 0.0f), ImVec2(0.0f, 2.3f), ImVec2(-2.3f, 0.0f)})
-        dl->AddCircleFilled(pt(x + 27.8f + off.x, cy - 3.8f + off.y), LayoutScale(1.05f), color, 8);
-      // Lower-right thumbstick
-      dl->AddCircle(pt(x + 23.5f, cy + 1.5f), LayoutScale(2.7f), color, 12, std::max(1.1f, LayoutScale(1.3f)));
-    }
-
-    char num[2] = {static_cast<char>('1' + p), 0};
-    const ImVec2 ns = num_font->CalcTextSizeA(num_px, FLT_MAX, 0.0f, num);
-    const float nx = px(x + icon_w + 6.0f);
-    const float ny = std::floor(pt(0.0f, cy).y - ns.y * 0.5f + 0.5f);
-    dl->AddText(num_font, num_px, ImVec2(nx, ny), subtle, num);
-    x += icon_w + 30.0f;
-  }
+  const bool dark = s_theme == NXTheme::Dark;
+  NXUIAssets::DrawRealisticControllersBar(dl, LayoutScale(start_x), LayoutScale(690.5f),
+                                          ImGui::GetColorU32(UIBackgroundTextColor),
+                                          ImGui::GetColorU32(UIDisabledColor), dark);
 }
 
 float FullscreenUI::MeasureSwitchButtonHint(const char* key, const char* label)
@@ -6029,26 +5947,30 @@ void FullscreenUI::DrawPauseMenu()
   const auto ink = [](const ImVec4& c) { return ImGui::GetColorU32(c); };
 
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
-  const ImU32 bg_left = dark ? IM_COL32(11, 16, 32, static_cast<int>(248 * qease))
-                             : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.97f * qease));
-  const ImU32 bg_mid = dark ? IM_COL32(14, 19, 34, static_cast<int>(215 * qease))
-                            : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.84f * qease));
-  const ImU32 bg_right = dark ? IM_COL32(14, 19, 34, static_cast<int>(52 * qease))
-                              : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.24f * qease));
-  dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(pt(560, 0).x, display_size.y), bg_left, bg_mid, bg_mid, bg_left);
-  dl->AddRectFilledMultiColor(ImVec2(pt(560, 0).x, 0), display_size, bg_mid, bg_right, bg_right, bg_mid);
+  // Clean dimmed backdrop over live gameplay + frosted floating left dock + circular disc info card
+  const ImU32 backdrop = dark ? IM_COL32(6, 9, 15, static_cast<int>(192 * qease))
+                              : ImGui::GetColorU32(ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.80f * qease));
+  dl->AddRectFilled(ImVec2(0, 0), display_size, backdrop);
 
-  // Header
-  dl->AddImage(s_app_icon_texture.get(), pt(24, 16), pt(66, 58));
-  dl->AddText(g_large_font, LayoutScale(24), ImVec2(std::floor(pt(76, 14).x + 0.5f), std::floor(pt(76, 14).y + 0.5f)),
-              ink(UIBackgroundTextColor), "DuckStation");
-  dl->AddText(g_medium_font, LayoutScale(15), ImVec2(std::floor(pt(77, 41).x + 0.5f), std::floor(pt(77, 41).y + 0.5f)),
-              ink(UIDisabledColor), "Quick Menu");
-  static constexpr ImU32 ps_colors[4] = {
-    IM_COL32(72, 209, 180, 255), IM_COL32(236, 108, 134, 255),
-    IM_COL32(94, 168, 255, 255), IM_COL32(208, 132, 245, 255)};
-  for (int i = 0; i < 4; i++)
-    DrawSwitchSymbol(dl, i, 568.0f + i * 44.0f, 34.0f, 10.5f, ps_colors[i], 2.2f);
+  // Frosted floating Quick Menu dock card on the left
+  const ImVec2 dock_a = pt(26 + qslide, 22);
+  const ImVec2 dock_b = pt(406 + qslide, 638);
+  const ImU32 dock_bg = dark ? IM_COL32(16, 22, 34, static_cast<int>(236 * qease))
+                             : ImGui::GetColorU32(ImVec4(UIPrimaryColor.x, UIPrimaryColor.y, UIPrimaryColor.z, 0.94f * qease));
+  const ImU32 dock_border = dark ? IM_COL32(58, 74, 108, static_cast<int>(180 * qease))
+                                 : ink(ImVec4(UIPrimaryLineColor.x, UIPrimaryLineColor.y, UIPrimaryLineColor.z, qease));
+  dl->AddRectFilled(dock_a + LayoutScale(0, 8), dock_b + LayoutScale(0, 8), IM_COL32(0, 0, 0, static_cast<int>(90 * qease)), LayoutScale(20));
+  dl->AddRectFilled(dock_a, dock_b, dock_bg, LayoutScale(20));
+  dl->AddRect(dock_a, dock_b, dock_border, LayoutScale(20), 0, LayoutScale(1.2f));
+
+  // Header inside dock
+  dl->AddImage(s_app_icon_texture.get(), pt(48 + qslide, 40), pt(84 + qslide, 76));
+  dl->AddText(g_large_font, LayoutScale(22), ImVec2(std::floor(pt(94 + qslide, 38).x + 0.5f), std::floor(pt(94 + qslide, 38).y + 0.5f)),
+              ink(UIBackgroundTextColor), "Quick Menu");
+  dl->AddText(g_medium_font, LayoutScale(13.5f), ImVec2(std::floor(pt(95 + qslide, 63).x + 0.5f), std::floor(pt(95 + qslide, 63).y + 0.5f)),
+              ink(UIDisabledColor), "DuckStation-NX");
+  dl->AddLine(pt(46 + qslide, 90), pt(386 + qslide, 90), ink(UIBackgroundLineColor));
+
   if (anniversary)
     ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 0), LayoutScale(60));
 
@@ -6056,62 +5978,50 @@ void FullscreenUI::DrawPauseMenu()
   const std::string& title = System::GetGameTitle();
   const std::string& serial = System::GetGameSerial();
 
-  // Center-right game info card beside vertical divider
-  dl->AddLine(pt(418, 128), pt(418, 628), ink(UIBackgroundLineColor));
+  // Floating frosted circular-disc game card in the center-right
+  const ImVec2 card_a = pt(436 + qslide * 0.5f, 22);
+  const ImVec2 card_b = pt(826 + qslide * 0.5f, 224);
+  dl->AddRectFilled(card_a + LayoutScale(0, 8), card_b + LayoutScale(0, 8), IM_COL32(0, 0, 0, static_cast<int>(82 * qease)), LayoutScale(20));
+  dl->AddRectFilled(card_a, card_b, dock_bg, LayoutScale(20));
+  dl->AddRect(card_a, card_b, dock_border, LayoutScale(20), 0, LayoutScale(1.2f));
   {
     GPUTexture* const cover = GetCoverForCurrentGame();
-    const ImVec2 ca = pt(444, 148), cb = pt(554, 258);
-    dl->AddRectFilled(ca, cb, ink(UIPrimaryDarkColor), LayoutScale(8));
-    if (cover)
-    {
-      const ImRect fit = CenterImage(ImRect(ca, cb), ImVec2(static_cast<float>(cover->GetWidth()),
-                                                           static_cast<float>(cover->GetHeight())));
-      dl->AddImageRounded(cover, fit.Min, fit.Max, {0, 0}, {1, 1}, IM_COL32_WHITE, LayoutScale(8));
-    }
-    dl->AddRect(ca, cb, ink(UIPrimaryLineColor), LayoutScale(8));
+    const ImVec2 disc_center = pt(522 + qslide * 0.5f, 123);
+    const float spin_ang = s_reduce_animations ? 0.0f : static_cast<float>(ImGui::GetTime() * 0.35);
+    const ImU32 glow = dark ? IM_COL32(96, 165, 250, 220) : IM_COL32(30, 100, 218, 200);
+    NXUIAssets::DrawTexturedDisc(dl, cover, disc_center, LayoutScale(68.0f), spin_ang,
+                                 IM_COL32_WHITE, false, dark, glow, false);
 
-    dl->PushClipRect(pt(570, 148), pt(820, 224), true);
-    dl->AddText(g_large_font, LayoutScale(22), ImVec2(std::floor(pt(570, 152).x + 0.5f), std::floor(pt(570, 152).y + 0.5f)),
-                ink(UIBackgroundTextColor), title.c_str(), nullptr, LayoutScale(246));
+    dl->PushClipRect(pt(608 + qslide * 0.5f, 44), pt(810 + qslide * 0.5f, 114), true);
+    dl->AddText(g_large_font, LayoutScale(20), ImVec2(std::floor(pt(608 + qslide * 0.5f, 46).x + 0.5f), std::floor(pt(608 + qslide * 0.5f, 46).y + 0.5f)),
+                ink(UIBackgroundTextColor), title.c_str(), nullptr, LayoutScale(198));
     dl->PopClipRect();
-
-    const ImVec2 ba = pt(570, 212), bb = pt(616, 234);
-    dl->AddRectFilled(ba, bb, ink(UIPrimaryDarkColor), LayoutScale(5));
-    dl->AddRect(ba, bb, ink(UIPrimaryLineColor), LayoutScale(5));
-    const ImVec2 ps1_sz = g_medium_font->CalcTextSizeA(LayoutScale(14), FLT_MAX, 0.0f, "PS1");
-    dl->AddText(g_medium_font, LayoutScale(14),
-                ImVec2(std::floor((ba.x + bb.x - ps1_sz.x) * 0.5f + 0.5f), std::floor((ba.y + bb.y - ps1_sz.y) * 0.5f + 0.5f)),
-                ink(UIDisabledColor), "PS1");
-
-    dl->AddLine(pt(444, 278), pt(780, 278), ink(UIBackgroundLineColor));
 
     const std::time_t played = (serial.empty() ? 0 : GameList::GetCachedPlayedTimeForSerial(serial)) +
                                static_cast<std::time_t>(System::GetSessionPlayedTime());
-    const std::string time_str = fmt::format("{:02}:{:02}:{:02}", played / 3600, played / 60 % 60, played % 60);
-    dl->AddText(g_medium_font, LayoutScale(16.5f), ImVec2(std::floor(pt(444, 294).x + 0.5f), std::floor(pt(444, 294).y + 0.5f)),
-                ink(UIDisabledColor), ICON_FA_CLOCK "   Play Time");
-    const ImVec2 ts = g_medium_font->CalcTextSizeA(LayoutScale(16.5f), FLT_MAX, 0.0f, time_str.c_str());
-    dl->AddText(g_medium_font, LayoutScale(16.5f),
-                ImVec2(std::floor(pt(780, 294).x - ts.x + 0.5f), std::floor(pt(780, 294).y + 0.5f)),
-                ink(UIBackgroundTextColor), time_str.c_str());
+    const std::string time_str = fmt::format(ICON_FA_CLOCK "  {:02}:{:02}:{:02}", played / 3600, played / 60 % 60, played % 60);
+    dl->AddText(g_medium_font, LayoutScale(15.0f), ImVec2(std::floor(pt(608 + qslide * 0.5f, 98).x + 0.5f), std::floor(pt(608 + qslide * 0.5f, 98).y + 0.5f)),
+                ink(UIDisabledColor), time_str.c_str());
 
     const auto [unlocked, total] = Achievements::GetCoreAchievementSummary();
-    const std::string trophy_str = total ? fmt::format("{} / {} ({:.0f}%)", unlocked, total, 100.0 * unlocked / total) : "Not loaded";
-    dl->AddText(g_medium_font, LayoutScale(16.5f), ImVec2(std::floor(pt(444, 330).x + 0.5f), std::floor(pt(444, 330).y + 0.5f)),
-                ink(UIDisabledColor), ICON_FA_TROPHY "   Trophies");
-    const ImVec2 trs = g_medium_font->CalcTextSizeA(LayoutScale(16.5f), FLT_MAX, 0.0f, trophy_str.c_str());
-    dl->AddText(g_medium_font, LayoutScale(16.5f),
-                ImVec2(std::floor(pt(780, 330).x - trs.x + 0.5f), std::floor(pt(780, 330).y + 0.5f)),
+    const std::string trophy_str = total ? fmt::format("{} / {} ({:.0f}%)", unlocked, total, 100.0 * unlocked / total) : "No set loaded";
+    NXUIAssets::DrawTrophyIcon(dl, (total && unlocked == total) ? NXUIAssets::TrophyIcon::Complete100 : NXUIAssets::TrophyIcon::Gold,
+                               pt(619 + qslide * 0.5f, 140), 20.0f, total == 0);
+    dl->AddText(g_medium_font, LayoutScale(15.0f), ImVec2(std::floor(pt(636 + qslide * 0.5f, 132).x + 0.5f), std::floor(pt(636 + qslide * 0.5f, 132).y + 0.5f)),
                 ink(UIBackgroundTextColor), trophy_str.c_str());
+
+    const std::string serial_txt = serial.empty() ? "PS1" : fmt::format("PS1  |  {}", serial);
+    dl->AddText(g_medium_font, LayoutScale(13.0f), ImVec2(std::floor(pt(608 + qslide * 0.5f, 168).x + 0.5f), std::floor(pt(608 + qslide * 0.5f, 168).y + 0.5f)),
+                ink(UIDisabledColor), serial_txt.c_str());
   }
 
-  // Left Quick Menu list
-  if (BeginFullscreenWindow(pt(24 + qslide, 104), pt(382, 548), "pause_menu", ImVec4(0, 0, 0, 0), 0.0f, 6.0f,
+  // Left Quick Menu list inside floating frosted dock
+  if (BeginFullscreenWindow(pt(34 + qslide, 98), pt(364, 528), "pause_menu", ImVec4(0, 0, 0, 0), 0.0f, 6.0f,
                             ImGuiWindowFlags_NoBackground))
   {
     const bool just_focused = ResetFocusHere();
     auto* wdl = ImGui::GetWindowDrawList();
-    const float item_w = LayoutScale(366);
+    const float item_w = LayoutScale(348);
     const float item_h = LayoutScale(37);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(3)));
     ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
@@ -6148,8 +6058,8 @@ void FullscreenUI::DrawPauseMenu()
           s_quick_pill_y = q_active_y;
         else
           s_quick_pill_y += (q_active_y - s_quick_pill_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 20.0f);
-        const ImVec2 pa(pt(24 + qslide, 0).x + LayoutScale(8.0f), s_quick_pill_y);
-        DrawSwitchActivePill(wdl, pa, pa + ImVec2(item_w, item_h), 8.0f, true);
+        const ImVec2 pa(pt(34 + qslide, 0).x + LayoutScale(8.0f), s_quick_pill_y);
+        DrawSwitchActivePill(wdl, pa, pa + ImVec2(item_w, item_h), 10.0f, true);
       }
       for (const auto& q : qdraws)
       {
@@ -6377,23 +6287,31 @@ void FullscreenUI::DrawPauseMenu()
 
   Achievements::DrawPauseMenuOverlays();
 
-  // Switch Quick Menu Footer
+  // Switch Quick Menu Footer with realistic controllers + official Kenney Switch prompts
   dl->AddLine(pt(0, 661), pt(1280, 661), ink(UIBackgroundLineColor));
   DrawSwitchControllersBar(dl, 31.0f);
   if (anniversary)
     ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 662), LayoutScale(58));
   const bool swapped = std::strcmp(ConfirmKeyIcon(), ICON_PF_BUTTON_B) == 0;
-  const char* confirm_key = swapped ? "B" : "A";
-  const char* cancel_key = swapped ? "A" : "B";
-  const float right_x = anniversary ? 1154.0f : 1252.0f;
-  const float total_w = MeasureSwitchButtonHint("Y", "Controls") + MeasureSwitchButtonHint("X", "Options") +
-                        MeasureSwitchButtonHint(cancel_key, "Back") + MeasureSwitchButtonHint(confirm_key, "Confirm") -
-                        24.0f;
-  float hx = right_x - total_w;
-  hx += DrawSwitchButtonHint(dl, hx, 678.0f, "Y", "Controls");
-  hx += DrawSwitchButtonHint(dl, hx, 678.0f, "X", "Options");
-  hx += DrawSwitchButtonHint(dl, hx, 678.0f, cancel_key, "Back");
-  DrawSwitchButtonHint(dl, hx, 678.0f, confirm_key, "Confirm");
+  const float right_x = anniversary ? LayoutScale(1154.0f) : LayoutScale(1250.0f);
+  const NXUIAssets::PromptIcon confirm_ic = swapped ? NXUIAssets::PromptIcon::B : NXUIAssets::PromptIcon::A;
+  const NXUIAssets::PromptIcon cancel_ic = swapped ? NXUIAssets::PromptIcon::A : NXUIAssets::PromptIcon::B;
+  const std::array<NXUIAssets::PromptItem, 4> qprompts = {{
+    {NXUIAssets::PromptIcon::Y, "Controls"},
+    {NXUIAssets::PromptIcon::X, "Options"},
+    {cancel_ic, "Back"},
+    {confirm_ic, "Confirm"},
+  }};
+  float qpx = right_x;
+  const ImU32 fg = ink(UIBackgroundTextColor);
+  for (int pi = static_cast<int>(qprompts.size()) - 1; pi >= 0; pi--)
+  {
+    const float w = NXUIAssets::MeasurePromptItem(qprompts[pi].icon, qprompts[pi].label, 15.0f, 22.0f);
+    qpx -= w;
+    NXUIAssets::DrawPromptItem(dl, qprompts[pi].icon, qprompts[pi].label, ImVec2(qpx, LayoutScale(690.5f)),
+                               15.0f, 22.0f, false, fg, fg);
+    qpx -= LayoutScale(18.0f);
+  }
 
   if (!AreAnyDialogsOpen() && !ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) && !s_save_state_selector_open)
   {

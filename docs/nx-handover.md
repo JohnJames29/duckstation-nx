@@ -1,84 +1,49 @@
-# DuckStation-NX Modernization Handover & Acceptance Summary
+# DuckStation-NX Handover — Complete Visual Redesign
 
-## Current Branch & Release-Ready Build
-- **Branch:** `nx-modernization` (local commits only — never pushed to GitHub)
-- **Key Checkpoints:**
-  - `aa2fa6b` — handover baseline
-  - `9d2edea` — FocusZones, HID touchscreen, light-grey `DuckStation Light`, PlayStation trophy emblems, motion system, anchored contextual menus
-  - `b7c2b02` — Procedural UI audio (*"Glass Horizon"* BGM + 11 SFX, safe `audren` handoff), 10-category console Settings, enhanced Quick Menu, per-game override banner
-  - *(final commit)* — Interactive Mods & Cheat Manager (`fullscreen_ui_cheats.inl`), PlayStation trophy unlock toast cards, SteamGridDB v2 & local artwork manager, interactive Adjust Image (`512x512` cover / `256x256` HOME icon), HOME Forwarder Setup & Manager, deterministic custom modal focus, `LibGrid` navigation fix, `ToggleButton` single-line ellipsis, standardized modal footers, Quick Menu active-pill polish, Light Grey unfocused-pill contrast fix, `Adjust Image` Switch X/Y mapping, and handover docs
-- **NRO output:** `c:\github\PS1 Emulator for Switch\build-switch-ninja\duckstation.nro`
-  - Size: `26,716,953` bytes
-  - SHA-256: `3073afd7408b99480ac5aa940656f9a1ab2c4c1fccc194f55e62e6968a616a02`
-- **Audio Asset Licensing:** See `docs/nx-audio-assets.md` (100% original pure-C++ procedural DSP synthesis — zero external/copyrighted audio assets).
+- **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
+- **Prior v1 Backup:** Git branch `backup/nx-v1-5caaef4` (`5caaef4`) | binary backup `private-backups/v1-5caaef4/duckstation.nro` (SHA-256 `3073afd7408b99480ac5aa940656f9a1ab2c4c1fccc194f55e62e6968a616a02`)
+- **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
+- **Dev Install (Verified on Switch OLED):** `/switch/duckstation-nx/duckstation.nro`
+  - **Build SHA-256:** `d9f44981c9baf90e68a9baed13856d6de6272ec70ac3519b1bc9196e9f6772ea`
+  - **Build Size:** `26,954,729` bytes
+  - **RomFS Assets (`data/resources/nx/`):** `controllers/` (4 PNGs), `prompts/` (25 PNGs + `KENNEY_LICENSE.txt`), `trophies/` (5 PNGs)
 
-## Host Automated Test Results (All 5 Suites PASS)
-Run via MSYS2 bash against the final source tree:
-- `scripts/test-nx-dashboard.sh`:
-  `PASS 112 directional focus transitions across 14 Settings tiles and the sidebar`
-- `scripts/test-nx-cards.sh`:
-  `PASS card save, multi-block import/export, duplicate names, icons, directory integrity, stale writes, backup and restore`
-- `scripts/test-nx-achievements.sh`:
-  - `PASS 66 real rcheevos/local store checks: offline load/trigger, restart persistence, duplicates, regional hashes, safe cache repair, reset and validation. No native network/hardware.`
-  - `PASS trophy tier boundaries, Platinum, retroactive unlocks, account isolation, verification, duplicate awards and persistence.`
-  - `PASS 19 production batch-download checks: no credentials, cancel, network failure, unsupported hash, invalid definitions, cache reuse, persistent unlock preservation and missing badge retry. Transport/hash are fixtures.`
-  - `PASS 34 production support-report/redaction checks: regional mismatch, official version labels, no forced mapping, offline cache, network errors, cancellation, changed entries and unlock preservation. Server/hash replies are fixtures.`
-  - `PASS compatibility fixtures: official precedence, pinned database, coverage, adapted conditions, isolated progress, revocation and invalid downloads. No production profiles.`
-  - `PASS direct-byte trace replay, ambiguous address rejection, negative controls and unsupported indirect conditions.`
-- `scripts/test-nx-audio.sh`:
-  `PASS ui audio DSP: seamless 32s loop (seam=0.01140/0.01302, peak=0.366), 11 SFX envelopes, mixer & mute`
-- `scripts/test-nx-artwork.sh`:
-  `PASS artwork core: Fill/Fit aspect preservation, pan/zoom clamp, key mask, JSON parsers, batch policy`
+## What Changed (Complete Redesign from Hand-Drawn Sketches)
+1. **Top Pill Navigation & Zero Sidebar (`src/core/fullscreen_ui_switch.inl`):**
+   - Removed vertical sidebar and permanent right-hand Library inspector.
+   - Stationary centered floating rounded Top Pill Nav (`Home`, `Library`, `Recents`, `Achievements`, `Settings`) flanked by Kenney `L`/`R` icons with gliding highlight pill, `L`/`R` global switching, D-pad/stick navigation, and direct touch tapping.
+2. **Full-Screen Ambient Rotating PS Symbols:**
+   - 22 barely visible floating/rotating `△ ○ × □` symbols distributed across the full 1280×720 canvas (respects `NXAnimateSymbols` and `NXReduceAnimations`).
+3. **Disc-Based Home, Library & Recents:**
+   - 5-column circular PS1 disc grid using hardware-accelerated 48-segment textured annulus (`NXUIAssets::DrawTexturedDisc`) with real transparent spindle hole, clear polycarbonate clamping ring, diagonal sheen, favorite jewel, and center-square UV cropping.
+   - Custom disc artwork override lookup: `EmuFolders::Covers/discs/<title or serial>.{png,jpg,jpeg,webp}` with fallback to cover art. Added **Import Disc Art...** with circular disc + spindle hole guide in `src/core/fullscreen_ui_artwork.inl`.
+   - **Spin-to-Launch:** Smooth 0.42s accelerating disc spin into authentic Sony PS1 BIOS startup (instant when `Reduce Animations` is enabled).
+   - **Compact Contextual Game Options Panel beside selected disc:** Triggered by `X` (or touch `Options`), auto-flips left/right cleanly inside screen bounds (col 0 & col 4 verified), clamps `py >= 118` to clear header subtitle, unlocks `GameList::GetLock()` prior to action dispatch, and restores exact disc focus on dismiss.
+4. **Achievements (`src/core/fullscreen_ui_trophies.inl` & `src/util/imgui_fullscreen.cpp`):**
+   - Full-width 5-column horizontal summary (`100% Complete`, `Platinum`, `Gold`, `Silver`, `Bronze`) rendered with bespoke 3D sculpted PlayStation-inspired trophy PNGs.
+   - Inline source pills (`Local`, `Account`, `Unofficial`, `Setup`), circular mini-disc game rows, and sculpted trophy PNG fallback in unlock toast notifications.
+5. **Settings & Quick Menu:**
+   - 10-category frosted rail under stationary Top Pill Nav with anchored dropdown menus beneath selected value pills (`src/core/fullscreen_ui_switch.inl`).
+   - Redesigned in-game Quick Menu (`src/core/fullscreen_ui.cpp` `DrawPauseMenu`) with frosted floating dock, spinning circular PS1 disc game info card, realistic Switch hardware controllers, and theme-tinted Kenney Switch prompts.
+6. **Three Redesigned Themes (`src/util/imgui_fullscreen.cpp` `SetTheme`):**
+   - **DuckStation Dark:** Obsidian OLED (`#0A0D14` bg, `#141A26` surface, `#3B82F6` accent)
+   - **DuckStation Light:** Nordic Mist Light Grey (`#D8DDE5` bg, `#E8ECF1` surface, no pure white)
+   - **PlayStation 30th Anniversary:** 1994 Heritage Grey (`#C9CAC4` bg, `#DCDDD7` surface, 4-color heritage accents & `PS 30th` watermark)
+7. **Preserved Systems:**
+   - All existing emulator features, saves, memory cards, RetroAchievements/local trophy store, Cheat Manager, SteamGridDB v2 + local artwork + Adjust Image, HOME Forwarders, and procedural UI audio (*"Glass Horizon"* BGM + 11 SFX with safe `audren` handoff).
 
-## Summary of Changes (Milestones 1–7)
-- **Navigation & Touchscreen (`src/util/switch_input_source.*`, `src/core/fullscreen_ui_switch.inl`):**
-  - Explicit `FocusZone` state machine across Sidebar, HomeHero, HomeRecent, HomeFavorites, LibToolbar, LibGrid, LibInspector (6 buttons), SettingsCats, SettingsContent, TrophyToolbar, TrophyList.
-  - Fixed `LibGrid` directional navigation overwrite bug (`if (clicked)` instead of stale `IsItemFocused()` overwriting `s_lib_grid_idx` before `FocusDashboardItem()`).
-  - Fixed `ForceKeyNavEnabled()` preserving `ImGuiInputSource_Gamepad` so `SettingsCats -> SettingsContent` works cleanly without stalling.
-  - Full Switch HID touchscreen support (`hidInitializeTouchScreen`, swipe scroll, 14px drag threshold, seamless controller <-> touch switching).
-  - Deterministic explicit controller focus + `open_frame` guard + full touch support across all 5 custom Switch modals (`Mods & Cheats`, `Manage Artwork`, `Adjust Image`, `HOME Forwarder Setup`, `Manage HOME Forwarders`).
-  - Added `ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs` on `nx-dashboard` while modals are open so background never steals input.
-- **Visual Polish, Themes & Motion (`src/util/imgui_fullscreen.*`, `src/core/fullscreen_ui.cpp`, `src/core/fullscreen_ui_trophies.inl`):**
-  - 3 cohesive themes: `DuckStation Dark`, refined light-grey `DuckStation Light` (`#dde1e9`/`#e7ebf1`), and `PlayStation 30th Anniversary` (rainbow accent bars, PS grey, classic stripes).
-  - Fixed unfocused active pill text contrast in `DuckStation Light` (`Settings`, `Quick Settings`, `Play`, `Grid`, `Local`) so dark charcoal ink stays crisp on light blue.
-  - Zero-banding vertex-colored radial PlayStation splash animation (skippable; preserves authentic PS1 BIOS on game launch) + independent lava-lamp `△ ○ × □` ambient symbols.
-  - `ToggleButton()` single-line ellipsis on Switch (`ImGui::RenderTextEllipsis`) eliminating sliced 2nd wrapped summary lines (`Confirm Power Off`, `Save State On Exit`).
-  - Standardized modal footer text (`D-Pad: Navigate  |  A: Select  |  B: Cancel`), removed legacy `?` glyphs (ASCII `-`/`|` + verified `range_fa` icons), suppressed faint white ImGui `NavHighlight` border inside Quick Menu rail.
-  - Added `Reduce interface animations` (`NXReduceAnimations`), animated toggles, gliding active pills, cross-fades, and anchored contextual dropdowns.
-  - Polished PlayStation-inspired Platinum/Gold/Silver/Bronze trophy goblets and metallic accent slide-in unlock notification cards.
-- **Audio Identity (`src/util/switch_ui_audio.*`, `src/util/switch_audio_stream.cpp`, `src/util/platform_misc_switch.cpp`):**
-  - Original seamless 32s procedural ambient loop *"Glass Horizon"* + 11 lock-free polyphonic navigation/achievement SFX.
-  - Safe Switch `audren` handoff (`SuspendForGame()` / `ResumeAfterGame()`) verified on hardware with zero hangs or crashes.
-  - Persisted `[NXAudio]` settings (`MusicEnabled`, `MusicVolume`, `SfxEnabled`, `SfxVolume`, `AchievementSfxEnabled`) under `Personalization` and `Quick Settings`.
-- **10-Category Settings & Enhanced Quick Menu (`src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui.cpp`):**
-  - Reorganized Settings into 10 720p-friendly categories: `Quick Settings`, `Graphics & Perf`, `Controllers`, `Mods & Cheats`, `Save Manager`, `Manage Games`, `Achievements`, `Personalization`, `System`, `Advanced` with per-category scroll preservation and clear `Per-Game Overrides` banner.
-  - Enhanced in-game Quick Menu with prioritized actions, active cheat badge, smooth slide/fade, and integrated `Mods & Cheats` modal.
-- **Interactive Mods & Cheat Code Manager (`src/core/fullscreen_ui_cheats.inl`):**
-  - Works in BOTH Dashboard (`Settings -> Mods & Cheats`) and in-game Quick Menu (`Mods & Cheats`).
-  - Loads `<title>.cht` (matching `System::GetCheatFileName()`), falls back to `<serial>.cht`, then built-in `chtdb.txt` database (`LoadFromPackage`).
-  - Supports Master Enable, group filter chips, Add/Edit/Delete GameShark codes via Switch `swkbd`, Activation (`EndFrame` / `Manual`), Import `.cht`/`.txt`, Reload Built-in DB, and RetroAchievements Hardcore mode blocking banner.
-- **SteamGridDB v2, Local Artwork, Adjust Image & HOME Forwarders (`src/core/nx_artwork.*`, `src/core/fullscreen_ui_artwork.inl`, `src/util/http_downloader*`, `src/util/switch_shortcuts.*`):**
-  - Added custom request header support to `HTTPDownloader` / `HTTPDownloaderCurl` (`Authorization: Bearer <key>`, never logged).
-  - API key stored locally at `sdmc:/switch/duckstation-nx/steamgriddb.key` and masked in UI (`****XXXX` / `Not configured`).
-  - Non-blocking SteamGridDB v2 search/grids/heroes + disk cache + non-overwriting Batch Download Missing Artwork.
-  - Interactive **Adjust Image** editor with live bilinear GPU preview, `Fill`/`Fit` toggle (`X`), `Zoom` (`L`/`R`), `Pan` (D-pad/stick or touch drag), `Reset` (`Y`), `Save` (`A` -> `512x512` PNG cover or `256x256` JPEG HOME icon), and `Cancel` (`B`).
-  - **HOME Forwarder Setup & Manager** accessible from both Library Inspector (`HOME Shortcut`) and `Settings -> Manage Games` (`Manage HOME Forwarders...` / `Create HOME Forwarder...`).
+## Verification Results
+- **Host Tests (5/5 PASSED):** `test-nx-achievements.sh`, `test-nx-artwork.sh`, `test-nx-audio.sh`, `test-nx-cards.sh`, `test-nx-dashboard.sh`.
+- **Switch OLED Hardware QA (`d9f44981...`, stock clocks):**
+  - Verified **Dark** (Home seamless backdrop + 2-line shelf titles + no scrollbar stub, Library 5-col discs + centered titles, Contextual Options col 0 right & col 4 left flip, Achievements 5-col sculpted trophies, Settings + anchored Theme dropdown, Spin-to-Launch -> Sony PS1 BIOS 59.82 FPS / 100%, live *Batman & Robin* gameplay, redesigned Quick Menu dock, clean Exit back to Dashboard with play time persisted `00:31:32 -> 00:37:21` and clean `audren` handoff).
+  - Verified **Light Grey** (Settings, Home, Library, Achievements) with razor-sharp charcoal Kenney Switch prompts.
+  - Verified **PlayStation 30th Anniversary** (Settings, Home, Library) with 4-color heritage ribbons and `PS 30th` watermark.
 
-## Physical Switch OLED Verification Summary (`sys-autopilot`, full-RAM via Big Brain Academy + R -> Sphaira)
-- **Verified Dev & Production Hashes:**
-  - Dev `/switch/duckstation-nx/duckstation.nro`: `3073afd7408b99480ac5aa940656f9a1ab2c4c1fccc194f55e62e6968a616a02` (`26,716,953` bytes — exact match with local build).
-  - Production `/switch/duckstation/duckstation.nro`: `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes — completely untouched).
-- **Verified Flows & Screenshots (zero `?` glyphs, crisp alignment, responsive D-pad):**
-  - **Navigation:** `Library -> LibGrid -> Bugs Bunny - Lost in Time -> LibInspector` (all 6 buttons fit cleanly), `Settings` auto-switching across all 10 categories including `Memory Cards` (zero freeze), anchored `Theme` and `Internal Resolution Scale` dropdowns with new Switch footer (`D-Pad: Navigate  |  A: Select  |  B: Cancel`).
-  - **Modals:** Dashboard `Mods & Cheats` (`Bugs Bunny & Taz`, 68 built-in `chtdb.txt` codes, glowing row focus), In-Game `Mods & Cheats` (`Batman & Robin`, 9 live `chtdb.txt` codes over paused gameplay), `Manage Artwork` (transparent right pane, real cover preview), `Adjust Image` (live bilinear `Zoom: 1.51x | Pan: 0.30, 0.00`), `HOME Forwarder Setup` (`256x256` rounded icon preview), `Manage HOME Forwarders (0)`.
-  - **Settings Polish:** `Personalization` `Audio Personalization` section, `ToggleButton` single-line ellipsis (`Confirm Power Off`, `Save State On Exit`), `Manage Games` (`Artwork & SteamGridDB` + `HOME Forwarders`).
-  - **3 Themes:** `DuckStation Dark`, `DuckStation Light` (including verified unfocused active pill dark-text contrast fix on `Settings` / `Quick Settings`), and `PlayStation 30th Anniversary` (Home, Library, Settings, Achievements, Quick Menu, In-Game Cheat Manager). Restored `DuckStation Dark` + `Dashboard Music: ON`.
-  - **Stock-Clock Gameplay & `audren` Handoff:** Reset `ResolutionScale` from `9x` to `1x (Native)`. Verified `Batman & Robin (USA)` running at `V: 59.82 | 100% (100%)`, opened Quick Menu (`LSTICK + RSTICK`, zero white `NavHighlight` border), selected `Exit Game -> Exit Without Saving`, and returned cleanly to responsive Home Dashboard (`00:28:01` -> `00:28:42`).
+## Asset Licensing & Docs
+- Visual assets: [`docs/nx-visual-assets.md`](nx-visual-assets.md) (Kenney Input Prompts v1.5A CC0 1.0, generated realistic Switch controller renders, generated 3D PlayStation-inspired trophy renders).
+- Audio assets: [`docs/nx-audio-assets.md`](nx-audio-assets.md) (original procedural *"Glass Horizon"* ambient loop + 11 SFX).
 
-## Honest Manual Checks Remaining (Cannot Be Automated via `sys-autopilot`)
-1. **Physical touchscreen gestures:** Finger taps, swipe scrolling, slider dragging, and dragging inside `Adjust Image` preview.
-2. **Speaker/headphone audio listening:** Confirm *"Glass Horizon"* BGM warmth, seamless loop, fade into/out of gameplay, and SFX volume balance relative to PS1 games.
-3. **1080p docked TV output:** Inspect sharpness, font sizing, and layout scaling on a physical TV.
-4. **Live SteamGridDB v2 download:** Configure your own SteamGridDB API key in `Manage Games` and verify search/batch downloads over Wi-Fi.
-5. **Installed HOME forwarder launch:** Create a forwarder for one game and launch it directly from the Switch HOME menu (verify `SwitchShortcuts::Resolve` and `Adjust Image` `256x256` icon appearance).
-6. **Physical sleep/wake & multi-controller pairing:** Confirm clean sleep/wake during active gameplay and multi-Joy-Con/Pro Controller pairing.
+## Manual Checks Remaining (Cannot Be Automated via `sys-autopilot`)
+- Physical handheld touchscreen swiping, dragging inside `Adjust Image`, and direct tap switching with controller.
+- 1080p docked TV output verification.
+- Multi-controller physical pairing (2–4 Joy-Con / single horizontal Joy-Con / handheld indicator live swap).
