@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/nx_dashboard_navigation.h"
 #include "core/nx_lava_background.h"
+#include "core/nx_startup_screen.h"
 #include "util/switch_touch_gesture.h"
 #include <array>
 #include <cmath>
@@ -142,6 +143,26 @@ static int TestLavaBackground()
     return -12;
 
   return 12;
+}
+
+static int TestStartupScreen()
+{
+  using namespace NXStartupScreen;
+  if (GetPhaseState(0.05f, false).phase != Phase::Wake) return -1;
+  if (GetPhaseState(1.20f, false).phase != Phase::Bios) return -2;
+  if (GetPhaseState(3.60f, false).phase != Phase::HardCut) return -3;
+  if (GetPhaseState(4.50f, false).phase != Phase::Oled) return -4;
+  const auto fo = GetPhaseState(6.00f, false);
+  if (fo.phase != Phase::FadeOut || fo.bg_alpha <= 0.0f || fo.bg_alpha >= 1.0f || fo.dashboard_reveal <= 0.0f)
+    return -5;
+  if (GetPhaseState(6.25f, false).phase != Phase::Done) return -6;
+  if (GetPhaseState(1.50f, true).phase != Phase::Done) return -7;
+  // Isometric duck body & head bounds stay inside 512x512 virtual SVG box
+  const ImVec2 head_top = ProjectIso(10.0f, 22.0f, 4.5f);
+  const ImVec2 foot_bot = ProjectIso(9.5f, 0.0f, 7.8f);
+  if (head_top.y < 10.0f || head_top.y > 160.0f || foot_bot.y < 320.0f || foot_bot.y > 500.0f)
+    return -8;
+  return 8;
 }
 
 int main()
@@ -392,7 +413,15 @@ int main()
   }
   checks += lava_checks;
 
+  const int startup_checks = TestStartupScreen();
+  if (startup_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: NXStartupScreen test code %d\n", startup_checks);
+    return -startup_checks + 300;
+  }
+  checks += startup_checks;
+
   ImGui::DestroyContext();
-  std::printf("PASS %d checks (Settings tiles, ModalGuard, ModalStack, BeginChild lockout, L/R TopNav, Contextual panel, TouchGestures, LavaBackground)\n",
+  std::printf("PASS %d checks (Settings tiles, ModalGuard, ModalStack, BeginChild lockout, L/R TopNav, Contextual panel, TouchGestures, LavaBackground, StartupScreen)\n",
               checks);
 }

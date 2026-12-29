@@ -39,8 +39,10 @@ namespace DSP {
 inline constexpr u32 SAMPLE_RATE = 48000;
 inline constexpr u32 LOOP_SECONDS = 32;
 inline constexpr u32 LOOP_FRAMES = SAMPLE_RATE * LOOP_SECONDS;
+inline constexpr u32 BOOT_DURATION_FRAMES = SAMPLE_RATE * 6 + SAMPLE_RATE / 5; // 6.2s
 
 void SynthesizeBgmFrames(u64 start_frame, float* out_stereo_lr, u32 frames);
+void SynthesizeBootFrames(u64 start_frame, float* out_stereo_lr, u32 frames);
 float SampleSfx(Sfx sfx, u32 sample_idx, u32 sample_rate, bool* out_done);
 u32 SfxDurationFrames(Sfx sfx, u32 sample_rate);
 
@@ -58,6 +60,11 @@ bool IsSuspendedForGame();
 
 // Queue a subtle UI or achievement sound effect (lock-free, safe from any thread).
 void PlaySfx(Sfx sfx);
+
+// Console startup boot sequence audio (ducks Glass Horizon BGM until finished or skipped).
+void StartBootAudio();
+void StopBootAudio();
+bool IsBootAudioActive();
 
 // Mix active one-shot SFX into an interleaved s16 PCM buffer (used by SwitchAudioStream).
 // Idle fast-path is a single relaxed atomic check.

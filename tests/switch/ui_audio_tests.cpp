@@ -67,7 +67,28 @@ int main()
   for (s16 s : pcm)
     assert(s == 0);
 
-  std::printf("PASS ui audio DSP: seamless 32s loop (seam=%.5f/%.5f, peak=%.3f), 11 SFX envelopes, mixer & mute\n",
-              seam_l, seam_r, max_amp);
+  // 4. Verify console boot synth audio energy, finite bounds, and clean end silence.
+  std::vector<float> boot_buf(1024 * 2, 0.0f);
+  DSP::SynthesizeBootFrames(48000 * 1, boot_buf.data(), 1024); // Phase 1 chord (1.0s)
+  float boot_p1 = 0.0f;
+  for (float s : boot_buf) { assert(std::isfinite(s)); boot_p1 = std::max(boot_p1, std::fabs(s)); }
+  assert(boot_p1 > 0.04f && boot_p1 <= 0.98f);
+
+  DSP::SynthesizeBootFrames(48000 * 4, boot_buf.data(), 1024); // Phase 2 FM chime (4.0s)
+  float boot_p2 = 0.0f;
+  for (float s : boot_buf) { assert(std::isfinite(s)); boot_p2 = std::max(boot_p2, std::fabs(s)); }
+  assert(boot_p2 > 0.04f && boot_p2 <= 0.98f);
+
+  DSP::SynthesizeBootFrames(DSP::BOOT_DURATION_FRAMES, boot_buf.data(), 256);
+  for (u32 i = 0; i < 256 * 2; i++)
+    assert(boot_buf[i] == 0.0f);
+
+  StartBootAudio();
+  assert(IsBootAudioActive());
+  StopBootAudio();
+  assert(!IsBootAudioActive());
+
+  std::printf("PASS ui audio DSP: seamless 32s loop (seam=%.5f/%.5f, peak=%.3f), 11 SFX envelopes, boot synth (%.3f/%.3f), mixer & mute\n",
+              seam_l, seam_r, max_amp, boot_p1, boot_p2);
   return 0;
 }

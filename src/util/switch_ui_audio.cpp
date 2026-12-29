@@ -68,6 +68,8 @@ std::atomic<float> s_sfx_volume{0.65f};
 std::atomic<bool> s_ach_sfx_enabled{true};
 std::atomic<bool> s_suspended_for_game{false};
 std::atomic<bool> s_initialized{false};
+std::atomic<bool> s_boot_audio_active{false};
+std::atomic<u64> s_boot_frame_cursor{0};
 
 bool IsAchievementSfx(Sfx sfx)
 {
@@ -165,7 +167,31 @@ void UIAudioThread(void*)
                                std::max(0.55f, s_sfx_volume.load(std::memory_order_relaxed)) :
                                0.0f;
 
-      if (music_target > 0.001f || s_bgm_fade > 0.001f)
+      const bool boot_active = s_boot_audio_active.load(std::memory_order_relaxed);
+      if (boot_active)
+      {
+        const u64 cur = s_boot_frame_cursor.load(std::memory_order_relaxed);
+        const bool audio_on = music_on || s_sfx_enabled.load(std::memory_order_relaxed);
+        const float boot_gain = audio_on ? std::max(s_music_volume.load(std::memory_order_relaxed),
+                                                    s_sfx_volume.load(std::memory_order_relaxed)) :
+                                           0.0f;
+        if (boot_gain > 0.001f)
+        {
+          DSP::SynthesizeBootFrames(cur, mix.data(), s_ui_frames_per_buf);
+          for (u32 i = 0; i < s_ui_frames_per_buf * 2; i++)
+            mix[i] *= boot_gain * 0.78f;
+        }
+        else
+        {
+          std::fill(mix.begin(), mix.end(), 0.0f);
+        }
+        const u64 next = cur + s_ui_frames_per_buf;
+        if (next >= DSP::BOOT_DURATION_FRAMES)
+          s_boot_audio_active.store(false, std::memory_order_relaxed);
+        s_boot_frame_cursor.store(next, std::memory_order_relaxed);
+        s_bgm_fade = 0.0f;
+      }
+      else if (music_target > 0.001f || s_bgm_fade > 0.001f)
       {
         DSP::SynthesizeBgmFrames(s_bgm_frame_cursor, mix.data(), s_ui_frames_per_buf);
         s_bgm_frame_cursor = (s_bgm_frame_cursor + s_ui_frames_per_buf) % DSP::LOOP_FRAMES;
@@ -498,6 +524,179 @@ void ResumeAfterGame()
 bool IsSuspendedForGame()
 {
   return s_suspended_for_game.load(std::memory_order_relaxed);
+}
+
+namespace DSP {
+void SynthesizeBootFrames(u64 start_frame, float* out_stereo_lr, u32 frames)
+{
+  constexpr float inv_sr = 1.0f / static_cast<float>(SAMPLE_RATE);
+  constexpr float dur_sec = static_cast<float>(BOOT_DURATION_FRAMES) * inv_sr;
+
+  struct PopEvent
+  {
+    float t0;
+    float freq;
+    float gain;
+    float dur;
+    bool tri;
+  };
+  static constexpr std::array<PopEvent, 10> kPops = {{
+    {0.30f, 130.81f, 0.22f, 0.14f, false},
+    {0.54f, 329.63f, 0.10f, 0.08f, true},
+    {0.64f, 392.00f, 0.10f, 0.08f, true},
+    {0.84f, 261.63f, 0.15f, 0.12f, true},
+    {0.87f, 329.63f, 0.10f, 0.10f, false},
+    {1.06f, 440.00f, 0.11f, 0.09f, true},
+    {1.22f, 523.25f, 0.09f, 0.07f, false},
+    {1.30f, 659.25f, 0.09f, 0.07f, false},
+    {1.44f, 783.99f, 0.08f, 0.09f, false},
+    {2.35f, 980.00f, 0.03f, 0.04f, false},
+  }};
+  static constexpr std::array<float, 5> kChord1 = {73.42f, 110.0f, 164.81f, 185.0f, 220.0f};
+  static constexpr std::array<float, 6> kChime2 = {293.66f, 440.0f, 554.37f, 659.25f, 739.99f, 880.0f};
+
+  auto tri_wave = [](float ph) {
+    const float f = ph - std::floor(ph);
+    return (f < 0.5f) ? (4.0f * f - 1.0f) : (3.0f - 4.0f * f);
+  };
+
+  for (u32 i = 0; i < frames; i++)
+  {
+    const u64 f = start_frame + i;
+    if (f >= BOOT_DURATION_FRAMES)
+    {
+      out_stereo_lr[i * 2 + 0] = 0.0f;
+      out_stereo_lr[i * 2 + 1] = 0.0f;
+      continue;
+    }
+
+    const float t = static_cast<float>(f) * inv_sr;
+    float l = 0.0f;
+    float r = 0.0f;
+
+    // Power switch relay click + low thump (0.00-0.08s)
+    if (t < 0.08f)
+    {
+      const float env_n = std::exp(-t * 260.0f);
+      const float h = std::sin(static_cast<float>(f) * 12.9898f) * 43758.5453f;
+      const float noise = (h - std::floor(h)) * 2.0f - 1.0f;
+      const float click = noise * env_n * 0.14f;
+      const float th_ph = 115.0f * t - 36.5f * t * t * 8.0f;
+      const float thump = std::sin(TWO_PI * th_ph) * std::exp(-t * 48.0f) * 0.22f;
+      l += click + thump;
+      r += click + thump;
+    }
+
+    // Phase 1 analog power chord (0.22-3.54s)
+    if (t >= 0.22f && t < 3.55f)
+    {
+      const float ct = t - 0.22f;
+      const float cdur = 3.33f;
+      const float env = SmoothStep(ct / 0.35f) * SmoothStep((cdur - ct) / 0.18f);
+      const float warmth = 0.25f + 0.75f * std::sin(3.14159265f * std::clamp(ct / cdur, 0.0f, 1.0f));
+      float sum_l = 0.0f;
+      float sum_r = 0.0f;
+      for (size_t k = 0; k < kChord1.size(); k++)
+      {
+        const float hz = kChord1[k];
+        const float pk = (k < 2) ? 0.085f : 0.036f;
+        const float wl = std::sin(TWO_PI * hz * 0.996f * ct) +
+                         (k >= 2 ? 0.28f * warmth * std::sin(TWO_PI * hz * 1.992f * ct) : 0.0f);
+        const float wr = std::sin(TWO_PI * hz * 1.004f * ct) +
+                         (k >= 2 ? 0.28f * warmth * std::sin(TWO_PI * hz * 2.008f * ct) : 0.0f);
+        sum_l += wl * pk;
+        sum_r += wr * pk;
+      }
+      l += sum_l * env;
+      r += sum_r * env;
+    }
+
+    // Tactile voxel pop foley tones
+    for (const auto& p : kPops)
+    {
+      if (t >= p.t0 && t < p.t0 + p.dur)
+      {
+        const float u = (t - p.t0) / p.dur;
+        const float env = SmoothStep(u / 0.06f) * std::exp(-u * 4.5f);
+        const float ph = p.freq * (t - p.t0) * (1.0f - 0.14f * u);
+        const float s = (p.tri ? tri_wave(ph) : std::sin(TWO_PI * ph)) * env * p.gain * 0.78f;
+        l += s;
+        r += s;
+      }
+    }
+
+    // Phase 2 cut punch + sub + crystalline 2:1 FM glass chime chord (3.72s+)
+    if (t >= 3.72f)
+    {
+      const float pt = t - 3.72f;
+      if (pt < 0.42f)
+      {
+        const float pu = pt / 0.42f;
+        const float p_env = std::exp(-pt * 12.0f) * 0.30f;
+        const float punch = std::sin(TWO_PI * (140.0f * pt - 120.0f * pt * pt * pu)) * p_env;
+        l += punch;
+        r += punch;
+      }
+      if (pt >= 0.05f && pt < 2.45f)
+      {
+        const float st = pt - 0.05f;
+        const float s_env = SmoothStep(st / 0.15f) * std::exp(-st * 1.45f) * 0.22f;
+        const float sub = std::sin(TWO_PI * 73.42f * st) * s_env;
+        l += sub;
+        r += sub;
+      }
+      for (size_t k = 0; k < kChime2.size(); k++)
+      {
+        const float delay = 0.03f + static_cast<float>(k) * 0.055f;
+        if (pt < delay)
+          continue;
+        const float nt = pt - delay;
+        if (nt > 2.45f)
+          continue;
+        const float hz = kChime2[k];
+        const float mod_idx = 1.6f * std::exp(-nt * 2.2f);
+        const float mod = std::sin(TWO_PI * hz * 2.0f * nt) * mod_idx;
+        const float peak = 0.095f / (1.0f + static_cast<float>(k) * 0.08f);
+        const float env = SmoothStep(nt / 0.015f) * std::exp(-nt * 1.65f);
+        const float s = std::sin(TWO_PI * hz * nt + mod) * peak * env;
+        const float pan = static_cast<float>(k) / static_cast<float>(kChime2.size() - 1);
+        l += s * (1.05f - 0.35f * pan);
+        r += s * (0.70f + 0.35f * pan);
+      }
+    }
+
+    // Subtle READY confirm ping (5.10s)
+    if (t >= 5.10f && t < 5.38f)
+    {
+      const float rt = t - 5.10f;
+      const float env = SmoothStep(rt / 0.008f) * std::exp(-rt * 16.0f) * 0.055f;
+      const float ping = std::sin(TWO_PI * 1174.66f * rt) * env;
+      l += ping;
+      r += ping;
+    }
+
+    // Gentle tail fade (5.80-6.20s)
+    const float tail_fade = (t > dur_sec - 0.40f) ? SmoothStep((dur_sec - t) / 0.40f) : 1.0f;
+    out_stereo_lr[i * 2 + 0] = std::clamp(l * tail_fade, -0.96f, 0.96f);
+    out_stereo_lr[i * 2 + 1] = std::clamp(r * tail_fade, -0.96f, 0.96f);
+  }
+}
+} // namespace DSP
+
+void StartBootAudio()
+{
+  s_boot_frame_cursor.store(0, std::memory_order_relaxed);
+  s_boot_audio_active.store(true, std::memory_order_relaxed);
+}
+
+void StopBootAudio()
+{
+  s_boot_audio_active.store(false, std::memory_order_relaxed);
+}
+
+bool IsBootAudioActive()
+{
+  return s_boot_audio_active.load(std::memory_order_relaxed);
 }
 
 void PlaySfx(Sfx sfx)

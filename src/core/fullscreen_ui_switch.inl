@@ -2120,19 +2120,26 @@ void DrawSwitchShell(bool home)
   {
     const double now = ImGui::GetTime();
     if (s_startup_time < 0)
+    {
       s_startup_time = now;
+      if (!s_reduce_animations)
+        SwitchUIAudio::StartBootAudio();
+    }
     const float elapsed = static_cast<float>(now - s_startup_time);
-    const bool skip = ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+    const NXStartupScreen::PhaseState ps = NXStartupScreen::GetPhaseState(elapsed, s_reduce_animations);
+    const bool allow_skip = elapsed > 0.18f;
+    const bool skip = allow_skip && (ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
       ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
-      ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false);
-    if (elapsed < 1.65f && !skip)
+      ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false));
+    if (ps.phase != NXStartupScreen::Phase::Done && !skip)
     {
       splash_active = true;
-      splash_overlay = std::clamp((elapsed - 1.25f) / 0.40f, 0.0f, 1.0f);
+      splash_overlay = ps.dashboard_reveal;
     }
     else
     {
       s_startup_presentation = false;
+      SwitchUIAudio::StopBootAudio();
       ImGuiFullscreen::SetBackgroundProgressSuppressed(false);
       if (skip)
         return;
@@ -2237,52 +2244,8 @@ void DrawSwitchShell(bool home)
   if (splash_active)
   {
     const float elapsed = static_cast<float>(ImGui::GetTime() - s_startup_time);
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float in_t = std::clamp(elapsed / 0.40f, 0.0f, 1.0f);
-    const float ease_in = 1.0f - (1.0f - in_t) * (1.0f - in_t) * (1.0f - in_t);
-    const float ease_out = splash_overlay * splash_overlay * (3.0f - 2.0f * splash_overlay);
-    const float bg_alpha = 1.0f - ease_out;
-    const float alpha = ease_in * bg_alpha;
-    const bool dark = s_theme == NXTheme::Dark;
-    const int ba = static_cast<int>(255 * bg_alpha);
-    const ImU32 bg_col = dark ? IM_COL32(10, 13, 20, ba)
-                              : (s_theme == NXTheme::Anniversary ? IM_COL32(201, 202, 196, ba)
-                                                                 : IM_COL32(216, 221, 229, ba));
-    dl->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, bg_col);
-
-    const ImVec2 center = Point(640.0f, 300.0f);
-    const float disc_r = LayoutScale(64.0f + 16.0f * ease_in);
-    const ImU32 glow_col = dark ? IM_COL32(59, 130, 246, static_cast<int>(215 * alpha))
-                                : IM_COL32(30, 100, 218, static_cast<int>(195 * alpha));
-    dl->AddCircle(center, disc_r * 1.45f,
-                  dark ? IM_COL32(96, 165, 250, static_cast<int>(42 * (1.0f - in_t * 0.5f) * bg_alpha))
-                       : IM_COL32(30, 100, 218, static_cast<int>(38 * (1.0f - in_t * 0.5f) * bg_alpha)),
-                  64, LayoutScale(1.4f));
-    dl->AddCircle(center, disc_r, glow_col, 64, LayoutScale(2.4f));
-    dl->AddCircle(center, disc_r * 0.28f, glow_col, 48, LayoutScale(1.4f));
-
-    const float logo_r = LayoutScale(44.0f);
-    dl->AddImage(s_app_icon_texture.get(), ImVec2(center.x - logo_r, center.y - logo_r),
-                 ImVec2(center.x + logo_r, center.y + logo_r), {0, 0}, {1, 1},
-                 IM_COL32(255, 255, 255, static_cast<int>(255 * alpha)));
-
-    const float px = LayoutScale(34.0f);
-    const char* title = "DuckStation-NX";
-    const ImVec2 tsz = g_large_font->CalcTextSizeA(px, FLT_MAX, 0.0f, title);
-    dl->AddText(g_large_font, px,
-                ImVec2(std::floor(center.x - tsz.x * 0.5f + 0.5f), std::floor(LayoutScale(404.0f) + 0.5f)),
-                dark ? IM_COL32(243, 246, 252, static_cast<int>(255 * alpha))
-                     : IM_COL32(22, 28, 38, static_cast<int>(255 * alpha)),
-                title);
-    const float spx = LayoutScale(17.5f);
-    const char* sub = "PlayStation\xC2\xAE Emulator";
-    ImFont* const sf = g_medium_font ? g_medium_font : g_large_font;
-    const ImVec2 ssz = sf->CalcTextSizeA(spx, FLT_MAX, 0.0f, sub);
-    dl->AddText(sf, spx,
-                ImVec2(std::floor(center.x - ssz.x * 0.5f + 0.5f), std::floor(LayoutScale(450.0f) + 0.5f)),
-                dark ? IM_COL32(142, 155, 181, static_cast<int>(235 * alpha))
-                     : IM_COL32(88, 101, 120, static_cast<int>(235 * alpha)),
-                sub);
+    NXStartupScreen::Draw(ImGui::GetForegroundDrawList(), ImGui::GetIO().DisplaySize, elapsed, s_reduce_animations,
+                          g_large_font, g_medium_font, ImGuiManager::GetFixedFont());
   }
 }
 

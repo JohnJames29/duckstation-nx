@@ -1,11 +1,11 @@
 # DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `1f14e55c9c73998832fd8341c8784becb9574111c46e108d8c0626551cc3fbc4`
-  - **Build Size:** `27,020,265` bytes
+  - **Build SHA-256:** `57f0f643fca2d92d0e227fb4a3b071c40078b90708916bb78885c5418fe6e2b1`
+  - **Build Size:** `27,024,361` bytes
 
 ## Root Causes & Fixes (from `71460ae`)
 1. **Touchscreen Gesture Recognition (`src/util/switch_touch_gesture.h`, `src/util/switch_input_source.{h,cpp}`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui_artwork.inl`):**
@@ -29,15 +29,23 @@
    - **`ChoiceDialog` / `+ Menu` / Anchored Dropdown D-pad Freeze (`src/core/fullscreen_ui_switch.inl`):** `if (AnyOverlayActive()) ImGui::NavMoveRequestCancel();` ran before `ImGuiFullscreen::EndLayout()`, canceling D-pad nav requests queued inside `DrawChoiceDialog()`. Changed to `if (!s_modal_blocked && (s_ctx_blocked || !s_launching_path.empty())) ImGui::NavMoveRequestCancel();` so ImGui modals receive full D-pad nav while background remains locked.
    - **Long Cheat Description Clipping (`src/core/fullscreen_ui_cheats.inl`):** Added width-measured `"..."` ellipsis truncation (`max_title_w = main_w - pad_x - LayoutScale(98.0f)`) and widened clip margin to `LayoutScale(96.0f)`.
 
+5. **Native Console Startup Screen (Clean Dual BIOS -> OLED, No CRT Effects) (`src/core/nx_startup_screen.h`, `src/util/switch_ui_audio.{h,cpp}`, `src/core/fullscreen_ui.cpp`, `src/core/fullscreen_ui_switch.inl`):**
+   - Replaced the legacy circular splash with a native C++/ImGui port of the approved DuckStation Console Boot Sequence (CRT effects removed per user request: no scanlines, no vignette, no glass sheen/flicker, no phosphor wake line, no raster squeeze, no text halo, no wake sweep whine).
+   - **Phase 1 (`0.00–3.55s`):** Clean fade from black into silky 4-quadrant GPU light-grey gradient (`#F7F7F9 -> #F0F1F5 -> #E6E7EC`, zero banding), corner brackets, `DS-BIOS • REV 1.0` (crisp vector dot replacing missing bullet glyph in RobotoMono), exact 30° isometric 9-layer 3D voxel duck assembly + `2.35s` twin eye blink, tracked heavy `"DUCKSTATION"` wipe + faded rule + orange pip + `"PS1 EMULATION SYSTEM // BIOS 1.0"`.
+   - **Transition (`3.55–3.72s`):** Crisp white sync flash.
+   - **Phase 2 (`3.72–5.80s`):** Pure `#000000` pitch-black OLED lockup, subtle floor shadow, concentric amber/orange isometric diamond shockwaves, duck impact punch/shimmer (square-clipped gloss quad removed after live capture caught a corner triangle), crisp white `"DuckStation"` / `"PS1 EMULATION ENGINE"`, bottom footer (`DUCKSTATION • 32-BIT EMULATION SYSTEM` / `OPEN SOURCE SOFTWARE • READY` + blinking amber square), smooth fade into Home (`5.80–6.20s`). Skippable after `0.18s`; reduced-motion mode (`1.45s`) supported.
+   - **Procedural Boot Audio (`SwitchUIAudio::DSP::SynthesizeBootFrames`):** Power click/thump, Phase 1 analog power chord, 10 voxel pop foley tones, Phase 2 bass punch + 2:1 FM glass chime chord, READY confirm ping; ducks `Glass Horizon` BGM until finished or skipped. Authentic PS1 BIOS game boot is untouched.
+
 ## Verification Results
 - **Host Test Suites (5/5 PASS):**
-  - `scripts/test-nx-dashboard.sh`: **PASS 155 checks** (Settings tiles, `ModalGuard`, `ModalStack`, `BeginChild` lockout, `BeginPopupModal` D-pad regression, L/R TopNav, Contextual panel placement, `SwitchTouchGesture`, calm multidirectional `NXLavaBackground`)
+  - `scripts/test-nx-dashboard.sh`: **PASS 163 checks** (Settings tiles, `ModalGuard`, `ModalStack`, `BeginChild` lockout, `BeginPopupModal` D-pad regression, L/R TopNav, Contextual panel placement, `SwitchTouchGesture`, calm multidirectional `NXLavaBackground`, `NXStartupScreen` phases & iso projection bounds)
   - `scripts/test-nx-artwork.sh`: **PASS** (Fill/Fit aspect preservation, pan/zoom clamp, key mask, JSON parsers, batch policy)
-  - `scripts/test-nx-audio.sh`: **PASS** (seamless 32s loop `seam=0.01140/0.01302`, `peak=0.366`, 11 SFX envelopes, mixer & mute)
+  - `scripts/test-nx-audio.sh`: **PASS** (seamless 32s loop `seam=0.01140/0.01302`, `peak=0.366`, 11 SFX envelopes, boot synth `0.231/0.428`, mixer & mute)
   - `scripts/test-nx-cards.sh`: **PASS** (save, multi-block import/export, duplicate names, icons, integrity, stale writes, backup/restore)
   - `scripts/test-nx-achievements.sh`: **PASS** (`66` real rcheevos/local store checks, trophy tier boundaries, `19` batch-download checks, `34` support-report/redaction checks, compatibility fixtures, trace replay)
-- **Live Switch OLED Verification (`sys-autopilot`, full-RAM Sphaira launch of `1f14e55c...`):**
-  - **Calm multidirectional ambient background (3 themes verified):**
+- **Live Switch OLED Verification (`sys-autopilot`, full-RAM Sphaira launch of `57f0f643...`):**
+  - **Clean non-CRT startup screen:** Phase 1 light-grey BIOS (`steps/3679`) verified smooth zero-banding gradient, crisp vector dot (`DS-BIOS • REV 1.0`), all 9 voxel duck parts, heavy `"DUCKSTATION"` + orange pip, zero CRT. Phase 2 pitch-black OLED (`steps/3760`) verified pure `#000000` canvas, zero corner-triangle artifact, crisp duck + floor shadow, `"DuckStation"` / `"PS1 EMULATION ENGINE"`, bottom footer with crisp vector dots & blinking amber square, seamless fade to Home (`steps/3764`).
+  - **Calm multidirectional ambient background (3 themes verified on `1f14e55c...`):**
     - **Dark OLED (`0.92f`):** Sequential Home frames (`steps/3483`, `3487`) + Library (`3490`) confirm ultra-slow multidirectional drift, minimal rotation, distinct whisper-faint opacities, balanced coverage, zero glow.
     - **DuckStation Light (`1.18f`):** Verified on Library (`steps/3545`) — delicate matching presence across `#D8DDE5`.
     - **PlayStation 30th Anniversary (`1.32f`):** Verified on Home (`steps/3542`) — balanced, subtle presence across `#C9CAC4`, restored Dark OLED (`steps/3548`).

@@ -32,6 +32,7 @@
 #include "nx_trophies.h"
 #include "nx_ui_assets.h"
 #include "nx_lava_background.h"
+#include "nx_startup_screen.h"
 #include "nx_compatibility.h"
 #include "nx_card_storage.h"
 #include "nx_dashboard_navigation.h"
