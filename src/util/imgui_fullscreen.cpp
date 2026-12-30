@@ -58,7 +58,7 @@ static void DrawBackgroundProgressDialogs(ImVec2& position, float spacing);
 static void DrawNotifications(ImVec2& position, float spacing);
 static void DrawToast();
 static bool MenuButtonFrame(const char* str_id, bool enabled, float height, bool* visible, bool* hovered, ImRect* bb,
-                            ImGuiButtonFlags flags = 0, float hover_alpha = 1.0f);
+                            ImGuiButtonFlags flags = 0, float hover_alpha = 1.0f, bool play_confirm_sfx = true);
 static void PopulateFileSelectorItems();
 static void SetFileSelectorDirectory(std::string dir);
 static ImGuiID GetBackgroundProgressID(const char* str_id);
@@ -536,6 +536,24 @@ void ImGuiFullscreen::EndLayout()
 
   PopResetLayout();
 
+#ifdef __SWITCH__
+  // Global subtle navigation sound whenever ImGui focus moves inside the same menu window.
+  static ImGuiID s_last_sfx_nav_win = 0;
+  static ImGuiID s_last_sfx_nav_id = 0;
+  if (ImGuiContext* g = ImGui::GetCurrentContext(); g && g->IO.NavVisible && g->NavId != 0 && g->NavWindow)
+  {
+    if (g->NavWindow->ID == s_last_sfx_nav_win && g->NavId != s_last_sfx_nav_id)
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+    s_last_sfx_nav_win = g->NavWindow->ID;
+    s_last_sfx_nav_id = g->NavId;
+  }
+  else
+  {
+    s_last_sfx_nav_win = 0;
+    s_last_sfx_nav_id = 0;
+  }
+#endif
+
   s_fullscreen_footer_text.clear();
 
   s_rendered_menu_item_border = false;
@@ -573,7 +591,7 @@ void ImGuiFullscreen::PushResetLayout()
   ImGui::PushStyleColor(ImGuiCol_Header, UIBackgroundHighlightColor);
   ImGui::PushStyleColor(ImGuiCol_HeaderHovered, UIPrimaryLightColor);
   ImGui::PushStyleColor(ImGuiCol_HeaderActive, UIBackgroundHighlightColor);
-  ImGui::PushStyleColor(ImGuiCol_NavHighlight, UITextHighlightColor);
+  ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
   ImGui::PushStyleColor(ImGuiCol_PlotHistogram, UISecondaryStrongColor);
 #endif
 }
@@ -640,7 +658,20 @@ bool ImGuiFullscreen::WantsToCloseMenu()
   {
     s_close_button_state = 3;
   }
-  return s_close_button_state > 1;
+  const bool close = (s_close_button_state > 1);
+#ifdef __SWITCH__
+  if (close)
+  {
+    static int s_last_back_sfx_frame = -1;
+    const int frame = ImGui::GetFrameCount();
+    if (frame != s_last_back_sfx_frame)
+    {
+      s_last_back_sfx_frame = frame;
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Back);
+    }
+  }
+#endif
+  return close;
 }
 
 void ImGuiFullscreen::ResetCloseMenuIfNeeded()
@@ -1036,7 +1067,7 @@ void ImGuiFullscreen::GetMenuButtonFrameBounds(float height, ImVec2* pos, ImVec2
 }
 
 bool ImGuiFullscreen::MenuButtonFrame(const char* str_id, bool enabled, float height, bool* visible, bool* hovered,
-                                      ImRect* bb, ImGuiButtonFlags flags, float hover_alpha)
+                                      ImRect* bb, ImGuiButtonFlags flags, float hover_alpha, bool play_confirm_sfx)
 {
   ImGuiWindow* window = ImGui::GetCurrentWindow();
   if (window->SkipItems)
@@ -1078,6 +1109,10 @@ bool ImGuiFullscreen::MenuButtonFrame(const char* str_id, bool enabled, float he
   if (enabled)
   {
     pressed = ImGui::ButtonBehavior(*bb, id, hovered, &held, flags);
+#ifdef __SWITCH__
+    if (pressed && play_confirm_sfx)
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+#endif
     if (*hovered)
     {
       const ImU32 col = ImGui::GetColorU32(held ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered, hover_alpha);
@@ -1156,10 +1191,11 @@ void ImGuiFullscreen::DrawMenuButtonFrame(const ImVec2& p_min, const ImVec2& p_m
 
 bool ImGuiFullscreen::MenuButtonFrame(const char* str_id, bool enabled, float height, bool* visible, bool* hovered,
                                       ImVec2* min, ImVec2* max, ImGuiButtonFlags flags /*= 0*/,
-                                      float hover_alpha /*= 0*/)
+                                      float hover_alpha /*= 0*/, bool play_confirm_sfx /*= true*/)
 {
   ImRect bb;
-  const bool result = MenuButtonFrame(str_id, enabled, height, visible, hovered, &bb, flags, hover_alpha);
+  const bool result = MenuButtonFrame(str_id, enabled, height, visible, hovered, &bb, flags, hover_alpha,
+                                      play_confirm_sfx);
   *min = bb.Min;
   *max = bb.Max;
   return result;
@@ -1475,7 +1511,8 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
 {
   ImRect bb;
   bool visible, hovered;
-  bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb, ImGuiButtonFlags_PressedOnClick);
+  bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb, ImGuiButtonFlags_PressedOnClick,
+                                 1.0f, false);
   if (!visible)
     return false;
 
@@ -1572,7 +1609,8 @@ bool ImGuiFullscreen::ThreeWayToggleButton(const char* title, const char* summar
 {
   ImRect bb;
   bool visible, hovered;
-  bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb, ImGuiButtonFlags_PressedOnClick);
+  bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb, ImGuiButtonFlags_PressedOnClick,
+                                 1.0f, false);
   if (!visible)
     return false;
 
@@ -1720,6 +1758,10 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, s32* v
   {
     ImGui::SetNextItemWidth(LayoutScale(450.0f));
     changed = ImGui::SliderInt("##value", value, min, max, format, ImGuiSliderFlags_NoInput);
+#ifdef __SWITCH__
+    if (changed)
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+#endif
 
     BeginMenuButtons();
     if (MenuButton("OK", nullptr, true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY))
@@ -1807,6 +1849,10 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, float*
   {
     ImGui::SetNextItemWidth(LayoutScale(450.0f));
     changed = ImGui::SliderFloat("##value", value, min, max, format, ImGuiSliderFlags_NoInput);
+#ifdef __SWITCH__
+    if (changed)
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+#endif
 
     BeginMenuButtons();
     if (MenuButton("OK", nullptr, true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY))

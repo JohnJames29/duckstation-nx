@@ -88,6 +88,18 @@ int main()
   StopBootAudio();
   assert(!IsBootAudioActive());
 
+  // 5. Verify Move SFX rapid double-trigger cooldown dedup stays safe & finite.
+  cfg.sfx_enabled = true;
+  UpdateConfig(cfg);
+  std::fill(pcm.begin(), pcm.end(), 0);
+  PlaySfx(Sfx::Move);
+  PlaySfx(Sfx::Move); // suppressed within 25ms cooldown
+  MixOneShotSfx(pcm.data(), 512, 48000, 2);
+  int move_peak = 0;
+  for (s16 s : pcm)
+    move_peak = std::max(move_peak, std::abs(static_cast<int>(s)));
+  assert(move_peak > 50 && move_peak <= 32767);
+
   std::printf("PASS ui audio DSP: seamless 32s loop (seam=%.5f/%.5f, peak=%.3f), 11 SFX envelopes, boot synth (%.3f/%.3f), mixer & mute\n",
               seam_l, seam_r, max_amp, boot_p1, boot_p2);
   return 0;

@@ -969,6 +969,7 @@ void ImGuiManager::UpdateMousePosition(float x, float y)
     return;
 
   ImGui::GetIO().MousePos = ImVec2(x, y);
+  ImGui::GetIO().AddMousePosEvent(x, y);
   std::atomic_thread_fence(std::memory_order_release);
 }
 

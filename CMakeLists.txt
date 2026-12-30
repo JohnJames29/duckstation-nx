@@ -101,7 +101,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Recursively include the source tree.
-set(DUCKSTATION_NX_VERSION "1.1.0-nx-dev1")
+set(DUCKSTATION_NX_VERSION "v0.71.0")
 include(DuckStationDependencies)
 add_subdirectory(dep)
 add_subdirectory(src)

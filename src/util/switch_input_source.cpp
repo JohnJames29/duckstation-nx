@@ -236,6 +236,9 @@ void SwitchInputSource::ReloadBindings()
   InputManager::ReloadBindings(*Host::GetSettingsInterface(),*Host::GetSettingsInterfaceForBindings());
 }
 namespace {
+std::atomic<bool> s_touch_tap_pending{false};
+std::atomic<float> s_touch_tap_x{0.0f};
+std::atomic<float> s_touch_tap_y{0.0f};
 std::atomic<bool> s_touch_lp_pending{false};
 std::atomic<float> s_touch_lp_x{0.0f};
 std::atomic<float> s_touch_lp_y{0.0f};
@@ -256,7 +259,9 @@ void SwitchInputSource::PollEvents()
     ResetAll();
     m_touch_active = false;
     m_touch_gesture.Reset();
+    m_last_tap_imgui_frame = -1;
     s_touch_dragging_flag.store(false, std::memory_order_relaxed);
+    s_touch_tap_pending.store(false, std::memory_order_relaxed);
     s_touch_lp_pending.store(false, std::memory_order_relaxed);
     s_touch_drag_pending.store(false, std::memory_order_relaxed);
     m_baseline_connections = true;
@@ -265,6 +270,15 @@ void SwitchInputSource::PollEvents()
   if(RefreshTopology()) ReloadBindings();
   for(u32 i=0;i<NUM_CONTROLLERS;i++) if(m_controllers[i].connected) UpdateState(i);
   UpdateTouch();
+}
+
+bool SwitchInputSource::ConsumeTouchTap(float* out_x, float* out_y)
+{
+  if (!s_touch_tap_pending.exchange(false, std::memory_order_acq_rel))
+    return false;
+  if (out_x) *out_x = s_touch_tap_x.load(std::memory_order_relaxed);
+  if (out_y) *out_y = s_touch_tap_y.load(std::memory_order_relaxed);
+  return true;
 }
 
 bool SwitchInputSource::ConsumeTouchLongPress(float* out_x, float* out_y)
@@ -306,7 +320,9 @@ void SwitchInputSource::UpdateTouch()
   {
     m_touch_gesture.Reset();
     m_touch_active = false;
+    m_last_tap_imgui_frame = -1;
     s_touch_dragging_flag.store(false, std::memory_order_relaxed);
+    s_touch_tap_pending.store(false, std::memory_order_relaxed);
     s_touch_lp_pending.store(false, std::memory_order_relaxed);
     s_touch_drag_pending.store(false, std::memory_order_relaxed);
     ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
@@ -349,8 +365,19 @@ void SwitchInputSource::UpdateTouch()
   }
   m_touch_active = finger_down;
 
-  const auto out = m_touch_gesture.Update(finger_down, finger_id, tx, ty, sx, sy, now, dt);
+  const int cur_frame = ImGui::GetFrameCount();
+  const bool allow_tap_advance = (cur_frame != m_last_tap_imgui_frame);
+  const auto out = m_touch_gesture.Update(finger_down, finger_id, tx, ty, sx, sy, now, dt, allow_tap_advance);
   s_touch_dragging_flag.store(out.is_dragging, std::memory_order_relaxed);
+
+  if (out.tap_just_completed)
+  {
+    s_touch_tap_x.store(out.mouse_x, std::memory_order_relaxed);
+    s_touch_tap_y.store(out.mouse_y, std::memory_order_relaxed);
+    s_touch_tap_pending.store(true, std::memory_order_release);
+  }
+  if (out.emit_mouse_down || out.emit_mouse_up || (out.park_mouse && !out.is_dragging && !out.long_press_triggered))
+    m_last_tap_imgui_frame = cur_frame;
 
   if (out.set_mouse_pos)
     ImGuiManager::UpdateMousePosition(out.mouse_x, out.mouse_y);

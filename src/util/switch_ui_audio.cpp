@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -60,6 +61,7 @@ std::array<SfxVoice, kMaxVoices> s_voices;
 std::atomic<u32> s_active_hint{0};
 std::atomic<u64> s_voice_counter{1};
 std::atomic<u64> s_last_move_stamp{0};
+std::atomic<s64> s_last_move_ns{0};
 
 std::atomic<bool> s_music_enabled{true};
 std::atomic<float> s_music_volume{0.35f};
@@ -717,6 +719,15 @@ void PlaySfx(Sfx sfx)
   const u64 stamp = s_voice_counter.fetch_add(1, std::memory_order_relaxed);
   if (sfx == Sfx::Move)
   {
+    // 25ms cooldown prevents double-clicks when both custom nav and ImGui focus tracking fire.
+    const s64 now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    const s64 prev_ns = s_last_move_ns.load(std::memory_order_relaxed);
+    if (prev_ns != 0 && (now_ns - prev_ns) < 25'000'000LL)
+      return;
+    s_last_move_ns.store(now_ns, std::memory_order_relaxed);
+
     // Keep rapid D-pad scrolling crisp without stacking buzz.
     const u64 prev = s_last_move_stamp.exchange(stamp, std::memory_order_relaxed);
     if (prev != 0)

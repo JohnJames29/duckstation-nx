@@ -95,6 +95,12 @@ void DisplayLoadingScreen(const char* message, int progress_min = -1, int progre
 void DownloadLibraryAchievementsAsync();
 void RefreshAchievementSupportAsync(std::string path = {}, bool advanced = false, bool download_profiles = false);
 void ConfigureAchievementWebAPIKey();
+#ifdef __SWITCH__
+bool IsSwitchSoftwareKeyboardOpen();
+void ShowSwitchSoftwareKeyboard(std::string header, std::string guide, std::string initial_text,
+                                u32 max_len, bool allow_empty, bool password,
+                                std::function<void(bool ok, std::string text)> on_done);
+#endif
 
 /// Safely executes a function on the VM thread.
 void RunOnCPUThread(std::function<void()> function, bool block = false);

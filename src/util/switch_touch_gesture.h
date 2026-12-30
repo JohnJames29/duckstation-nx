@@ -30,6 +30,7 @@ public:
     bool emit_mouse_down = false;
     bool emit_mouse_up = false;
     bool park_mouse = false;
+    bool tap_just_completed = false;
     float mouse_x = 0.0f;
     float mouse_y = 0.0f;
 
@@ -68,7 +69,8 @@ public:
   bool IsDragging() const { return m_state == State::Dragging; }
 
   Output Update(bool finger_down, std::uint32_t finger_id, float x, float y,
-                float scale_x, float scale_y, double now_sec, float dt_sec)
+                float scale_x, float scale_y, double now_sec, float dt_sec,
+                bool allow_tap_advance = true)
   {
     Output out{};
     const float sx = std::max(0.1f, scale_x);
@@ -78,32 +80,35 @@ public:
     const float wheel_unit_x = kBaseWheelUnit * sx;
     const float wheel_unit_y = kBaseWheelUnit * sy;
 
-    // Advance deferred 2-frame click sequence from a completed tap:
+    // Advance deferred 2-frame click sequence from a completed tap at most once per rendered frame:
     //   phase 1 -> MouseDown at (tap_x, tap_y)
     //   phase 2 -> MouseUp   at (tap_x, tap_y)
     //   phase 3 -> park pointer off-screen
     if (m_tap_phase > 0)
     {
-      if (m_tap_phase == 1)
+      if (allow_tap_advance)
       {
-        out.set_mouse_pos = true;
-        out.emit_mouse_down = true;
-        out.mouse_x = m_tap_x;
-        out.mouse_y = m_tap_y;
-        m_tap_phase = 2;
-      }
-      else if (m_tap_phase == 2)
-      {
-        out.set_mouse_pos = true;
-        out.emit_mouse_up = true;
-        out.mouse_x = m_tap_x;
-        out.mouse_y = m_tap_y;
-        m_tap_phase = 3;
-      }
-      else
-      {
-        out.park_mouse = true;
-        m_tap_phase = 0;
+        if (m_tap_phase == 1)
+        {
+          out.set_mouse_pos = true;
+          out.emit_mouse_down = true;
+          out.mouse_x = m_tap_x;
+          out.mouse_y = m_tap_y;
+          m_tap_phase = 2;
+        }
+        else if (m_tap_phase == 2)
+        {
+          out.set_mouse_pos = true;
+          out.emit_mouse_up = true;
+          out.mouse_x = m_tap_x;
+          out.mouse_y = m_tap_y;
+          m_tap_phase = 3;
+        }
+        else
+        {
+          out.park_mouse = true;
+          m_tap_phase = 0;
+        }
       }
       if (!finger_down)
         return out;
@@ -189,15 +194,23 @@ public:
     // Finger lifted
     if (m_state == State::Pending)
     {
-      // Clean tap! Emit MouseDown on this frame, MouseUp next frame, park after.
+      // Clean tap! Emit MouseDown on this frame (when allowed), MouseUp next frame, park after.
       m_tap_x = m_last_x;
       m_tap_y = m_last_y;
       m_state = State::Idle;
-      out.set_mouse_pos = true;
-      out.emit_mouse_down = true;
+      out.tap_just_completed = true;
       out.mouse_x = m_tap_x;
       out.mouse_y = m_tap_y;
-      m_tap_phase = 2;
+      if (allow_tap_advance)
+      {
+        out.set_mouse_pos = true;
+        out.emit_mouse_down = true;
+        m_tap_phase = 2;
+      }
+      else
+      {
+        m_tap_phase = 1;
+      }
       return out;
     }
     if (m_state == State::Dragging)

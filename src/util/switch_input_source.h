@@ -49,6 +49,7 @@ public:
   static void ResolvePadBindings(SettingsInterface& output, SettingsInterface& legacy, u32 pad);
 
   static u32 PhysicalStyle(u32 player);
+  static bool ConsumeTouchTap(float* out_x, float* out_y);
   static bool ConsumeTouchLongPress(float* out_x, float* out_y);
   static bool ConsumeTouchDragDelta(float* out_dx, float* out_dy, float* out_start_x, float* out_start_y);
   static bool IsTouchDragging();
@@ -108,5 +109,6 @@ private:
   bool m_touch_active = false;
   u32 m_touch_finger_id = 0;
   double m_touch_last_time = 0.0;
+  int m_last_tap_imgui_frame = -1;
   void ReloadBindings();
 };

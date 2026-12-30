@@ -60,6 +60,23 @@ static int TestTouchGestures()
     checks += 5;
   }
 
+  // 4) Frame-gated tap advance: polling twice in the same rendered frame MUST NOT skip MouseDown/Up
+  {
+    g.Reset();
+    (void)g.Update(true, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.00, 0.016f, true);
+    auto lift = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.08, 0.016f, false);
+    if (!lift.tap_just_completed || lift.emit_mouse_down || lift.park_mouse) return 115;
+    auto same_frame = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.085, 0.005f, false);
+    if (same_frame.emit_mouse_down || same_frame.park_mouse) return 116;
+    auto next_down = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.10, 0.016f, true);
+    if (!next_down.emit_mouse_down || next_down.emit_mouse_up) return 117;
+    auto next_up = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.116, 0.016f, true);
+    if (!next_up.emit_mouse_up || next_up.park_mouse) return 118;
+    auto next_park = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.132, 0.016f, true);
+    if (!next_park.park_mouse) return 119;
+    checks += 5;
+  }
+
   return checks;
 }
 

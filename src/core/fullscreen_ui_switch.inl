@@ -48,6 +48,7 @@ bool s_lp_available = false;
 float s_lp_x = 0.0f, s_lp_y = 0.0f;
 int s_filter = 0, s_previous_controller_count = -1;
 bool s_index_dirty = true, s_dashboard_initialized = false;
+bool s_post_game_reset = false;
 int s_home_hero_idx = 0, s_home_recent_idx = 0, s_home_fav_idx = 0;
 int s_lib_toolbar_idx = 0, s_lib_grid_idx = 0;
 int s_settings_category = 0;
@@ -120,7 +121,7 @@ bool ModalActive()
 {
   return AreAnyDialogsOpen() || ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup) || s_save_state_selector_open ||
          s_about_window_open || (s_input_binding_type != InputBindingInfo::Type::Unknown) ||
-         IsNXCheatManagerOpen() || IsNXArtworkOrForwarderModalOpen();
+         IsNXCheatManagerOpen() || IsNXArtworkOrForwarderModalOpen() || Host::IsSwitchSoftwareKeyboardOpen();
 }
 
 bool AnyOverlayActive()
@@ -576,9 +577,14 @@ bool Control(const char* id, const char* text, float x, float y, float w, float 
   else
   {
     const ImVec4 fill = enabled ? ((focused || hovered) ? UIPrimaryLightColor : UISecondaryColor) : UIPrimaryDarkColor;
-    dl->AddRectFilled(a, b, Ink(fill), LayoutScale(rounding));
-    dl->AddRect(a, b, Ink((focused || hovered) ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(rounding), 0,
-                LayoutScale((focused || hovered) ? 2.0f : 1.0f));
+    const float rad = LayoutScale(rounding);
+    if (focused || hovered)
+      dl->AddRect(a - LayoutScale(1.5f, 1.5f), b + LayoutScale(1.5f, 1.5f),
+                  Ink(ImGuiFullscreen::ModAlpha(UITextHighlightColor, 0.30f)), rad + LayoutScale(1.5f), 0,
+                  LayoutScale(3.0f));
+    dl->AddRectFilled(a, b, Ink(fill), rad);
+    dl->AddRect(a, b, Ink((focused || hovered) ? UITextHighlightColor : UIPrimaryLineColor), rad, 0,
+                LayoutScale((focused || hovered) ? 2.4f : 1.0f));
   }
 
   const ImVec4 text_col = enabled
@@ -680,7 +686,7 @@ void DrawTopNavBar()
 
   // Corner brand mark (enlarged for handheld & TV legibility)
   dl->AddImage(s_app_icon_texture.get(), Point(26, 20), Point(62, 56));
-  Label(72, 26, 200, 21.5f, "DuckStation-NX", UIBackgroundTextColor);
+  Label(72, 26, 200, 21.5f, "Duckstation-NX", UIBackgroundTextColor);
 
   // L / R global switching (exclusively shoulder buttons or touch taps)
   if (!AnyOverlayActive())
@@ -702,6 +708,41 @@ void DrawTopNavBar()
   constexpr float kSlotW = 90.0f;
   constexpr float kStartX = kPillX + (kPillW - kSlotW * 5.0f) * 0.5f;
 
+  // Direct touch tap handling for Top Pill Nav + flanking L/R icons (covers top bezel y=0..76).
+  if (!AnyOverlayActive())
+  {
+    float tap_x = 0.0f, tap_y = 0.0f;
+    if (SwitchInputSource::ConsumeTouchTap(&tap_x, &tap_y))
+    {
+      const ImVec2 lt = ImGuiFullscreen::LayoutUnscale(ImVec2(tap_x, tap_y));
+      if (lt.y >= 0.0f && lt.y <= 76.0f)
+      {
+        int touched_page = -1;
+        bool is_shoulder = false;
+        if (lt.x >= kPillX - 58.0f && lt.x <= kPillX - 6.0f)
+        {
+          touched_page = (active_page + 4) % 5;
+          is_shoulder = true;
+        }
+        else if (lt.x >= kPillX + kPillW + 6.0f && lt.x <= kPillX + kPillW + 58.0f)
+        {
+          touched_page = (active_page + 1) % 5;
+          is_shoulder = true;
+        }
+        else if (lt.x >= kStartX && lt.x < kStartX + kSlotW * 5.0f)
+        {
+          touched_page = std::clamp(static_cast<int>((lt.x - kStartX) / kSlotW), 0, 4);
+        }
+        if (touched_page >= 0)
+        {
+          SwitchUIAudio::PlaySfx(is_shoulder ? SwitchUIAudio::Sfx::Move : SwitchUIAudio::Sfx::Confirm);
+          DashboardPageTo(static_cast<DashboardPage>(touched_page));
+          ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+        }
+      }
+    }
+  }
+
   const ImVec2 pa = Point(kPillX, kPillY);
   const ImVec2 pb = Point(kPillX + kPillW, kPillY + kPillH);
   const float rad = LayoutScale(kPillH * 0.5f);
@@ -718,8 +759,8 @@ void DrawTopNavBar()
     const ImVec2 lp0 = Point(kPillX - 46.0f, kPillY + 14.0f);
     const ImVec2 lp1 = Point(kPillX - 16.0f, kPillY + 44.0f);
     dl->AddImage(l_tex, lp0, lp1, {0, 0}, {1, 1}, lr_tint);
-    ImGui::SetCursorScreenPos(Point(kPillX - 52.0f, kPillY + 6.0f));
-    if (ImGui::InvisibleButton("##nav_l", Point(42.0f, 46.0f)) && !AnyOverlayActive())
+    ImGui::SetCursorScreenPos(Point(kPillX - 58.0f, 0.0f));
+    if (ImGui::InvisibleButton("##nav_l", Point(52.0f, 76.0f)) && !AnyOverlayActive())
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
       DashboardPageTo(static_cast<DashboardPage>((active_page + 4) % 5));
@@ -730,8 +771,8 @@ void DrawTopNavBar()
     const ImVec2 rp0 = Point(kPillX + kPillW + 16.0f, kPillY + 14.0f);
     const ImVec2 rp1 = Point(kPillX + kPillW + 46.0f, kPillY + 44.0f);
     dl->AddImage(r_tex, rp0, rp1, {0, 0}, {1, 1}, lr_tint);
-    ImGui::SetCursorScreenPos(Point(kPillX + kPillW + 10.0f, kPillY + 6.0f));
-    if (ImGui::InvisibleButton("##nav_r", Point(42.0f, 46.0f)) && !AnyOverlayActive())
+    ImGui::SetCursorScreenPos(Point(kPillX + kPillW + 6.0f, 0.0f));
+    if (ImGui::InvisibleButton("##nav_r", Point(52.0f, 76.0f)) && !AnyOverlayActive())
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
       DashboardPageTo(static_cast<DashboardPage>((active_page + 1) % 5));
@@ -768,9 +809,9 @@ void DrawTopNavBar()
   {
     const float sx = kStartX + i * kSlotW;
     const bool active = (i == active_page);
-    ImGui::SetCursorScreenPos(Point(sx, kPillY + 3.0f));
+    ImGui::SetCursorScreenPos(Point(sx, 0.0f));
     ImGui::PushID(i + 500);
-    const bool clicked = ImGui::InvisibleButton("##topnav_slot", Point(kSlotW, kPillH - 6.0f));
+    const bool clicked = ImGui::InvisibleButton("##topnav_slot", Point(kSlotW, 76.0f));
     const bool hovered = !IsGamepadInputSource() && ImGui::IsItemHovered();
     ImGui::PopID();
 
@@ -893,21 +934,21 @@ void DrawDashboardFooter(bool home)
 
 void OpenDashboardSearch()
 {
-  SwkbdConfig keyboard{};
-  if (R_FAILED(swkbdCreate(&keyboard, 0))) { ShowToast("Search", "Keyboard unavailable."); return; }
-  swkbdConfigMakePresetDefault(&keyboard);
-  swkbdConfigSetHeaderText(&keyboard, "Search Library");
-  swkbdConfigSetGuideText(&keyboard, "Enter a title or serial. Clear the field to show all games.");
-  swkbdConfigSetInitialText(&keyboard, s_search.c_str());
-  swkbdConfigSetStringLenMax(&keyboard, 95);
-  char value[384]{};
-  const Result result = swkbdShow(&keyboard, value, sizeof(value));
-  swkbdClose(&keyboard);
-  SwitchInputSource::RequestInputReset();
-  if (R_SUCCEEDED(result)) {
-    s_search = value;
-    DashboardPageTo(DashboardPage::Library);
-  }
+  // Run Horizon OS software keyboard on main thread (never block CPU thread inside GameList::GetLock).
+  Host::ShowSwitchSoftwareKeyboard(
+    "Search Library", "Enter a title or serial. Clear the field to show all games.", s_search, 95, true, false,
+    [](bool ok, std::string value) {
+      if (ok)
+      {
+        s_search = std::move(value);
+        s_index_dirty = true;
+        DashboardPageTo(DashboardPage::Library);
+      }
+      else
+      {
+        s_apply_zone_focus = true;
+      }
+    });
 }
 
 void ManageCollections(const GameList::Entry* entry)
@@ -926,19 +967,22 @@ void ManageCollections(const GameList::Entry* entry)
       s_collection_paths = Host::GetBaseStringListSetting("NXCollections", name.c_str());
     } else {
       if (name.empty()) {
-        SwkbdConfig k{};
-        if (R_FAILED(swkbdCreate(&k, 0))) return;
-        swkbdConfigMakePresetDefault(&k);
-        swkbdConfigSetHeaderText(&k, "Collection name");
-        swkbdConfigSetStringLenMax(&k, 48);
-        char value[196]{};
-        auto result = swkbdShow(&k, value, sizeof(value));
-        swkbdClose(&k);
-        SwitchInputSource::RequestInputReset();
-        if (R_FAILED(result) || !value[0]) return;
-        name = value;
-        if (name.find_first_of("[]=;#\r\n") != std::string::npos) { ShowToast("Collection name", "Choose a name without INI punctuation."); return; }
-        Host::AddValueToBaseStringListSetting("GameList", "NXCollections", name.c_str());
+        Host::ShowSwitchSoftwareKeyboard(
+          "Collection name", "Enter a name without INI punctuation.", {}, 48, false, false,
+          [path](bool ok, std::string entered) {
+            if (!ok || entered.empty()) return;
+            if (entered.find_first_of("[]=;#\r\n") != std::string::npos) {
+              ShowToast("Collection name", "Choose a name without INI punctuation.");
+              return;
+            }
+            Host::AddValueToBaseStringListSetting("GameList", "NXCollections", entered.c_str());
+            auto paths = Host::GetBaseStringListSetting("NXCollections", entered.c_str());
+            ToggleMembership("NXCollections", entered.c_str(), path, paths);
+            if (s_collection == entered) s_collection_paths = paths;
+            ShowToast(entered, InList(paths, path) ? "Game added" : "Game removed");
+            s_index_dirty = true;
+          });
+        return;
       }
       auto paths = Host::GetBaseStringListSetting("NXCollections", name.c_str());
       ToggleMembership("NXCollections", name.c_str(), path, paths);
@@ -1340,7 +1384,7 @@ void DrawDiscShelf(const char* id, const std::vector<const GameList::Entry*>& en
   ImGui::SetCursorScreenPos(Point(56, y + 26));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(5.0f));
-  const ImGuiWindowFlags shelf_flags = ImGuiWindowFlags_HorizontalScrollbar |
+  const ImGuiWindowFlags shelf_flags = ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoNavFocus |
     (AnyOverlayActive() ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
   ImGui::BeginChild(id, Point(1168, 148), 0, shelf_flags);
   const float stride = LayoutScale(148.0f);
@@ -1492,7 +1536,7 @@ void DrawDashboardHome()
     const ImVec2 hcenter = Point(180, 195);
     NXUIAssets::DrawTexturedDisc(ImGui::GetWindowDrawList(), nullptr, hcenter, LayoutScale(80.0f), 0.0f,
                                  IM_COL32_WHITE, false, dark, Ink(UITextHighlightColor), false);
-    Label(298, 126, 860, 32, "Welcome to DuckStation-NX", UIPrimaryTextColor);
+    Label(298, 126, 860, 32, "Welcome to Duckstation-NX", UIPrimaryTextColor);
     Label(298, 168, 840, 18.5f, "Scan your PlayStation discs in Manage Games to begin.", UIDisabledColor);
     if (Control("open_lib", "Open Library", 298, 222, 188, 44, true, true, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 0))
@@ -2040,7 +2084,7 @@ void DrawDashboardSettings(bool achievements)
         ImGui::PushID("sys_emu"); DrawEmulationSettingsPage(); ImGui::PopID();
         ImGui::PushID("audio"); DrawAudioSettingsPage(); ImGui::PopID();
         ImGuiFullscreen::BeginMenuButtons();
-        ImGuiFullscreen::MenuHeading("DuckStation-NX");
+        ImGuiFullscreen::MenuHeading("Duckstation-NX");
         if (ImGuiFullscreen::MenuButton(ICON_FA_INFO_CIRCLE "  About DuckStation", "Version, build info, and attribution."))
           OpenAboutWindow();
         if (ImGuiFullscreen::MenuButton(ICON_FA_COG "  System Options", "Start Game / BIOS, Connect Controllers, Exit."))
@@ -2083,6 +2127,7 @@ static void ResetDashboardMedia()
   s_resume_available.clear();
   s_disc_art_paths.clear();
   s_index_dirty = true;
+  s_post_game_reset = true;
 }
 
 void DrawSwitchShell(bool home)
@@ -2155,6 +2200,18 @@ void DrawSwitchShell(bool home)
     }
     if (home) s_dashboard_page = DashboardPage::Home;
     else if (s_dashboard_page == DashboardPage::Home) s_dashboard_page = DashboardPage::Library;
+    if (s_post_game_reset)
+    {
+      s_post_game_reset = false;
+      s_index_dirty = true;
+      FocusDefaultZoneForPage(s_dashboard_page);
+    }
+    if (s_dashboard_page == DashboardPage::Home &&
+        s_focus_zone != FocusZone::HomeHero && s_focus_zone != FocusZone::HomeRecent &&
+        s_focus_zone != FocusZone::HomeFavorites)
+    {
+      EnterZone(FocusZone::HomeHero);
+    }
     const ImGuiWindowFlags dash_flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                         (AnyOverlayActive() ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs) : 0);
     if (BeginFullscreenWindow(ImVec2(0, 0), ImGui::GetIO().DisplaySize, "nx-dashboard", UIBackgroundColor, 0, 0,

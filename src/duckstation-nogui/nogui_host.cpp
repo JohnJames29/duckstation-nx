@@ -1066,6 +1066,71 @@ void Host::RefreshAchievementSupportAsync(std::string path, bool advanced, bool 
   ImGuiFullscreen::ShowToast("Checking library achievement support", "Select Refresh again to cancel. No games or achievement unlocks are changed.");
 }
 
+#ifdef __SWITCH__
+static std::atomic<bool> s_swkbd_open{false};
+
+bool Host::IsSwitchSoftwareKeyboardOpen()
+{
+  return s_swkbd_open.load(std::memory_order_acquire);
+}
+
+void Host::ShowSwitchSoftwareKeyboard(std::string header, std::string guide, std::string initial_text,
+                                      u32 max_len, bool allow_empty, bool password,
+                                      std::function<void(bool ok, std::string text)> on_done)
+{
+  if (!g_nogui_window)
+  {
+    if (on_done)
+      Host::RunOnCPUThread([cb = std::move(on_done)]() { cb(false, {}); });
+    return;
+  }
+  if (s_swkbd_open.exchange(true, std::memory_order_acq_rel))
+    return;
+
+  // Run blocking swkbdShow on the Switch main thread so appletMainLoop() pauses cleanly
+  // instead of deadlocking when invoked from the CPU/Render thread while holding GameList lock.
+  g_nogui_window->ExecuteInMessageLoop(
+    [header = std::move(header), guide = std::move(guide), initial_text = std::move(initial_text),
+     max_len, allow_empty, password, on_done = std::move(on_done)]() mutable {
+      SwkbdConfig keyboard{};
+      bool ok = false;
+      std::string out_text;
+      if (R_SUCCEEDED(swkbdCreate(&keyboard, 0)))
+      {
+        swkbdConfigMakePresetDefault(&keyboard);
+        if (!header.empty())
+          swkbdConfigSetHeaderText(&keyboard, header.c_str());
+        if (!guide.empty())
+          swkbdConfigSetGuideText(&keyboard, guide.c_str());
+        if (!initial_text.empty())
+          swkbdConfigSetInitialText(&keyboard, initial_text.c_str());
+        swkbdConfigSetStringLenMin(&keyboard, allow_empty ? 0u : 1u);
+        swkbdConfigSetStringLenMax(&keyboard, std::clamp<u32>(max_len, 1u, 500u));
+        swkbdConfigSetReturnButtonFlag(&keyboard, 0);
+        if (password)
+          swkbdConfigSetPasswordFlag(&keyboard, 1);
+
+        char value[512]{};
+        SwitchInputSource::RequestInputReset();
+        const Result rc = swkbdShow(&keyboard, value, sizeof(value));
+        swkbdClose(&keyboard);
+        SwitchInputSource::RequestInputReset();
+        if (R_SUCCEEDED(rc))
+        {
+          ok = true;
+          out_text = value;
+        }
+        std::fill(std::begin(value), std::end(value), 0);
+      }
+      s_swkbd_open.store(false, std::memory_order_release);
+      if (on_done)
+        Host::RunOnCPUThread([cb = std::move(on_done), ok, out_text = std::move(out_text)]() mutable {
+          cb(ok, std::move(out_text));
+        });
+    });
+}
+#endif
+
 void Host::ConfigureAchievementWebAPIKey()
 {
 #ifdef __SWITCH__

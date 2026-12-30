@@ -20,8 +20,8 @@ if(NINTENDO_SWITCH)
   target_link_libraries(duckstation-nogui PUBLIC "${NX_LIBRARIES}")
 
   nx_generate_nacp (duckstation.nacp
-    NAME    "DuckStation-NX Preview"
-    AUTHOR  "Stenzek, RSDuck (port)"
+    NAME    "Duckstation-NX"
+    AUTHOR  "JohnJames29"
     VERSION "${DUCKSTATION_NX_VERSION}"
   )
 

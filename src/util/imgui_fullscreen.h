@@ -185,7 +185,8 @@ void BeginMenuButtons(u32 num_items = 0, float y_align = 0.0f, float x_padding =
 void EndMenuButtons();
 void GetMenuButtonFrameBounds(float height, ImVec2* pos, ImVec2* size);
 bool MenuButtonFrame(const char* str_id, bool enabled, float height, bool* visible, bool* hovered, ImVec2* min,
-                     ImVec2* max, ImGuiButtonFlags flags = 0, float hover_alpha = 1.0f);
+                     ImVec2* max, ImGuiButtonFlags flags = 0, float hover_alpha = 1.0f,
+                     bool play_confirm_sfx = true);
 void DrawMenuButtonFrame(const ImVec2& p_min, const ImVec2& p_max, ImU32 fill_col, bool border = true,
                          float rounding = 0.0f);
 void ResetMenuButtonFrame();
