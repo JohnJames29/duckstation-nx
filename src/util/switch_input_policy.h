@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pure input policy: no Switch services, filesystem writes, or emulation state.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cmath>
@@ -127,6 +128,41 @@ struct ReleaseBarrier {
     neutral_frames=Neutral(sample) ? neutral_frames+1 : 0;
     if (neutral_frames>=2) blocked=false;
     return false;
+  }
+};
+// Converts analog left-stick axes (down-positive) into a single cardinal UI
+// direction with engage/release hysteresis and diagonal dominance so ImGui
+// menus never drift, double-step, or lose focus while tilting diagonally.
+struct StickNav {
+  static constexpr float kEngage = 0.52f;
+  static constexpr float kRelease = 0.32f;
+  static constexpr float kDominance = 1.35f;
+  uint64_t active = 0;
+
+  void Reset() { active = 0; }
+
+  uint64_t Update(float x, float y) {
+    const float ax = std::abs(x);
+    const float ay = std::abs(y);
+    if (active == Left || active == Right) {
+      const float cur = (active == Left) ? -x : x;
+      if (ay >= kEngage && ay >= std::max(cur, 0.0f) * kDominance)
+        active = (y < 0.0f) ? Up : Down;
+      else if (cur < kRelease)
+        active = 0;
+      return active;
+    }
+    if (active == Up || active == Down) {
+      const float cur = (active == Up) ? -y : y;
+      if (ax >= kEngage && ax >= std::max(cur, 0.0f) * kDominance)
+        active = (x < 0.0f) ? Left : Right;
+      else if (cur < kRelease)
+        active = 0;
+      return active;
+    }
+    if (std::max(ax, ay) >= kEngage)
+      active = (ax >= ay) ? ((x < 0.0f) ? Left : Right) : ((y < 0.0f) ? Up : Down);
+    return active;
   }
 };
 // On singles, short Start is latched for 120 ms on release; a long hold is

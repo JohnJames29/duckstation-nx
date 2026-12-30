@@ -2787,12 +2787,25 @@ void ImGuiFullscreen::DrawChoiceDialog()
 
 bool ImGuiFullscreen::IsInputDialogOpen()
 {
+#ifdef __SWITCH__
+  return s_input_dialog_open || Host::IsSwitchSoftwareKeyboardOpen();
+#else
   return s_input_dialog_open;
+#endif
 }
 
 void ImGuiFullscreen::OpenInputStringDialog(std::string title, std::string message, std::string caption,
                                             std::string ok_button_text, InputStringDialogCallback callback)
 {
+#ifdef __SWITCH__
+  Host::ShowSwitchSoftwareKeyboard(
+    std::move(title), std::move(message), std::move(caption), 256u, true, false,
+    [cb = std::move(callback)](bool ok, std::string text) {
+      if (ok && cb)
+        cb(std::move(text));
+    });
+  return;
+#endif
   s_input_dialog_open = true;
   s_input_dialog_title = std::move(title);
   s_input_dialog_message = std::move(message);

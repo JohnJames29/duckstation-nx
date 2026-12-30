@@ -350,7 +350,7 @@ static void OpenNXArtworkModal(const GameList::Entry& e);
 static void OpenNXForwarderModal(const std::string& path, const std::string& serial, const std::string& title,
                                  const std::string& cover);
 static void OpenNXForwarderManagerModal();
-static void OpenNXSteamGridDBKeyDialog();
+static void OpenNXSteamGridDBKeyDialog(bool start_search_after_save = false);
 static void StartNXBatchArtworkDownload();
 static void DrawNXArtworkModals();
 #endif

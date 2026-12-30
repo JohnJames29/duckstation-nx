@@ -32,26 +32,20 @@ static void OpenNXCompatibility()
             Host::RunOnCPUThread([path=paths[i]] {Host::RefreshAchievementSupportAsync(path,true);});
         });
     } else if(index==5) {
-      SwkbdConfig keyboard{};
-      if(R_FAILED(swkbdCreate(&keyboard,0)))return;
-      swkbdConfigMakePresetDefault(&keyboard);
-      swkbdConfigSetHeaderText(&keyboard,"Trusted compatibility manifest");
-      swkbdConfigSetGuideText(&keyboard,"HTTPS URL followed by #sha256= and the publisher's digest. Clear to disable.");
       const auto old=Host::GetBaseStringSettingValue("Cheevos","CompatibilitySource");
-      swkbdConfigSetInitialText(&keyboard,old.c_str());
-      swkbdConfigSetStringLenMin(&keyboard,0);
-      swkbdConfigSetStringLenMax(&keyboard,512);
-      char value[2049]{};
-      const Result result=swkbdShow(&keyboard,value,sizeof(value));
-      swkbdClose(&keyboard);
-      SwitchInputSource::RequestInputReset();
-      if(R_FAILED(result))return;
-      if(value[0] && !NXCompatibility::ParseSource(value)) {
-        ImGuiFullscreen::OpenInfoMessageDialog("Compatibility","Use an HTTPS URL followed by #sha256= and 64 lowercase hexadecimal digits.");
-        return;
-      }
-      Host::SetBaseStringSettingValue("Cheevos","CompatibilitySource",value);
-      Host::CommitBaseSettingChanges();
+      Host::ShowSwitchSoftwareKeyboard(
+        "Trusted compatibility manifest",
+        "HTTPS URL followed by #sha256= and the publisher's digest. Clear to disable.",
+        old, 500u, true, false,
+        [](bool ok, std::string value) {
+          if (!ok) return;
+          if (!value.empty() && !NXCompatibility::ParseSource(value)) {
+            ImGuiFullscreen::OpenInfoMessageDialog("Compatibility","Use an HTTPS URL followed by #sha256= and 64 lowercase hexadecimal digits.");
+            return;
+          }
+          Host::SetBaseStringSettingValue("Cheevos","CompatibilitySource",value.c_str());
+          Host::CommitBaseSettingChanges();
+        });
     } else {
       Host::RunOnCPUThread([index] {Host::RefreshAchievementSupportAsync({},index==3,index==2);});
     }

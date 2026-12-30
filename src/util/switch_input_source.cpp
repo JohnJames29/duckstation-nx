@@ -106,7 +106,7 @@ void SwitchInputSource::ReleaseState(u32 player)
     HidVibrationValue stop={0.f,160.f,0.f,320.f};
     hidSendVibrationValue(data.vibration_handles[v],&stop);
   }
-  data.buttons=0; data.axes={}; data.barrier.Reset(); data.menu.Reset();
+  data.buttons=0; data.axes={}; data.barrier.Reset(); data.menu.Reset(); data.ui_stick_nav.Reset(); data.ui_dpad_buttons=0;
 }
 void SwitchInputSource::ResetAll() { for(u32 i=0;i<NUM_CONTROLLERS;i++) ReleaseState(i); }
 
@@ -430,6 +430,7 @@ void SwitchInputSource::UpdateState(u32 player)
   const auto left=padGetStickPos(&data.pad_state,0), right=padGetStickPos(&data.pad_state,1);
   Sample sample=Normalize(data.layout,padGetButtons(&data.pad_state),
     {left.x/32767.f,left.y/32767.f,right.x/32767.f,right.y/32767.f});
+  const u64 physical_dpad = (data.layout == Layout::Full) ? (sample.buttons & (Left | Up | Right | Down)) : 0ULL;
   if(data.layout==Layout::Full) {
     for(u32 pad=0;pad<NUM_CONTROLLER_AND_CARD_PORTS;pad++) {
       if(PlayerForPad(pad)!=static_cast<int>(player)||g_settings.controller_types[pad]!=ControllerType::DigitalController) continue;
@@ -453,21 +454,34 @@ void SwitchInputSource::UpdateState(u32 player)
   }
   for(u32 axis=0;axis<4;axis++) {
     const float value=std::clamp(sample.axes[axis],-1.f,1.f);
-    // UI is owned by player one to prevent duplicate navigation from multiple pads.
-    if(player==0&&data.layout==Layout::Full) {
-      ImGuiManager::ProcessGenericInputEvent(s_switch_generic_axis[axis][0],std::max(-value,0.f));
-      ImGuiManager::ProcessGenericInputEvent(s_switch_generic_axis[axis][1],std::max(value,0.f));
-    }
     InputManager::InvokeEvents(MakeGenericControllerAxisKey(InputSourceType::Switch,player,axis),value,GenericInputBinding::Unknown);
     data.axes[axis]=value;
+  }
+  // UI directional navigation is owned by player one. Route left stick through
+  // hysteresis-gated D-pad events instead of raw GamepadLStick* so ImGui focus
+  // nav works identically whether Port 1 is Digital or Analog/DualShock.
+  if (player == 0)
+  {
+    const u64 stick_dir = data.ui_stick_nav.Update(sample.axes[0], sample.axes[1]);
+    const u64 next_ui_dpad = physical_dpad | stick_dir;
+    u64 ui_dpad_diff = next_ui_dpad ^ data.ui_dpad_buttons;
+    data.ui_dpad_buttons = next_ui_dpad;
+    while (ui_dpad_diff)
+    {
+      const u32 button = CountTrailingZeros(ui_dpad_diff);
+      ui_dpad_diff &= ~(1ULL << button);
+      ImGuiManager::ProcessGenericInputEvent(s_switch_generic_binding_button_mapping[button],
+                                             (next_ui_dpad & (1ULL << button)) ? 1.0f : 0.0f);
+    }
   }
   u64 diff=sample.buttons^data.buttons;
   data.buttons=sample.buttons;
   while(diff) {
     const u32 button=CountTrailingZeros(diff); diff&=~(1ULL<<button);
+    const bool is_dpad = ((1ULL << button) & (Left | Up | Right | Down)) != 0;
     InputManager::InvokeEvents(MakeGenericControllerButtonKey(InputSourceType::Switch,player,button),
       (sample.buttons&(1ULL<<button))?1.f:0.f,
-      player==0?s_switch_generic_binding_button_mapping[button]:GenericInputBinding::Unknown);
+      (player==0 && !is_dpad)?s_switch_generic_binding_button_mapping[button]:GenericInputBinding::Unknown);
   }
 }
 

@@ -75,6 +75,8 @@ private:
     SwitchInputPolicy::Layout layout = SwitchInputPolicy::Layout::Full;
     SwitchInputPolicy::ReleaseBarrier barrier;
     SwitchInputPolicy::MenuGesture menu;
+    SwitchInputPolicy::StickNav ui_stick_nav;
+    u64 ui_dpad_buttons = 0;
     Event style_event{};
     bool has_style_event = false;
   };

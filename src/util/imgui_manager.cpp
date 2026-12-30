@@ -1060,7 +1060,9 @@ bool ImGuiManager::ProcessGenericInputEvent(GenericInputBinding key, float value
     }
   }
 
-  ImGui::GetIO().AddKeyAnalogEvent(key_map[static_cast<u32>(key)], (value > 0.0f), value);
+  const bool is_stick = (key == GenericInputBinding::LeftStickUp || key == GenericInputBinding::LeftStickRight ||
+                         key == GenericInputBinding::LeftStickDown || key == GenericInputBinding::LeftStickLeft);
+  ImGui::GetIO().AddKeyAnalogEvent(key_map[static_cast<u32>(key)], is_stick ? (value >= 0.5f) : (value > 0.0f), value);
   return s_imgui_wants_keyboard.load(std::memory_order_acquire);
 }
 

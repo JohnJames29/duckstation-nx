@@ -3,6 +3,7 @@
 #include "core/nx_lava_background.h"
 #include "core/nx_startup_screen.h"
 #include "util/switch_touch_gesture.h"
+#include "util/switch_input_policy.h"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -180,6 +181,39 @@ static int TestStartupScreen()
   if (head_top.y < 10.0f || head_top.y > 160.0f || foot_bot.y < 320.0f || foot_bot.y > 500.0f)
     return -8;
   return 8;
+}
+
+static int TestStickNav()
+{
+  using namespace SwitchInputPolicy;
+  int c = 0;
+  StickNav nav;
+  // Resting noise and below-engage drift never trigger navigation.
+  if (nav.Update(0.0f, 0.0f) != 0) return -1;
+  if (nav.Update(0.18f, -0.18f) != 0) return -2;
+  if (nav.Update(0.49f, 0.25f) != 0) return -3;
+  c += 3;
+
+  // Engage cardinal Right, hold through hysteresis zone above kRelease.
+  if (nav.Update(0.65f, 0.15f) != Right) return -4;
+  if (nav.Update(0.35f, 0.10f) != Right) return -5;
+  // Slight vertical wobble while holding Right does not pivot.
+  if (nav.Update(0.60f, 0.65f) != Right) return -6;
+  // Clear dominant vertical tilt pivots smoothly to Down.
+  if (nav.Update(0.50f, 0.85f) != Down) return -7;
+  // Release below kRelease clears to neutral.
+  if (nav.Update(0.20f, 0.30f) != 0) return -8;
+  c += 5;
+
+  // Diagonal from neutral picks the dominant axis cleanly.
+  if (nav.Update(-0.85f, -0.25f) != Left) return -9;
+  nav.Reset();
+  if (nav.active != 0) return -10;
+  if (nav.Update(0.25f, -0.85f) != Up) return -11;
+  if (nav.Update(0.0f, -0.35f) != Up) return -12;
+  if (nav.Update(0.0f, -0.31f) != 0) return -13;
+  c += 5;
+  return c;
 }
 
 int main()
@@ -429,6 +463,14 @@ int main()
     return -lava_checks + 200;
   }
   checks += lava_checks;
+
+  const int stick_checks = TestStickNav();
+  if (stick_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: SwitchInputPolicy::StickNav test code %d\n", stick_checks);
+    return -stick_checks + 400;
+  }
+  checks += stick_checks;
 
   const int startup_checks = TestStartupScreen();
   if (startup_checks < 0)

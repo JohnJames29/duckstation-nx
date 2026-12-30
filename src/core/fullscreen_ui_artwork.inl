@@ -386,7 +386,7 @@ void OpenNXForwarderManagerModal()
   SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
 }
 
-void OpenNXSteamGridDBKeyDialog()
+void OpenNXSteamGridDBKeyDialog(bool start_search_after_save)
 {
   const std::string cur = NXArtwork::LoadApiKey();
   OpenInputStringDialog(
@@ -394,18 +394,22 @@ void OpenNXSteamGridDBKeyDialog()
     cur.empty() ? "Enter your SteamGridDB v2 API key (stored locally on SD card)."
                 : fmt::format("Current key: {}  (leave blank to clear).", NXArtwork::MaskApiKey(cur)),
     "", "Save Key",
-    [](std::string key) {
+    [start_search_after_save](std::string key) {
       const std::string trimmed = NXArtwork::TrimWhitespace(key);
       if (trimmed.empty())
       {
         NXArtwork::ClearApiKey();
+        s_art_modal.sgdb_status = "SteamGridDB API key not set";
         ShowToast("SteamGridDB", "API key cleared.");
         return;
       }
       if (NXArtwork::SaveApiKey(trimmed))
       {
+        s_art_modal.sgdb_status = fmt::format("SteamGridDB ready (key {})", NXArtwork::MaskApiKey(trimmed));
         SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Success);
         ShowToast("SteamGridDB", fmt::format("Saved key {}", NXArtwork::MaskApiKey(trimmed)));
+        if (start_search_after_save && s_art_modal.open)
+          StartArtworkSGDBSearch(s_art_modal.clean_title);
       }
       else
       {
@@ -465,8 +469,21 @@ void DrawNXArtworkModals()
   if (s_batch_art.active && !s_batch_art.waiting)
     AdvanceBatchArtwork();
 
+  static bool s_was_swkbd_open = false;
+  const bool now_swkbd_open = Host::IsSwitchSoftwareKeyboardOpen();
+  if (s_was_swkbd_open && !now_swkbd_open)
+  {
+    const int f = ImGui::GetFrameCount();
+    s_adjust_img.open_frame = f;
+    s_art_modal.open_frame = f;
+    s_fwd_modal.open_frame = f;
+    s_fwd_mgr.open_frame = f;
+  }
+  s_was_swkbd_open = now_swkbd_open;
+
   const bool child_open = ImGuiFullscreen::IsChoiceDialogOpen() || ImGuiFullscreen::IsFileSelectorOpen() ||
-                          ImGuiFullscreen::IsInputDialogOpen() || ImGuiFullscreen::IsMessageBoxDialogOpen();
+                          ImGuiFullscreen::IsInputDialogOpen() || ImGuiFullscreen::IsMessageBoxDialogOpen() ||
+                          now_swkbd_open;
   const ImVec2 display = ImGui::GetIO().DisplaySize;
 
   // 1) Interactive Adjust Image Editor
@@ -811,7 +828,7 @@ void DrawNXArtworkModals()
       }
       if (abtn(3, ICON_FA_SEARCH "  SteamGridDB..."))
       {
-        if (!NXArtwork::HasApiKey()) OpenNXSteamGridDBKeyDialog();
+        if (!NXArtwork::HasApiKey()) OpenNXSteamGridDBKeyDialog(true);
         else StartArtworkSGDBSearch(s_art_modal.clean_title);
       }
       if (abtn(4, ICON_FA_KEY "  API Key"))
@@ -1007,14 +1024,25 @@ void DrawNXArtworkModals()
       };
       if (fbtn(0, ICON_FA_WRENCH "  Edit HOME Title"))
       {
-        Error err;
-        std::string next_title = s_fwd_modal.title;
-        if (SwitchShortcuts::PromptTitle(s_fwd_modal.path, s_fwd_modal.serial, &next_title, &err))
-          s_fwd_modal.title = std::move(next_title);
-        else if (!err.IsValid())
-          ShowToast("Title Unchanged", "Keyboard cancelled.");
-        else
-          ImGuiFullscreen::OpenInfoMessageDialog("Title Error", err.GetDescription());
+        Host::ShowSwitchSoftwareKeyboard(
+          "HOME shortcut title",
+          "Changes the HOME name only; saves and game identity stay the same.",
+          s_fwd_modal.title, 127u, false, false,
+          [](bool ok, std::string next_title) {
+            if (!ok)
+            {
+              ShowToast("Title Unchanged", "Keyboard cancelled.");
+              return;
+            }
+            if (!SwitchShortcuts::ValidTitle(next_title))
+            {
+              ImGuiFullscreen::OpenInfoMessageDialog(
+                "Title Error",
+                "Use a non-empty title of at most 511 UTF-8 bytes, without control characters.");
+              return;
+            }
+            s_fwd_modal.title = std::move(next_title);
+          });
       }
       ImGui::Spacing();
       if (fbtn(1, ICON_FA_SLIDERS_H "  Adjust Current Icon (256x256)"))

@@ -1067,6 +1067,33 @@ void Host::RefreshAchievementSupportAsync(std::string path, bool advanced, bool 
 }
 
 #ifdef __SWITCH__
+static std::string StripSwitchSwkbdIcons(std::string_view s)
+{
+  std::string out;
+  out.reserve(s.size());
+  for (size_t i = 0; i < s.size();)
+  {
+    const unsigned char b0 = static_cast<unsigned char>(s[i]);
+    if ((b0 == 0xEE || b0 == 0xEF) && i + 2 < s.size())
+    {
+      const unsigned char b1 = static_cast<unsigned char>(s[i + 1]);
+      const unsigned char b2 = static_cast<unsigned char>(s[i + 2]);
+      if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80)
+      {
+        const u32 cp = ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+        if (cp >= 0xE000u && cp <= 0xF8FFu)
+        {
+          i += 3;
+          continue;
+        }
+      }
+    }
+    out.push_back(s[i++]);
+  }
+  const size_t first = out.find_first_not_of(" \t");
+  return (first == std::string::npos) ? std::string() : out.substr(first);
+}
+
 static std::atomic<bool> s_swkbd_open{false};
 
 bool Host::IsSwitchSoftwareKeyboardOpen()
@@ -1090,8 +1117,9 @@ void Host::ShowSwitchSoftwareKeyboard(std::string header, std::string guide, std
   // Run blocking swkbdShow on the Switch main thread so appletMainLoop() pauses cleanly
   // instead of deadlocking when invoked from the CPU/Render thread while holding GameList lock.
   g_nogui_window->ExecuteInMessageLoop(
-    [header = std::move(header), guide = std::move(guide), initial_text = std::move(initial_text),
-     max_len, allow_empty, password, on_done = std::move(on_done)]() mutable {
+    [header = StripSwitchSwkbdIcons(header), guide = StripSwitchSwkbdIcons(guide),
+     initial_text = std::move(initial_text), max_len, allow_empty, password,
+     on_done = std::move(on_done)]() mutable {
       SwkbdConfig keyboard{};
       bool ok = false;
       std::string out_text;
@@ -1134,27 +1162,31 @@ void Host::ShowSwitchSoftwareKeyboard(std::string header, std::string guide, std
 void Host::ConfigureAchievementWebAPIKey()
 {
 #ifdef __SWITCH__
-  SwkbdConfig keyboard{};
-  if(R_FAILED(swkbdCreate(&keyboard,0))) return;
-  swkbdConfigMakePresetDefault(&keyboard);
-  swkbdConfigSetHeaderText(&keyboard,"RetroAchievements Web API key");
-  swkbdConfigSetGuideText(&keyboard,"From your website account settings. Empty removes the key; not your login token.");
-  swkbdConfigSetStringLenMax(&keyboard,128);
-  swkbdConfigSetStringLenMin(&keyboard,0);
-  swkbdConfigSetPasswordFlag(&keyboard,1);
-  swkbdConfigSetReturnButtonFlag(&keyboard,0);
-  char result[512]{};
-  SwitchInputSource::RequestInputReset();const Result rc=swkbdShow(&keyboard,result,sizeof(result));
-  swkbdClose(&keyboard);SwitchInputSource::RequestInputReset();
-  if(R_FAILED(rc)) return;
-  std::string key=result;std::fill(std::begin(result),std::end(result),0);
-  if(!std::all_of(key.begin(),key.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9');})) {
-    ImGuiFullscreen::OpenInfoMessageDialog("Web API key","Use the Web API key from your RetroAchievements account settings. No changes were saved.");return;
-  }
-  if(key.empty()) Host::DeleteBaseSettingValue("Cheevos","WebAPIKey");
-  else Host::SetBaseStringSettingValue("Cheevos","WebAPIKey",key.c_str());
-  Host::CommitBaseSettingChanges();std::fill(key.begin(),key.end(),0);
-  ImGuiFullscreen::OpenInfoMessageDialog("Supported-version details","Web API key updated. Refresh Library Achievement Support to retrieve supported-version names. Local achievement unlocks and game settings are unchanged.");
+  Host::ShowSwitchSoftwareKeyboard(
+    "RetroAchievements Web API key",
+    "From your website account settings. Empty removes the key; not your login token.",
+    {}, 128u, true, true,
+    [](bool ok, std::string key) {
+      if (!ok)
+        return;
+      if (!std::all_of(key.begin(), key.end(),
+                       [](unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }))
+      {
+        std::fill(key.begin(), key.end(), 0);
+        ImGuiFullscreen::OpenInfoMessageDialog(
+          "Web API key", "Use the Web API key from your RetroAchievements account settings. No changes were saved.");
+        return;
+      }
+      if (key.empty())
+        Host::DeleteBaseSettingValue("Cheevos", "WebAPIKey");
+      else
+        Host::SetBaseStringSettingValue("Cheevos", "WebAPIKey", key.c_str());
+      Host::CommitBaseSettingChanges();
+      std::fill(key.begin(), key.end(), 0);
+      ImGuiFullscreen::OpenInfoMessageDialog(
+        "Supported-version details",
+        "Web API key updated. Refresh Library Achievement Support to retrieve supported-version names. Local achievement unlocks and game settings are unchanged.");
+    });
 #endif
 }
 
