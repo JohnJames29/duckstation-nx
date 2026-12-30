@@ -4,9 +4,9 @@
 - **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `acd629f75252d1154be843e595eea6d63ac278da8951b90b01075848afb4cac5`
+  - **Build SHA-256:** `2f9038cf91252cf07c516dfe64b2c1c6b585fa3e1d45ce10f39e49eb092b7e7d`
   - **Build Size:** `27,024,361` bytes
-  - **App Metadata (NACP & UI):** `Duckstation-NX` / `JohnJames29` / `v0.71.0`
+  - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
 
 ## Root Causes & Fixes (from `71460ae`)
 1. **Touchscreen Gesture Recognition (`src/util/switch_touch_gesture.h`, `src/util/switch_input_source.{h,cpp}`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui_artwork.inl`):**
@@ -43,7 +43,7 @@
    - **Shape-Matched Rounded Highlights (`src/util/imgui_fullscreen.cpp`, `src/core/fullscreen_ui_switch.inl`):** Set `ImGuiCol_NavHighlight` on Switch to transparent (`ImVec4(0,0,0,0)`) to remove sharp square overlays around rounded buttons/pills. Upgraded `Control()` with crisp `2.4px` rounded border + soft `3.0px` outer halo (`rounding + 1.5f`).
    - **Async Search & Collections Software Keyboard (`src/core/host.h`, `src/duckstation-nogui/nogui_host.cpp`, `src/core/fullscreen_ui_switch.inl`):** Added `Host::IsSwitchSoftwareKeyboardOpen()` and `Host::ShowSwitchSoftwareKeyboard(...)` dispatching `swkbdShow()` on the main thread via `g_nogui_window->ExecuteInMessageLoop(...)` instead of blocking the CPU/render thread while holding `GameList::GetLock()`. Resets input before/after, runs completion on CPU thread, blocks underlying input via `ModalActive()`, and restores focus cleanly on cancel. Migrated both `OpenDashboardSearch()` and `ManageCollections()`.
    - **Global Menu Navigation SFX (`src/util/switch_ui_audio.cpp`, `src/util/imgui_fullscreen.{h,cpp}`):** Added `25ms` `steady_clock` cooldown dedup on `Sfx::Move`. Played `Sfx::Move` from `ImGuiFullscreen::EndLayout()` on `NavId` change within the same `NavWindow`, `Sfx::Back` once per frame from `WantsToCloseMenu()`, `Sfx::Confirm` from `MenuButtonFrame` (`play_confirm_sfx = true`; `ToggleButton` passes `false`), and `Sfx::Move` on `RangeButton` slider changes.
-   - **App Metadata (`CMakeLists.txt`, `src/duckstation-nogui/CMakeLists.txt`, `src/core/fullscreen_ui.cpp`, `src/core/fullscreen_ui_switch.inl`):** Set `DUCKSTATION_NX_VERSION` to `"v0.71.0"`, NACP `NAME "Duckstation-NX"`, `AUTHOR "JohnJames29"`, `VERSION "${DUCKSTATION_NX_VERSION}"`, and updated UI/About strings to `"Duckstation-NX v0.71.0  |  Author: JohnJames29  |  Commit %s"`.
+   - **App Metadata (`CMakeLists.txt`, `src/duckstation-nogui/CMakeLists.txt`, `src/core/fullscreen_ui.cpp`, `src/core/fullscreen_ui_switch.inl`):** Set `DUCKSTATION_NX_VERSION` to `"v0.71.0"`, NACP `NAME "DuckStation-NX"`, `AUTHOR "JohnJames29"`, `VERSION "${DUCKSTATION_NX_VERSION}"`, and updated UI/About strings to `"DuckStation-NX v0.71.0  |  Author: JohnJames29  |  Commit %s"`.
 
 ## Verification Results
 - **Host Test Suites (PASS):**
@@ -52,13 +52,13 @@
   - `scripts/test-nx-audio.sh`: **PASS** (seamless 32s loop `seam=0.01140/0.01302`, `peak=0.366`, 11 SFX envelopes, boot synth `0.231/0.428`, `Sfx::Move` cooldown dedup, mixer & mute)
   - `scripts/test-nx-cards.sh`: **PASS** (save, multi-block import/export, duplicate names, icons, integrity, stale writes, backup/restore)
   - `scripts/test-nx-achievements.sh`: **PASS** (`66` real rcheevos/local store checks, trophy tier boundaries, `19` batch-download checks, `34` support-report/redaction checks, compatibility fixtures, trace replay)
-- **Live Switch OLED Verification (`sys-autopilot`, launched via user's new 39-bit HOME forwarder -> `acd629f7...`):**
-  - **39-bit HOME forwarder:** Confirmed targeting dev install (`/switch/duckstation-nx/duckstation.nro`) — header displays `"Duckstation-NX"` (lowercase `s`).
-  - **Embedded NACP:** Verified `Duckstation-NX` / `JohnJames29` / `v0.71.0` directly in `build-switch-ninja/duckstation.nro` ASET section (`romfs/fwd/default.nacp` template unchanged).
+- **Live Switch OLED Verification (`sys-autopilot`, launched via user's new 39-bit HOME forwarder -> `2f9038cf...`, UI/modal sweep on `acd629f7...`):**
+  - **39-bit HOME forwarder:** Confirmed targeting dev install (`/switch/duckstation-nx/duckstation.nro`) — updated header verified displaying `"DuckStation-NX"` (`steps/4071`).
+  - **Embedded NACP:** Verified `DuckStation-NX` / `JohnJames29` / `v0.71.0` directly in `build-switch-ninja/duckstation.nro` ASET section (`romfs/fwd/default.nacp` template unchanged).
   - **Rounded highlights (no square boxes):** Verified across Home (`Play` pill, `steps/3903`), Library (`Search...` pill, `steps/3913`), Options panel (`steps/3939`), Quick Menu (`steps/3962`), Exit menu (`steps/3974`), and Settings (`Quick Settings`, `steps/3995`; `System`, `steps/4007`).
   - **Search software keyboard:** Pressing `A` on `Search...` opened native Switch `swkbdShow` immediately (`steps/3917`); pressing `X` (Cancel) returned cleanly to `Search...` (`steps/3921`); pressing `DOWN` restored focus to `Batman & Robin` disc with zero hang (`steps/3933`).
   - **Post-game Favorites focus:** Temporarily favorited `Batman & Robin`, launched `Pink Panther - Pinkadelic Pursuit`, opened Quick Menu (`LSTICK`+`RSTICK`), selected `Exit Game` -> `Exit Without Saving` back to Home, and immediately pressed `DOWN` -> `DOWN` **without switching tabs** (`steps/3982`) — circular blue ring landed directly on the `Batman & Robin` disc inside Favorites (NOT the outer Favorites box). Removed temp favorite cleanly (`steps/3990`).
-  - **About dialog metadata:** Settings -> `System` -> `About DuckStation` (`steps/4021`) shows `"About Duckstation-NX"` and `"Duckstation-NX v0.71.0  |  Author: JohnJames29  |  Commit 95ad30c554f9ffdd57ad92f945accae4babe82f8"`.
+  - **About dialog metadata:** Settings -> `System` -> `About DuckStation` (`steps/4021` on `acd629f7...`, casing updated to `"DuckStation-NX"` in `2f9038cf...`) shows `"About DuckStation-NX"` and `"DuckStation-NX v0.71.0  |  Author: JohnJames29  |  Commit ..."`.
   - **Minor observed quirk:** Pressing `A` immediately on `Batman & Robin` right after closing Options (`Add to Favorites`) did not launch on the first press (`steps/3947`), whereas moving `RIGHT` and pressing `A` launched cleanly (`steps/3958`). Also `UP` from `Resume Game` in Quick Menu does not wrap to `Exit Game`.
   - **Production install untouched:** Re-verified `/switch/duckstation/duckstation.nro` SHA-256 unchanged (`d27e61c8...`).
 - **Live Switch OLED Verification (`sys-autopilot`, full-RAM Sphaira launch of `57f0f643...`):**

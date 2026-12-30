@@ -686,7 +686,7 @@ void DrawTopNavBar()
 
   // Corner brand mark (enlarged for handheld & TV legibility)
   dl->AddImage(s_app_icon_texture.get(), Point(26, 20), Point(62, 56));
-  Label(72, 26, 200, 21.5f, "Duckstation-NX", UIBackgroundTextColor);
+  Label(72, 26, 200, 21.5f, "DuckStation-NX", UIBackgroundTextColor);
 
   // L / R global switching (exclusively shoulder buttons or touch taps)
   if (!AnyOverlayActive())
@@ -1536,7 +1536,7 @@ void DrawDashboardHome()
     const ImVec2 hcenter = Point(180, 195);
     NXUIAssets::DrawTexturedDisc(ImGui::GetWindowDrawList(), nullptr, hcenter, LayoutScale(80.0f), 0.0f,
                                  IM_COL32_WHITE, false, dark, Ink(UITextHighlightColor), false);
-    Label(298, 126, 860, 32, "Welcome to Duckstation-NX", UIPrimaryTextColor);
+    Label(298, 126, 860, 32, "Welcome to DuckStation-NX", UIPrimaryTextColor);
     Label(298, 168, 840, 18.5f, "Scan your PlayStation discs in Manage Games to begin.", UIDisabledColor);
     if (Control("open_lib", "Open Library", 298, 222, 188, 44, true, true, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 0))
@@ -2084,7 +2084,7 @@ void DrawDashboardSettings(bool achievements)
         ImGui::PushID("sys_emu"); DrawEmulationSettingsPage(); ImGui::PopID();
         ImGui::PushID("audio"); DrawAudioSettingsPage(); ImGui::PopID();
         ImGuiFullscreen::BeginMenuButtons();
-        ImGuiFullscreen::MenuHeading("Duckstation-NX");
+        ImGuiFullscreen::MenuHeading("DuckStation-NX");
         if (ImGuiFullscreen::MenuButton(ICON_FA_INFO_CIRCLE "  About DuckStation", "Version, build info, and attribution."))
           OpenAboutWindow();
         if (ImGuiFullscreen::MenuButton(ICON_FA_COG "  System Options", "Start Game / BIOS, Connect Controllers, Exit."))

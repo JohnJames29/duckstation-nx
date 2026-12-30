@@ -1626,7 +1626,7 @@ void FullscreenUI::DrawStartGameWindow()
     const bool focus_reset = ResetFocusHere() || dummy_closed;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddImage(s_app_icon_texture.get(), pt(28, 16), pt(66, 54));
-    dl->AddText(g_large_font, LayoutScale(23), px(76, 15), ink(UIBackgroundTextColor), "Duckstation-NX");
+    dl->AddText(g_large_font, LayoutScale(23), px(76, 15), ink(UIBackgroundTextColor), "DuckStation-NX");
     dl->AddText(g_medium_font, LayoutScale(15.5f), px(77, 40), ink(UIDisabledColor), "Start Game / BIOS");
     if (anniversary)
       ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 0), LayoutScale(60));
@@ -1645,7 +1645,7 @@ void FullscreenUI::DrawStartGameWindow()
       {ICON_FA_COMPACT_DISC, "Start Disc Image / File", "Browse your SD card for .cue, .chd, .bin, or .pbp images."},
       {ICON_FA_HDD, "Start PlayStation BIOS", "Boot to the console shell without a disc inserted."},
       {ICON_FA_SAVE, "Load Global Save State", "Resume from an existing global save state slot."},
-      {ICON_FA_UNDO, "Back", "Return to the Duckstation-NX dashboard."},
+      {ICON_FA_UNDO, "Back", "Return to the DuckStation-NX dashboard."},
     };
     int triggered = -1;
     for (int i = 0; i < 4; i++)
@@ -1793,7 +1793,7 @@ void FullscreenUI::DrawExitWindow()
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool dark = s_theme == NXTheme::Dark;
     dl->AddImage(s_app_icon_texture.get(), pt(28, 16), pt(66, 54));
-    dl->AddText(g_large_font, LayoutScale(23), px(76, 15), ink(UIBackgroundTextColor), "Duckstation-NX");
+    dl->AddText(g_large_font, LayoutScale(23), px(76, 15), ink(UIBackgroundTextColor), "DuckStation-NX");
     dl->AddText(g_medium_font, LayoutScale(15.5f), px(77, 40), ink(UIDisabledColor), "PlayStation\xC2\xAE Emulator");
     if (anniversary)
       ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 0), LayoutScale(60));
@@ -1804,7 +1804,7 @@ void FullscreenUI::DrawExitWindow()
     dl->AddRect(ca, cb, ink(UIPrimaryLineColor), LayoutScale(20.0f), 0, LayoutScale(1.2f));
 
     dl->AddImage(s_app_icon_texture.get(), pt(400, 224), pt(456, 280));
-    dl->AddText(g_large_font, LayoutScale(28), px(474, 224), ink(UIPrimaryTextColor), "Exit Duckstation-NX?");
+    dl->AddText(g_large_font, LayoutScale(28), px(474, 224), ink(UIPrimaryTextColor), "Exit DuckStation-NX?");
     dl->AddText(g_medium_font, LayoutScale(16.5f), px(474, 260), ink(UIDisabledColor),
                 "Close the emulator and return to your launcher.");
     dl->AddLine(pt(400, 304), pt(880, 304), ink(UIPrimaryLineColor), LayoutScale(1.0f));
@@ -6259,7 +6259,7 @@ void FullscreenUI::DrawPauseMenu()
   dl->AddText(g_large_font, LayoutScale(24), ImVec2(std::floor(pt(96 + qslide, 34).x + 0.5f), std::floor(pt(96 + qslide, 34).y + 0.5f)),
               ink(UIBackgroundTextColor), "Quick Menu");
   dl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(std::floor(pt(97 + qslide, 60).x + 0.5f), std::floor(pt(97 + qslide, 60).y + 0.5f)),
-              ink(UIDisabledColor), "Duckstation-NX");
+              ink(UIDisabledColor), "DuckStation-NX");
   dl->AddLine(pt(46 + qslide, 88), pt(392 + qslide, 88), ink(UIBackgroundLineColor));
 
   if (anniversary)
@@ -8688,12 +8688,12 @@ void FullscreenUI::DrawAboutWindow()
   {
     BeginMenuButtons();
 #ifdef __SWITCH__
-    MenuHeading(FSUI_ICONSTR(ICON_FA_INFO_CIRCLE, "About Duckstation-NX"));
+    MenuHeading(FSUI_ICONSTR(ICON_FA_INFO_CIRCLE, "About DuckStation-NX"));
     ImGui::PushFont(g_medium_font);
     ImGui::TextWrapped("DuckStation is a free and open-source simulator/emulator of the Sony PlayStation(TM) "
                        "console, focusing on playability, speed, and long-term maintainability.");
     ImGui::Spacing();
-    ImGui::TextWrapped("Duckstation-NX %s  |  Author: JohnJames29  |  Commit %s", DUCKSTATION_NX_VERSION, g_scm_hash_str);
+    ImGui::TextWrapped("DuckStation-NX %s  |  Author: JohnJames29  |  Commit %s", DUCKSTATION_NX_VERSION, g_scm_hash_str);
     ImGui::TextWrapped("PS1 core: DuckStation  |  Switch port: RSDuck / SumavisionQ5");
     ImGui::TextWrapped("HOME loader/installer adapted from NaGaa95/NetherSX2_nx and nx-hbloader. Shader bridge: Dolphin / PalindromicBreadLoaf.");
     ImGui::Spacing();
