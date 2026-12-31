@@ -170,9 +170,12 @@ Collection ReadCollection(std::string data_root,std::string account,bool unoffic
   for(auto& [id,game]:games) {
     std::time_t last=0;
     for(auto& t:game.trophies) {
-      if(!t.earned)continue;
-      auto badge=Path::Combine(EmuFolders::Cache,fmt::format("achievement_images/achievement_{}_{}_unlocked.png",game.id,t.id));
+      auto badge=Path::Combine(EmuFolders::Cache,fmt::format("achievement_images/achievement_{}_{}_{}.png",
+        game.id,t.id,t.earned?"unlocked":"locked"));
+      if(!FileSystem::FileExists(badge.c_str()) && !t.earned)
+        badge=Path::Combine(EmuFolders::Cache,fmt::format("achievement_images/achievement_{}_{}_unlocked.png",game.id,t.id));
       if(FileSystem::FileExists(badge.c_str())) t.badge_path=std::move(badge);
+      if(!t.earned)continue;
       last=std::max(last,t.when);
       const Tier tier=Classify(t.points);
       if(tier==Tier::Unranked)continue;

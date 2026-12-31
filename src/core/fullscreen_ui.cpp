@@ -611,11 +611,15 @@ void ImGuiFullscreen::GetFileSelectorHelpText(SmallStringBase& dest)
 {
   if (IsGamepadInputSource())
   {
+#ifdef __SWITCH__
+    dest.assign("D-Pad: Navigate   |   X: Parent   |   A: Select   |   B: Cancel");
+#else
     ImGuiFullscreen::CreateFooterTextString(
       dest, std::array{std::make_pair(ICON_PF_XBOX_DPAD_UP_DOWN, FSUI_VSTR("Change Selection")),
                        std::make_pair(ICON_TEXT_KEY, FSUI_VSTR("Parent Directory")),
                        std::make_pair(ConfirmKeyIcon(), FSUI_VSTR("Select")),
                        std::make_pair(CancelKeyIcon(), FSUI_VSTR("Cancel"))});
+#endif
   }
   else
   {
@@ -631,9 +635,13 @@ void ImGuiFullscreen::GetInputDialogHelpText(SmallStringBase& dest)
 {
   if (IsGamepadInputSource())
   {
+#ifdef __SWITCH__
+    dest.assign("A: Select   |   B: Cancel");
+#else
     CreateFooterTextString(dest, std::array{std::make_pair(ICON_PF_KEYBOARD, FSUI_VSTR("Enter Value")),
                                             std::make_pair(ConfirmKeyIcon(), FSUI_VSTR("Select")),
                                             std::make_pair(CancelKeyIcon(), FSUI_VSTR("Cancel"))});
+#endif
   }
   else
   {
@@ -671,6 +679,7 @@ static void DrawSwitchControllersBar(ImDrawList* dl, float start_x);
 static float MeasureSwitchButtonHint(const char* key, const char* label);
 static float DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* key, const char* label);
 static void DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float rounding, bool focused);
+static void RenderSwitchOverlayFooter(const char* footer_text);
 static void ApplyNXAudioSettings(SettingsInterface* si)
 {
   SwitchUIAudio::Config cfg;
@@ -1077,6 +1086,7 @@ bool FullscreenUI::LoadResources()
 
 #ifdef __SWITCH__
   NXUIAssets::Initialize();
+  ImGuiFullscreen::SetSwitchFooterRenderer(&RenderSwitchOverlayFooter);
 #endif
   return true;
 }
@@ -1084,6 +1094,7 @@ bool FullscreenUI::LoadResources()
 void FullscreenUI::DestroyResources()
 {
 #ifdef __SWITCH__
+  ImGuiFullscreen::SetSwitchFooterRenderer(nullptr);
   NXUIAssets::Shutdown();
 #endif
   s_app_icon_texture.reset();
@@ -7198,6 +7209,10 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
   const char* window_title = is_loading ? FSUI_CSTR("Load State") : FSUI_CSTR("Save State");
   ImGui::OpenPopup(window_title);
 
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_theme == NXTheme::Dark ? ImVec4(0.03f, 0.05f, 0.10f, 0.62f)
+                                                                            : ImVec4(0.08f, 0.12f, 0.20f, 0.38f));
+#endif
   bool is_open = true;
   const bool valid =
     ImGui::BeginPopupModal(window_title, &is_open,
@@ -7207,7 +7222,9 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
   {
     if (valid)
       ImGui::EndPopup();
-
+#ifdef __SWITCH__
+    ImGui::PopStyleColor();
+#endif
     ImGui::PopStyleVar(5);
     if (!is_open)
     {
@@ -7217,6 +7234,48 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
     return;
   }
 
+#ifdef __SWITCH__
+  const ImVec2 card_min = LayoutScale(48.0f, 34.0f);
+  const ImVec2 card_max = io.DisplaySize - LayoutScale(48.0f, 80.0f);
+  const ImVec2 card_sz = card_max - card_min;
+  const float heading_h = LayoutScale(66.0f);
+  ImDrawList* bgdl = ImGui::GetWindowDrawList();
+  bgdl->AddRectFilled(card_min, card_max, ImGui::GetColorU32(ImGuiFullscreen::UIPopupBackgroundColor), LayoutScale(18.0f));
+  bgdl->AddRect(card_min, card_max, ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(18.0f), 0, LayoutScale(1.2f));
+  bgdl->AddLine(ImVec2(card_min.x + LayoutScale(24.0f), card_min.y + heading_h),
+                ImVec2(card_max.x - LayoutScale(24.0f), card_min.y + heading_h),
+                ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(1.0f));
+
+  ImGui::SetCursorScreenPos(card_min + LayoutScale(24.0f, 18.0f));
+  ImGui::PushFont(g_large_font);
+  ImGui::TextColored(UIPrimaryTextColor, "%s  %s", is_loading ? ICON_FA_CLOCK : ICON_FA_SAVE, window_title);
+  ImGui::PopFont();
+  const ImVec2 back_sz = LayoutScale(106.0f, 36.0f);
+  const ImVec2 back_pos(card_max.x - LayoutScale(24.0f) - back_sz.x, card_min.y + LayoutScale(15.0f));
+  ImGui::SetCursorScreenPos(back_pos);
+  ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+  if (ImGui::InvisibleButton("##ss_back", back_sz))
+  {
+    CloseSaveStateSelector();
+    ReturnToPreviousWindow();
+  }
+  const bool back_hov = ImGui::IsItemHovered();
+  ImGui::PopItemFlag();
+  bgdl->AddRectFilled(back_pos, back_pos + back_sz,
+                      ImGui::GetColorU32(back_hov ? UIPrimaryLightColor : UIPrimaryColor), LayoutScale(10.0f));
+  bgdl->AddRect(back_pos, back_pos + back_sz,
+                ImGui::GetColorU32(back_hov ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(10.0f), 0,
+                LayoutScale(1.2f));
+  const char* blbl = ICON_FA_UNDO "  Back";
+  const ImVec2 bsz = g_medium_font->CalcTextSizeA(LayoutScale(16.0f), FLT_MAX, 0.0f, blbl);
+  bgdl->AddText(g_medium_font, LayoutScale(16.0f),
+                ImVec2(back_pos.x + (back_sz.x - bsz.x) * 0.5f, back_pos.y + (back_sz.y - bsz.y) * 0.5f),
+                ImGui::GetColorU32(UIPrimaryTextColor), blbl);
+
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+  ImGui::SetCursorScreenPos(ImVec2(card_min.x + LayoutScale(16.0f), card_min.y + heading_h + LayoutScale(12.0f)));
+  const ImVec2 list_sz(card_sz.x - LayoutScale(32.0f), card_sz.y - heading_h - LayoutScale(24.0f));
+#else
   ImVec2 heading_size = ImVec2(
     io.DisplaySize.x, LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY + LAYOUT_MENU_BUTTON_Y_PADDING * 2.0f + 2.0f));
 
@@ -7239,13 +7298,13 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
   ImGui::PopStyleColor();
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ModAlpha(UIBackgroundColor, 0.9f));
   ImGui::SetCursorPos(ImVec2(0.0f, heading_size.y));
+  const ImVec2 list_sz(io.DisplaySize.x, io.DisplaySize.y - LayoutScale(LAYOUT_FOOTER_HEIGHT) - heading_size.y);
+#endif
 
   bool closed = false;
   bool close_handled = false;
   if (s_save_state_selector_open &&
-      ImGui::BeginChild("state_list",
-                        ImVec2(io.DisplaySize.x, io.DisplaySize.y - LayoutScale(LAYOUT_FOOTER_HEIGHT) - heading_size.y),
-                        false, ImGuiWindowFlags_NavFlattened))
+      ImGui::BeginChild("state_list", list_sz, false, ImGuiWindowFlags_NavFlattened))
   {
     BeginMenuButtons();
 
@@ -7395,6 +7454,15 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
         bool held;
         bool hovered;
         bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, 0);
+#ifdef __SWITCH__
+        ImDrawList* cdl = ImGui::GetWindowDrawList();
+        const bool card_focus = hovered || ImGui::IsItemFocused();
+        cdl->AddRectFilled(bb.Min, bb.Max,
+                           ImGui::GetColorU32(card_focus ? UIPrimaryLightColor : UIPrimaryColor), LayoutScale(14.0f));
+        cdl->AddRect(bb.Min, bb.Max,
+                     ImGui::GetColorU32(card_focus ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(14.0f), 0,
+                     LayoutScale(card_focus ? 2.4f : 1.0f));
+#else
         if (hovered)
         {
           const ImU32 col = ImGui::GetColorU32(held ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered, 1.0f);
@@ -7406,6 +7474,7 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 
           ImGui::PopStyleColor();
         }
+#endif
 
         bb.Min += style.FramePadding;
         bb.Max -= style.FramePadding;
@@ -7416,8 +7485,13 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
           CenterImage(ImRect(bb.Min, bb.Min + image_size),
                       ImVec2(static_cast<float>(screenshot->GetWidth()), static_cast<float>(screenshot->GetHeight()))));
 
+#ifdef __SWITCH__
+        ImGui::GetWindowDrawList()->AddImageRounded(screenshot, image_rect.Min, image_rect.Max, ImVec2(0.0f, 0.0f),
+                                                    ImVec2(1.0f, 1.0f), IM_COL32(255, 255, 255, 255), LayoutScale(9.0f));
+#else
         ImGui::GetWindowDrawList()->AddImage(screenshot, image_rect.Min, image_rect.Max, ImVec2(0.0f, 0.0f),
                                              ImVec2(1.0f, 1.0f), IM_COL32(255, 255, 255, 255));
+#endif
 
         const ImVec2 title_pos(bb.Min.x, bb.Min.y + image_height + title_spacing);
         const ImRect title_bb(title_pos, ImVec2(bb.Max.x, title_pos.y + g_large_font->FontSize));
@@ -7475,6 +7549,9 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
   ImGui::PopStyleColor();
 
   ImGui::EndPopup();
+#ifdef __SWITCH__
+  ImGui::PopStyleColor();
+#endif
   ImGui::PopStyleVar(5);
 
   if (closed)
@@ -7491,10 +7568,15 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
   {
     if (IsGamepadInputSource())
     {
+#ifdef __SWITCH__
+      SetFullscreenFooterText(is_loading ? "D-Pad: Select   |   X: Options   |   A: Load State   |   B: Back"
+                                         : "D-Pad: Select   |   X: Options   |   A: Save State   |   B: Back");
+#else
       SetFullscreenFooterText(std::array{std::make_pair(ICON_PF_XBOX_DPAD, FSUI_VSTR("Select State")),
                                          std::make_pair(ICON_TEXT_KEY, FSUI_VSTR("Delete State")),
                                          std::make_pair(ConfirmKeyIcon(), FSUI_VSTR("Load State")),
                                          std::make_pair(CancelKeyIcon(), FSUI_VSTR("Cancel"))});
+#endif
     }
     else
     {
@@ -7524,44 +7606,63 @@ bool FullscreenUI::OpenLoadStateSelectorForGameResume(const GameList::Entry* ent
 
 void FullscreenUI::DrawResumeStateSelector()
 {
-  ImGui::SetNextWindowSize(LayoutScale(800.0f, 600.0f));
-  ImGui::SetNextWindowPos(ImGui::GetIO().DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(LayoutScale(760.0f, 0.0f));
+  ImGui::SetNextWindowPos((ImGui::GetIO().DisplaySize - LayoutScale(0.0f, LAYOUT_FOOTER_HEIGHT)) * 0.5f,
+                          ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::OpenPopup(FSUI_CSTR("Load Resume State"));
 
   ImGui::PushFont(g_large_font);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(12.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(24.0f, 22.0f));
-  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPrimaryColor);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(16.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.2f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(24.0f, 20.0f));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiFullscreen::UIPopupBackgroundColor);
   ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
   ImGui::PushStyleColor(ImGuiCol_Text, UIPrimaryTextColor);
+#ifdef __SWITCH__
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_theme == NXTheme::Dark ? ImVec4(0.03f, 0.05f, 0.10f, 0.60f)
+                                                                            : ImVec4(0.08f, 0.12f, 0.20f, 0.36f));
+#else
   ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.03f, 0.04f, 0.08f, 0.68f));
+#endif
 
   bool is_open = true;
   if (ImGui::BeginPopupModal(FSUI_CSTR("Load Resume State"), &is_open,
-                             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize))
+                             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
   {
     const SaveStateListEntry& entry = s_save_state_selector_slots.front();
     SmallString time;
     TimeToPrintableString(&time, entry.timestamp);
-    ImGui::TextWrapped(
-      FSUI_CSTR("A resume save state created at %s was found.\n\nDo you want to load this save and continue?"),
-      time.c_str());
+
+    ImGui::TextColored(UIPrimaryTextColor, ICON_FA_CLOCK "  Resume Save State");
+    ImGui::PushFont(g_medium_font);
+    ImGui::TextColored(UIDisabledColor, "Saved %s  -  Load this state or start a clean boot?", time.c_str());
+    ImGui::PopFont();
+    {
+      const ImVec2 lp = ImGui::GetCursorScreenPos();
+      ImGui::GetWindowDrawList()->AddLine(ImVec2(lp.x, lp.y + LayoutScale(6.0f)),
+                                          ImVec2(lp.x + ImGui::GetContentRegionAvail().x, lp.y + LayoutScale(6.0f)),
+                                          ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(1.0f));
+      ImGui::Dummy(ImVec2(0, LayoutScale(14.0f)));
+    }
 
     const GPUTexture* image = entry.preview_texture ? entry.preview_texture.get() : GetPlaceholderTexture().get();
-    const float image_height = LayoutScale(250.0f);
-    const float image_width =
-      image_height * (static_cast<float>(image->GetWidth()) / static_cast<float>(image->GetHeight()));
-    const ImVec2 pos(ImGui::GetCursorScreenPos() +
-                     ImVec2((ImGui::GetCurrentWindow()->WorkRect.GetWidth() - image_width) * 0.5f, LayoutScale(20.0f)));
+    const float image_height = LayoutScale(240.0f);
+    const float max_w = ImGui::GetContentRegionAvail().x;
+    const float raw_w = image_height * (static_cast<float>(image->GetWidth()) / static_cast<float>(std::max<u32>(1u, image->GetHeight())));
+    const float image_width = std::min(raw_w, max_w);
+    const ImVec2 pos(ImGui::GetCursorScreenPos() + ImVec2((max_w - image_width) * 0.5f, 0.0f));
     const ImRect image_bb(pos, pos + ImVec2(image_width, image_height));
-    ImGui::GetWindowDrawList()->AddImage(
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddImageRounded(
       static_cast<ImTextureID>(entry.preview_texture ? entry.preview_texture.get() : GetPlaceholderTexture().get()),
-      image_bb.Min, image_bb.Max);
+      image_bb.Min, image_bb.Max, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, LayoutScale(10.0f));
+    dl->AddRect(image_bb.Min, image_bb.Max, ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(10.0f), 0,
+                LayoutScale(1.2f));
 
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + image_height + LayoutScale(40.0f));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + image_height + LayoutScale(18.0f));
 
     BeginMenuButtons();
+    ResetFocusHere();
 
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_PLAY, "Load State"), false))
     {

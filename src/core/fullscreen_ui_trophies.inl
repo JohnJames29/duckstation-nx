@@ -5,6 +5,12 @@ NXTrophies::Collection s_trophy_collection;
 std::string s_trophy_account, s_requested_account;
 bool s_trophy_local = true, s_trophy_unofficial = false, s_trophy_refresh = true;
 u32 s_trophy_game = 0;
+float s_trophy_list_scroll = 0.0f;
+float s_trophy_detail_scroll = 0.0f;
+bool s_trophy_list_scroll_follow = false;
+bool s_trophy_detail_scroll_follow = false;
+float s_trophy_list_hl_y = -1.0f;
+float s_trophy_detail_hl_y = -1.0f;
 
 NXUIAssets::TrophyIcon ToUIAssetTrophy(NXTrophies::Tier tier)
 {
@@ -198,17 +204,35 @@ void DrawTrophyCollection()
 
     const int n_trophies = static_cast<int>(g.trophies.size());
     s_trophy_detail_idx = std::clamp(s_trophy_detail_idx, -1, std::max(-1, n_trophies - 1));
+    bool trophy_confirm = false;
     if (s_focus_zone == FocusZone::TrophyList)
     {
       if (NavUp())
       {
-        if (s_trophy_detail_idx > 0) { s_trophy_detail_idx--; s_apply_zone_focus = true; s_scroll_to_zone_item = true; }
+        if (s_trophy_detail_idx > 0) { s_trophy_detail_idx--; s_trophy_detail_scroll_follow = true; }
         else if (s_trophy_detail_idx == 0) { s_trophy_detail_idx = -1; s_apply_zone_focus = true; }
         else EnterZone(FocusZone::TrophyToolbar);
       }
       else if (NavDown() && s_trophy_detail_idx < n_trophies - 1)
       {
-        s_trophy_detail_idx++; s_apply_zone_focus = true; s_scroll_to_zone_item = true;
+        s_trophy_detail_idx++; s_trophy_detail_scroll_follow = true;
+      }
+      else if (!AnyOverlayActive() && ImGui::IsKeyPressed(ImGuiKey_GamepadL2, true) && s_trophy_detail_idx > 0)
+      {
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+        s_trophy_detail_idx = std::max(0, s_trophy_detail_idx - 5);
+        s_trophy_detail_scroll_follow = true;
+      }
+      else if (!AnyOverlayActive() && ImGui::IsKeyPressed(ImGuiKey_GamepadR2, true) && s_trophy_detail_idx + 1 < n_trophies)
+      {
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+        s_trophy_detail_idx = std::min(n_trophies - 1, s_trophy_detail_idx + 5);
+        s_trophy_detail_scroll_follow = true;
+      }
+      else if (!AnyOverlayActive() && s_trophy_detail_idx >= 0 &&
+               (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)))
+      {
+        trophy_confirm = true;
       }
     }
 
@@ -217,7 +241,10 @@ void DrawTrophyCollection()
                 ctrl_focus(FocusZone::TrophyList, -1)))
     {
       s_trophy_game = 0;
-      EnterZone(FocusZone::TrophyList, true);
+      s_trophy_detail_hl_y = -1.0f;
+      s_trophy_detail_scroll = 0.0f;
+      s_trophy_list_scroll_follow = true;
+      EnterZone(FocusZone::TrophyList, false);
     }
 
     const GameList::Entry* entry = FindTrophyGameEntry(g.title);
@@ -245,22 +272,45 @@ void DrawTrophyCollection()
 
     ImGui::SetCursorScreenPos(Point(52, 244));
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
-    const ImGuiWindowFlags tr_child_flags = ImGuiWindowFlags_NoBackground |
-      (AnyOverlayActive() ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
+    const ImGuiWindowFlags tr_child_flags = ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav |
+      (AnyOverlayActive() ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
     ImGui::BeginChild("Trophy details", Point(1176, 398), 0, tr_child_flags);
     const float row_w = ImGui::GetWindowWidth() - (ImGui::GetScrollMaxY() > 0.0f ? LayoutScale(12.0f) : 0.0f);
-    const float row_h = LayoutScale(72);
+    const float row_h = LayoutScale(74);
     const float stride = row_h + LayoutScale(8);
-    if (s_focus_zone == FocusZone::TrophyList && s_scroll_to_zone_item && s_trophy_detail_idx >= 0)
+    if (s_trophy_detail_scroll_follow && s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx >= 0)
     {
       const float item_top = s_trophy_detail_idx * stride;
       const float item_bot = item_top + row_h;
-      const float sy = ImGui::GetScrollY();
       const float wh = ImGui::GetWindowHeight();
-      if (item_top < sy) ImGui::SetScrollY(std::max(0.0f, item_top - LayoutScale(4)));
-      else if (item_bot > sy + wh) ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), item_bot - wh + LayoutScale(4)));
-      s_scroll_to_zone_item = false;
+      const float max_s = ImGui::GetScrollMaxY();
+      float target_s = ImGui::GetScrollY();
+      if (item_top < target_s + LayoutScale(12)) target_s = std::max(0.0f, item_top - LayoutScale(12));
+      else if (item_bot > target_s + wh - LayoutScale(12)) target_s = std::min(max_s, item_bot - wh + LayoutScale(12));
+      if (s_reduce_animations || std::abs(target_s - s_trophy_detail_scroll) < 1.0f)
+      {
+        s_trophy_detail_scroll = target_s;
+        if (std::abs(target_s - ImGui::GetScrollY()) < 1.0f)
+          s_trophy_detail_scroll_follow = false;
+      }
+      else
+      {
+        s_trophy_detail_scroll += (target_s - s_trophy_detail_scroll) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
+      }
+      ImGui::SetScrollY(std::clamp(s_trophy_detail_scroll, 0.0f, max_s));
     }
+    else
+    {
+      s_trophy_detail_scroll = ImGui::GetScrollY();
+    }
+    if (s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx >= 0)
+    {
+      const ImVec2 win_pos = ImGui::GetWindowPos();
+      const float target_y = win_pos.y + s_trophy_detail_idx * stride - ImGui::GetScrollY();
+      if (s_trophy_detail_hl_y < 0.0f || s_reduce_animations) s_trophy_detail_hl_y = target_y;
+      else s_trophy_detail_hl_y += (target_y - s_trophy_detail_hl_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
+    }
+    int opened_detail_idx = -1;
     ImGuiListClipper clipper;
     clipper.Begin(n_trophies, stride);
     while (clipper.Step())
@@ -272,68 +322,97 @@ void DrawTrophyCollection()
         ImGui::PushID(static_cast<int>(t.id));
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::InvisibleButton("##trophy", ImVec2(row_w, row_h));
-        if (s_apply_zone_focus && s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx == index)
-        { FocusDashboardItem(); s_apply_zone_focus = false; }
         const bool selected_row = s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx == index;
         const bool focus = selected_row || (!IsGamepadInputSource() && ImGui::IsItemHovered());
         auto* rdl = ImGui::GetWindowDrawList();
         rdl->AddRectFilled(p, p + ImVec2(row_w, row_h), Ink(focus ? UIPrimaryLightColor : UIPrimaryColor), LayoutScale(14));
-        rdl->AddRect(p, p + ImVec2(row_w, row_h), Ink(focus ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(14), 0,
-                     LayoutScale(focus ? 2.0f : 1.0f));
+        rdl->AddRect(p, p + ImVec2(row_w, row_h), Ink(UIPrimaryLineColor), LayoutScale(14), 0, LayoutScale(1.0f));
+        if (!selected_row && focus)
+          rdl->AddRect(p, p + ImVec2(row_w, row_h), Ink(UITextHighlightColor), LayoutScale(14), 0, LayoutScale(2.0f));
 
-        const ImVec2 ba(p.x + LayoutScale(14), p.y + LayoutScale(12));
+        const ImVec2 ba(p.x + LayoutScale(14), p.y + LayoutScale(13));
         const ImVec2 bb(ba.x + LayoutScale(48), ba.y + LayoutScale(48));
         rdl->AddRectFilled(ba, bb, Ink(UIPrimaryDarkColor), LayoutScale(8));
-        if (t.earned && !t.badge_path.empty())
-          rdl->AddImageRounded(GetCachedTextureAsync(t.badge_path.c_str()), ba, bb, {0, 0}, {1, 1}, IM_COL32_WHITE, LayoutScale(8));
+        if (!t.badge_path.empty())
+        {
+          if (GPUTexture* bt = GetCachedTextureAsync(t.badge_path.c_str()))
+            rdl->AddImageRounded(bt, ba, bb, {0, 0}, {1, 1},
+                                 t.earned ? IM_COL32_WHITE : IM_COL32(150, 158, 175, 190), LayoutScale(8));
+          else
+          {
+            const char* sym = t.earned ? ICON_FA_TROPHY : ICON_FA_LOCK;
+            const ImVec2 ss = g_large_font->CalcTextSizeA(LayoutScale(20), FLT_MAX, 0.0f, sym);
+            rdl->AddText(g_large_font, LayoutScale(20), ImVec2((ba.x + bb.x - ss.x) * 0.5f, (ba.y + bb.y - ss.y) * 0.5f),
+                         Ink(UIDisabledColor), sym);
+          }
+        }
         else
         {
           const char* sym = t.earned ? ICON_FA_TROPHY : ICON_FA_LOCK;
-          const ImVec2 ss = g_large_font->CalcTextSizeA(LayoutScale(21), FLT_MAX, 0.0f, sym);
-          rdl->AddText(g_large_font, LayoutScale(21), ImVec2((ba.x + bb.x - ss.x) * 0.5f, (ba.y + bb.y - ss.y) * 0.5f),
-                       Ink(UIDisabledColor), sym);
+          const ImVec2 ss = g_large_font->CalcTextSizeA(LayoutScale(20), FLT_MAX, 0.0f, sym);
+          rdl->AddText(g_large_font, LayoutScale(20), ImVec2((ba.x + bb.x - ss.x) * 0.5f, (ba.y + bb.y - ss.y) * 0.5f),
+                       Ink(t.earned ? UISecondaryStrongColor : UIDisabledColor), sym);
         }
 
         DrawTrophyEmblem(rdl, ImVec2(p.x + LayoutScale(92), p.y + row_h * 0.5f), 38.0f, tier, !t.earned);
 
-        const std::string title_txt = t.earned ? t.title : "Hidden trophy";
-        const std::string desc_txt = t.earned ? t.description : "Earn this achievement to reveal its details.";
-        rdl->PushClipRect(p + Point(126, 6), p + ImVec2(row_w - LayoutScale(176), row_h - LayoutScale(6)), true);
-        rdl->AddText(g_medium_font, LayoutScale(20.0f),
-                     ImVec2(std::floor(p.x + LayoutScale(126) + 0.5f), std::floor(p.y + LayoutScale(11) + 0.5f)),
-                     Ink(t.earned ? UIPrimaryTextColor : UIDisabledColor), title_txt.c_str());
-        rdl->AddText(g_medium_font, LayoutScale(15.5f),
-                     ImVec2(std::floor(p.x + LayoutScale(126) + 0.5f), std::floor(p.y + LayoutScale(39) + 0.5f)),
+        const std::string title_txt = !t.title.empty() ? t.title : fmt::format("Achievement #{}", t.id);
+        const std::string desc_txt = !t.description.empty() ? t.description : "No description available.";
+        rdl->PushClipRect(p + Point(126, 6), p + ImVec2(row_w - LayoutScale(184), row_h - LayoutScale(6)), true);
+        rdl->AddText(g_medium_font, LayoutScale(19.5f),
+                     ImVec2(std::floor(p.x + LayoutScale(126) + 0.5f), std::floor(p.y + LayoutScale(12) + 0.5f)),
+                     Ink(t.earned ? UIPrimaryTextColor : ImGuiFullscreen::ModAlpha(UIPrimaryTextColor, 0.80f)),
+                     title_txt.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(15.0f),
+                     ImVec2(std::floor(p.x + LayoutScale(126) + 0.5f), std::floor(p.y + LayoutScale(41) + 0.5f)),
                      Ink(UIDisabledColor), desc_txt.c_str());
         rdl->PopClipRect();
 
         const std::string pts = fmt::format("{}  |  {} pts", NXTrophies::Names[static_cast<u8>(tier)], t.points);
-        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(15.5f), FLT_MAX, 0.0f, pts.c_str());
-        rdl->AddText(g_medium_font, LayoutScale(15.5f),
-                     ImVec2(std::floor(p.x + row_w - ps.x - LayoutScale(20) + 0.5f),
-                            std::floor(p.y + (row_h - ps.y) * 0.5f + 0.5f)),
+        const std::string status_lbl = t.earned ? "Unlocked" : "Locked";
+        const ImVec2 ps = g_medium_font->CalcTextSizeA(LayoutScale(15.0f), FLT_MAX, 0.0f, pts.c_str());
+        const ImVec2 ss = g_medium_font->CalcTextSizeA(LayoutScale(13.0f), FLT_MAX, 0.0f, status_lbl.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(15.0f),
+                     ImVec2(std::floor(p.x + row_w - ps.x - LayoutScale(20) + 0.5f), std::floor(p.y + LayoutScale(15) + 0.5f)),
                      Ink(t.earned ? UIPrimaryTextColor : UIDisabledColor), pts.c_str());
+        rdl->AddText(g_medium_font, LayoutScale(13.0f),
+                     ImVec2(std::floor(p.x + row_w - ss.x - LayoutScale(20) + 0.5f), std::floor(p.y + LayoutScale(42) + 0.5f)),
+                     Ink(t.earned ? UISecondaryStrongColor : UIDisabledColor), status_lbl.c_str());
 
         if (clicked && !AnyOverlayActive())
         {
           s_focus_zone = FocusZone::TrophyList;
           s_trophy_detail_idx = index;
-          if (!t.earned)
-            ImGuiFullscreen::OpenInfoMessageDialog("Hidden trophy", "Earn this achievement to reveal its name, description and badge.");
-          else
-          {
-            std::string description = t.description;
-            description += fmt::format("\n\n{} points  |  {}", t.points,
-                                       s_trophy_unofficial ? "Unofficial local profile" :
-                                       s_trophy_local ? "Local offline" :
-                                       t.hardcore ? "Verified Hardcore" : "Verified Casual");
-            if (t.rarity > 0 && t.rarity < 100)
-              description += fmt::format("\nRarity: {:.2f}%", t.rarity);
-            ImGuiFullscreen::OpenInfoMessageDialog(t.title, std::move(description));
-          }
+          opened_detail_idx = index;
         }
         ImGui::PopID();
       }
+    }
+    if (s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx >= 0 && s_trophy_detail_hl_y >= 0.0f)
+    {
+      const float hx = ImGui::GetWindowPos().x;
+      auto* hdl = ImGui::GetWindowDrawList();
+      hdl->AddRect(ImVec2(hx, s_trophy_detail_hl_y), ImVec2(hx + row_w, s_trophy_detail_hl_y + row_h),
+                   Ink(UITextHighlightColor), LayoutScale(14), 0, LayoutScale(2.4f));
+    }
+    if (trophy_confirm && s_trophy_detail_idx >= 0 && s_trophy_detail_idx < n_trophies)
+      opened_detail_idx = s_trophy_detail_idx;
+    if (opened_detail_idx >= 0)
+    {
+      const auto& t = g.trophies[opened_detail_idx];
+      const auto tier = NXTrophies::Classify(t.points);
+      const std::string title_txt = !t.title.empty() ? t.title : fmt::format("Achievement #{}", t.id);
+      std::string description = !t.description.empty() ? t.description : "No description available.";
+      description += fmt::format("\n\n{}  |  {}  |  {} points  |  {}",
+                                 t.earned ? "Unlocked" : "Locked",
+                                 NXTrophies::Names[static_cast<u8>(tier)],
+                                 t.points,
+                                 s_trophy_unofficial ? "Unofficial local profile" :
+                                 s_trophy_local ? "Local offline" :
+                                 t.hardcore ? "Verified Hardcore" : "Verified Casual");
+      if (t.rarity > 0 && t.rarity < 100)
+        description += fmt::format("\nRarity: {:.2f}%", t.rarity);
+      ImGuiFullscreen::OpenInfoMessageDialog(title_txt, std::move(description));
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
@@ -370,23 +449,41 @@ void DrawTrophyCollection()
   const int n_games = static_cast<int>(collection.games.size());
   s_trophy_row_idx = n_games > 0 ? std::clamp(s_trophy_row_idx, 0, n_games - 1) : 0;
 
+  bool list_confirm = false;
   if (s_focus_zone == FocusZone::TrophyList)
   {
     if (NavUp())
     {
-      if (s_trophy_row_idx > 0) { s_trophy_row_idx--; s_apply_zone_focus = true; s_scroll_to_zone_item = true; }
+      if (s_trophy_row_idx > 0) { s_trophy_row_idx--; s_trophy_list_scroll_follow = true; }
       else EnterZone(FocusZone::TrophyToolbar);
     }
     else if (NavDown() && s_trophy_row_idx + 1 < n_games)
     {
-      s_trophy_row_idx++; s_apply_zone_focus = true; s_scroll_to_zone_item = true;
+      s_trophy_row_idx++; s_trophy_list_scroll_follow = true;
+    }
+    else if (!AnyOverlayActive() && n_games > 0 && ImGui::IsKeyPressed(ImGuiKey_GamepadL2, true) && s_trophy_row_idx > 0)
+    {
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+      s_trophy_row_idx = std::max(0, s_trophy_row_idx - 4);
+      s_trophy_list_scroll_follow = true;
+    }
+    else if (!AnyOverlayActive() && n_games > 0 && ImGui::IsKeyPressed(ImGuiKey_GamepadR2, true) && s_trophy_row_idx + 1 < n_games)
+    {
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+      s_trophy_row_idx = std::min(n_games - 1, s_trophy_row_idx + 4);
+      s_trophy_list_scroll_follow = true;
+    }
+    else if (!AnyOverlayActive() && n_games > 0 &&
+             (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)))
+    {
+      list_confirm = true;
     }
   }
 
   ImGui::SetCursorScreenPos(Point(52, 252));
   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
-  const ImGuiWindowFlags tr_list_flags = ImGuiWindowFlags_NoBackground |
-    (AnyOverlayActive() ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
+  const ImGuiWindowFlags tr_list_flags = ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav |
+    (AnyOverlayActive() ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
   ImGui::BeginChild("Trophy collections", Point(1176, 392), 0, tr_list_flags);
   if (collection.games.empty())
   {
@@ -409,18 +506,41 @@ void DrawTrophyCollection()
     const float row_w = ImGui::GetWindowWidth() - (ImGui::GetScrollMaxY() > 0.0f ? LayoutScale(12.0f) : 0.0f);
     const float row_h = LayoutScale(80);
     const float stride = row_h + LayoutScale(10);
-    if (s_focus_zone == FocusZone::TrophyList && s_scroll_to_zone_item)
+    if (s_trophy_list_scroll_follow && s_focus_zone == FocusZone::TrophyList)
     {
       const float item_top = s_trophy_row_idx * stride;
       const float item_bot = item_top + row_h;
-      const float sy = ImGui::GetScrollY();
       const float wh = ImGui::GetWindowHeight();
-      if (item_top < sy) ImGui::SetScrollY(std::max(0.0f, item_top - LayoutScale(4)));
-      else if (item_bot > sy + wh) ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), item_bot - wh + LayoutScale(4)));
-      s_scroll_to_zone_item = false;
+      const float max_s = ImGui::GetScrollMaxY();
+      float target_s = ImGui::GetScrollY();
+      if (item_top < target_s + LayoutScale(12)) target_s = std::max(0.0f, item_top - LayoutScale(12));
+      else if (item_bot > target_s + wh - LayoutScale(12)) target_s = std::min(max_s, item_bot - wh + LayoutScale(12));
+      if (s_reduce_animations || std::abs(target_s - s_trophy_list_scroll) < 1.0f)
+      {
+        s_trophy_list_scroll = target_s;
+        if (std::abs(target_s - ImGui::GetScrollY()) < 1.0f)
+          s_trophy_list_scroll_follow = false;
+      }
+      else
+      {
+        s_trophy_list_scroll += (target_s - s_trophy_list_scroll) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
+      }
+      ImGui::SetScrollY(std::clamp(s_trophy_list_scroll, 0.0f, max_s));
+    }
+    else
+    {
+      s_trophy_list_scroll = ImGui::GetScrollY();
+    }
+    if (s_focus_zone == FocusZone::TrophyList && n_games > 0)
+    {
+      const ImVec2 win_pos = ImGui::GetWindowPos();
+      const float target_y = win_pos.y + s_trophy_row_idx * stride - ImGui::GetScrollY();
+      if (s_trophy_list_hl_y < 0.0f || s_reduce_animations) s_trophy_list_hl_y = target_y;
+      else s_trophy_list_hl_y += (target_y - s_trophy_list_hl_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
     }
     static constexpr NXTrophies::Tier tier_order[] = {
       NXTrophies::Tier::Platinum, NXTrophies::Tier::Gold, NXTrophies::Tier::Silver, NXTrophies::Tier::Bronze};
+    int open_game_idx = -1;
     ImGuiListClipper clipper;
     clipper.Begin(n_games, stride);
     while (clipper.Step())
@@ -434,15 +554,14 @@ void DrawTrophyCollection()
         ImGui::PushID(i);
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::InvisibleButton("##game_trophies", ImVec2(row_w, row_h));
-        if (s_apply_zone_focus && s_focus_zone == FocusZone::TrophyList && s_trophy_row_idx == i)
-        { FocusDashboardItem(); s_apply_zone_focus = false; }
         const bool selected_row = s_focus_zone == FocusZone::TrophyList && s_trophy_row_idx == i;
         const bool focus = selected_row || (!IsGamepadInputSource() && ImGui::IsItemHovered());
 
         auto* rdl = ImGui::GetWindowDrawList();
         rdl->AddRectFilled(p, p + ImVec2(row_w, row_h), Ink(focus ? UIPrimaryLightColor : UIPrimaryColor), LayoutScale(16));
-        rdl->AddRect(p, p + ImVec2(row_w, row_h), Ink(focus ? UITextHighlightColor : UIPrimaryLineColor), LayoutScale(16), 0,
-                     LayoutScale(focus ? 2.0f : 1.0f));
+        rdl->AddRect(p, p + ImVec2(row_w, row_h), Ink(UIPrimaryLineColor), LayoutScale(16), 0, LayoutScale(1.0f));
+        if (!selected_row && focus)
+          rdl->AddRect(p, p + ImVec2(row_w, row_h), Ink(UITextHighlightColor), LayoutScale(16), 0, LayoutScale(2.0f));
 
         const GameList::Entry* entry = FindTrophyGameEntry(g.title);
         NXUIAssets::DrawTexturedDisc(rdl, entry ? GetDiscTexture(entry) : nullptr, p + Point(50, 40), LayoutScale(29.0f),
@@ -481,14 +600,29 @@ void DrawTrophyCollection()
         }
 
         if (clicked && !AnyOverlayActive())
-        {
-          s_trophy_row_idx = i;
-          s_trophy_game = static_cast<u32>(i) + 1;
-          s_trophy_detail_idx = 0;
-          EnterZone(FocusZone::TrophyList, true);
-        }
+          open_game_idx = i;
         ImGui::PopID();
       }
+    }
+    if (s_focus_zone == FocusZone::TrophyList && n_games > 0 && s_trophy_list_hl_y >= 0.0f)
+    {
+      const float hx = ImGui::GetWindowPos().x;
+      auto* hdl = ImGui::GetWindowDrawList();
+      hdl->AddRect(ImVec2(hx, s_trophy_list_hl_y), ImVec2(hx + row_w, s_trophy_list_hl_y + row_h),
+                   Ink(UITextHighlightColor), LayoutScale(16), 0, LayoutScale(2.4f));
+    }
+    if (list_confirm && s_trophy_row_idx >= 0 && s_trophy_row_idx < n_games)
+      open_game_idx = s_trophy_row_idx;
+    if (open_game_idx >= 0)
+    {
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+      s_trophy_row_idx = open_game_idx;
+      s_trophy_game = static_cast<u32>(open_game_idx) + 1;
+      s_trophy_detail_idx = 0;
+      s_trophy_detail_hl_y = -1.0f;
+      s_trophy_detail_scroll = 0.0f;
+      s_trophy_detail_scroll_follow = true;
+      EnterZone(FocusZone::TrophyList, false);
     }
   }
   ImGui::EndChild();

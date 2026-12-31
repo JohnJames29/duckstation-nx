@@ -37,6 +37,26 @@ struct MediaItem
 };
 
 // Pure-C++ helpers (unit-tested on host without network or Switch hardware).
+struct FittedRect
+{
+  float x = 0.0f;
+  float y = 0.0f;
+  float w = 0.0f;
+  float h = 0.0f;
+};
+
+inline FittedRect FitRect(float box_x, float box_y, float box_w, float box_h, float src_w, float src_h)
+{
+  if (box_w <= 0.0f || box_h <= 0.0f)
+    return {box_x, box_y, 0.0f, 0.0f};
+  if (src_w <= 0.0f || src_h <= 0.0f)
+    return {box_x, box_y, box_w, box_h};
+  const float scale = (box_w / src_w < box_h / src_h) ? (box_w / src_w) : (box_h / src_h);
+  const float w = src_w * scale;
+  const float h = src_h * scale;
+  return {box_x + (box_w - w) * 0.5f, box_y + (box_h - h) * 0.5f, w, h};
+}
+
 CropParams ClampCrop(const CropParams& params);
 bool RenderAdjustedImage(const RGBA8Image& src, u32 dst_w, u32 dst_h, const CropParams& params, RGBA8Image* dst);
 std::string MaskApiKey(std::string_view key);

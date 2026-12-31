@@ -170,17 +170,20 @@ static int TestStartupScreen()
   if (GetPhaseState(1.20f, false).phase != Phase::Bios) return -2;
   if (GetPhaseState(3.60f, false).phase != Phase::HardCut) return -3;
   if (GetPhaseState(4.50f, false).phase != Phase::Oled) return -4;
-  const auto fo = GetPhaseState(6.00f, false);
+  const auto fo = GetPhaseState(5.90f, false);
   if (fo.phase != Phase::FadeOut || fo.bg_alpha <= 0.0f || fo.bg_alpha >= 1.0f || fo.dashboard_reveal <= 0.0f)
     return -5;
-  if (GetPhaseState(6.25f, false).phase != Phase::Done) return -6;
-  if (GetPhaseState(1.50f, true).phase != Phase::Done) return -7;
+  if (kPrewarmStart >= kFadeStart) return -9;
+  if (GetPhaseState(6.40f, false).phase != Phase::Done) return -6;
+  if (GetPhaseState(1.70f, true).phase != Phase::Done) return -7;
+  const auto rfo = GetPhaseState(1.40f, true);
+  if (rfo.phase != Phase::FadeOut || rfo.dashboard_reveal <= 0.0f) return -10;
   // Isometric duck body & head bounds stay inside 512x512 virtual SVG box
   const ImVec2 head_top = ProjectIso(10.0f, 22.0f, 4.5f);
   const ImVec2 foot_bot = ProjectIso(9.5f, 0.0f, 7.8f);
   if (head_top.y < 10.0f || head_top.y > 160.0f || foot_bot.y < 320.0f || foot_bot.y > 500.0f)
     return -8;
-  return 8;
+  return 10;
 }
 
 static int TestStickNav()

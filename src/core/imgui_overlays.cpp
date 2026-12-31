@@ -135,14 +135,74 @@ void Host::DisplayLoadingScreen(const char* message, int progress_min /*= -1*/, 
   }
 
   const auto& io = ImGui::GetIO();
+#ifndef __SWITCH__
   const float scale = ImGuiManager::GetGlobalScale();
-  const float width = (400.0f * scale);
+#endif
   const bool has_progress = (progress_min < progress_max);
 
   // eat the last imgui frame, it might've been partially rendered by the caller.
   ImGui::EndFrame();
   ImGui::NewFrame();
 
+#ifdef __SWITCH__
+  const ImVec2 disp = io.DisplaySize;
+  const float ui_s = std::min(disp.x / 1280.0f, disp.y / 720.0f);
+  const auto S = [ui_s](float v) { return v * ui_s; };
+  ImDrawList* dl = ImGui::GetForegroundDrawList();
+  dl->AddRectFilled(ImVec2(0, 0), disp, ImGui::GetColorU32(ImGuiFullscreen::UIBackgroundColor));
+
+  const float cw = S(560.0f);
+  const float ch = S(has_progress ? 196.0f : 168.0f);
+  const ImVec2 ca(std::floor((disp.x - cw) * 0.5f), std::floor((disp.y - ch) * 0.5f));
+  const ImVec2 cb(ca.x + cw, ca.y + ch);
+  dl->AddRectFilled(ImVec2(ca.x, ca.y + S(6.0f)), ImVec2(cb.x, cb.y + S(6.0f)), IM_COL32(0, 0, 0, 96), S(18.0f));
+  dl->AddRectFilled(ca, cb, ImGui::GetColorU32(ImGuiFullscreen::UIPopupBackgroundColor), S(18.0f));
+  dl->AddRect(ca, cb, ImGui::GetColorU32(ImGuiFullscreen::UIPrimaryLineColor), S(18.0f), 0, S(1.2f));
+
+  const float pad = S(28.0f);
+  const float icon_sz = S(56.0f);
+  const ImVec2 ia(ca.x + pad, ca.y + pad);
+  if (GPUTexture* tex = ImGuiFullscreen::GetCachedTexture("images/duck.png"))
+    dl->AddImage(tex, ia, ImVec2(ia.x + icon_sz, ia.y + icon_sz));
+
+  ImFont* lf = ImGuiFullscreen::g_large_font ? ImGuiFullscreen::g_large_font : ImGui::GetFont();
+  ImFont* mf = ImGuiFullscreen::g_medium_font ? ImGuiFullscreen::g_medium_font : lf;
+  const float title_x = ia.x + icon_sz + S(18.0f);
+  dl->AddText(lf, S(24.0f), ImVec2(title_x, ia.y + S(4.0f)), ImGui::GetColorU32(ImGuiFullscreen::UIPrimaryTextColor),
+              "DuckStation-NX");
+  dl->AddText(mf, S(16.0f), ImVec2(title_x, ia.y + S(33.0f)), ImGui::GetColorU32(ImGuiFullscreen::UIDisabledColor),
+              message ? message : "Loading...");
+
+  const float bar_y = cb.y - pad - S(10.0f);
+  const ImVec2 ba(ca.x + pad, bar_y);
+  const ImVec2 bb(cb.x - pad, bar_y + S(10.0f));
+  dl->AddRectFilled(ba, bb, ImGui::GetColorU32(ImGuiFullscreen::UIPrimaryDarkColor), S(5.0f));
+  if (has_progress)
+  {
+    const float frac = std::clamp(static_cast<float>(progress_value - progress_min) /
+                                    static_cast<float>(progress_max - progress_min),
+                                  0.0f, 1.0f);
+    if (frac > 0.0f)
+      dl->AddRectFilled(ba, ImVec2(ba.x + (bb.x - ba.x) * frac, bb.y),
+                        ImGui::GetColorU32(ImGuiFullscreen::UISecondaryStrongColor), S(5.0f));
+    const auto pct = TinyString::from_format("{}/{}", progress_value, progress_max);
+    const ImVec2 ps = mf->CalcTextSizeA(S(15.0f), FLT_MAX, 0.0f, pct.c_str(), pct.end_ptr());
+    dl->AddText(mf, S(15.0f), ImVec2(bb.x - ps.x, bar_y - S(26.0f)),
+                ImGui::GetColorU32(ImGuiFullscreen::UIDisabledColor), pct.c_str(), pct.end_ptr());
+    Log_InfoPrintf("%s: %d/%d", message, progress_value, progress_max);
+  }
+  else
+  {
+    const float track_w = bb.x - ba.x;
+    const float seg_w = track_w * 0.28f;
+    const float t = static_cast<float>(std::fmod(ImGui::GetTime() * 0.9, 1.0));
+    const float sx = ba.x + (track_w - seg_w) * (0.5f - 0.5f * std::cos(t * 6.2831853f));
+    dl->AddRectFilled(ImVec2(sx, ba.y), ImVec2(sx + seg_w, bb.y),
+                      ImGui::GetColorU32(ImGuiFullscreen::UISecondaryStrongColor), S(5.0f));
+    Log_InfoPrintf("%s", message);
+  }
+#else
+  const float width = (400.0f * scale);
   const float logo_width = 260.0f * scale;
   const float logo_height = 260.0f * scale;
 
@@ -199,6 +259,7 @@ void Host::DisplayLoadingScreen(const char* message, int progress_min /*= -1*/, 
   }
   ImGui::End();
   ImGui::PopStyleVar(2);
+#endif
 
   ImGui::EndFrame();
 

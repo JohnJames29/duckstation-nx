@@ -77,6 +77,18 @@ int main()
   assert(media[0].url == "https://cdn.example/full.png");
   assert(media[0].thumb == "https://cdn.example/thumb.png");
 
-  std::puts("PASS artwork core: Fill/Fit aspect preservation, pan/zoom clamp, key mask, JSON parsers, batch policy");
+  // 7. Aspect-ratio-preserving FitRect helper for SteamGridDB thumbnails & previews
+  const auto port = NXArtwork::FitRect(10.0f, 20.0f, 200.0f, 160.0f, 600.0f, 900.0f);
+  assert(std::abs(port.h - 160.0f) < 0.01f);
+  assert(std::abs((port.w / port.h) - (600.0f / 900.0f)) < 0.001f);
+  assert(std::abs((port.x + port.w * 0.5f) - 110.0f) < 0.01f);
+  const auto sq = NXArtwork::FitRect(0.0f, 0.0f, 200.0f, 160.0f, 1024.0f, 1024.0f);
+  assert(std::abs(sq.w - 160.0f) < 0.01f && std::abs(sq.h - 160.0f) < 0.01f);
+  assert(std::abs(sq.x - 20.0f) < 0.01f && std::abs(sq.y) < 0.01f);
+  const auto hero = NXArtwork::FitRect(0.0f, 0.0f, 340.0f, 146.0f, 1920.0f, 620.0f);
+  assert(std::abs(hero.w - 340.0f) < 0.01f);
+  assert(std::abs((hero.w / hero.h) - (1920.0f / 620.0f)) < 0.01f);
+
+  std::puts("PASS artwork core: Fill/Fit aspect preservation, FitRect, pan/zoom clamp, key mask, JSON parsers, batch policy");
   return 0;
 }

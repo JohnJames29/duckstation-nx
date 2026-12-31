@@ -846,6 +846,80 @@ void DrawTopNavBar()
               Ink(UIDisabledColor), dest_name);
 }
 
+void RenderSwitchOverlayFooterImpl(const char* raw)
+{
+  if (!raw || !*raw)
+    return;
+  ImDrawList* dl = ImGui::GetForegroundDrawList();
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  const bool dark = s_theme == NXTheme::Dark;
+  const bool anniversary = s_theme == NXTheme::Anniversary;
+  const float bar_top = LayoutScale(655.0f);
+  dl->AddRectFilled(ImVec2(0.0f, bar_top), display, Ink(ImGuiFullscreen::ModAlpha(UIBackgroundColor, 0.96f)));
+  dl->AddLine(Point(28, 655), Point(1252, 655), Ink(ImGuiFullscreen::ModAlpha(UIBackgroundLineColor, 0.65f)),
+              LayoutScale(1.0f));
+  NXUIAssets::DrawRealisticControllersBar(dl, LayoutScale(32.0f), LayoutScale(687.0f),
+                                          Ink(UIBackgroundTextColor), Ink(UIDisabledColor), dark);
+  if (anniversary)
+    Stripes(dl, 1174, 656, 64);
+
+  std::string_view sv(raw);
+  std::vector<std::string> labels;
+  std::vector<NXUIAssets::PromptIcon> icons;
+  size_t start = 0;
+  while (start <= sv.size())
+  {
+    const size_t sep = sv.find('|', start);
+    std::string_view part = (sep == std::string_view::npos) ? sv.substr(start) : sv.substr(start, sep - start);
+    while (!part.empty() && part.front() == ' ') part.remove_prefix(1);
+    while (!part.empty() && part.back() == ' ') part.remove_suffix(1);
+    const size_t colon = part.find(':');
+    if (colon != std::string_view::npos)
+    {
+      std::string_view k = part.substr(0, colon);
+      std::string_view v = part.substr(colon + 1);
+      while (!k.empty() && k.back() == ' ') k.remove_suffix(1);
+      while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
+      std::optional<NXUIAssets::PromptIcon> ic;
+      if (k == "D-Pad") ic = NXUIAssets::PromptIcon::DPad;
+      else if (k == "A") ic = NXUIAssets::PromptIcon::A;
+      else if (k == "B") ic = NXUIAssets::PromptIcon::B;
+      else if (k == "X") ic = NXUIAssets::PromptIcon::X;
+      else if (k == "Y") ic = NXUIAssets::PromptIcon::Y;
+      else if (k == "+") ic = NXUIAssets::PromptIcon::Plus;
+      else if (k == "-") ic = NXUIAssets::PromptIcon::Minus;
+      else if (k == "L") ic = NXUIAssets::PromptIcon::L;
+      else if (k == "R") ic = NXUIAssets::PromptIcon::R;
+      if (ic && !v.empty())
+      {
+        icons.push_back(*ic);
+        labels.emplace_back(v);
+      }
+    }
+    if (sep == std::string_view::npos) break;
+    start = sep + 1;
+  }
+  if (!icons.empty())
+  {
+    const float gap = LayoutScale(24.0f);
+    float total_w = 0.0f;
+    for (size_t i = 0; i < icons.size(); i++)
+    {
+      if (i > 0) total_w += gap;
+      total_w += NXUIAssets::MeasurePromptItem(icons[i], labels[i].c_str(), 17.5f, 29.0f);
+    }
+    const float right_x = LayoutScale(anniversary ? 1152.0f : 1248.0f);
+    const float cy = LayoutScale(687.0f);
+    const ImU32 fg = Ink(UIBackgroundTextColor);
+    float x = right_x - total_w;
+    for (size_t i = 0; i < icons.size(); i++)
+    {
+      NXUIAssets::DrawPromptItem(dl, icons[i], labels[i].c_str(), ImVec2(x, cy), 17.5f, 29.0f, false, fg, fg);
+      x += NXUIAssets::MeasurePromptItem(icons[i], labels[i].c_str(), 17.5f, 29.0f) + gap;
+    }
+  }
+}
+
 void DrawDashboardFooter(bool home)
 {
   if (s_modal_blocked)
@@ -2108,6 +2182,11 @@ void DrawDashboardSettings(bool achievements)
 
 } // namespace
 
+void RenderSwitchOverlayFooter(const char* raw)
+{
+  RenderSwitchOverlayFooterImpl(raw);
+}
+
 static bool RestoreDashboardPage()
 {
   if (s_dashboard_page == DashboardPage::Home ||
@@ -2161,6 +2240,7 @@ void DrawSwitchShell(bool home)
 
   float splash_overlay = 0.0f;
   bool splash_active = false;
+  bool prewarm_dashboard = false;
   if (home && s_startup_presentation)
   {
     const double now = ImGui::GetTime();
@@ -2170,29 +2250,37 @@ void DrawSwitchShell(bool home)
       if (!s_reduce_animations)
         SwitchUIAudio::StartBootAudio();
     }
-    const float elapsed = static_cast<float>(now - s_startup_time);
-    const NXStartupScreen::PhaseState ps = NXStartupScreen::GetPhaseState(elapsed, s_reduce_animations);
+    float elapsed = static_cast<float>(now - s_startup_time);
+    NXStartupScreen::PhaseState ps = NXStartupScreen::GetPhaseState(elapsed, s_reduce_animations);
     const bool allow_skip = elapsed > 0.18f;
     const bool skip = allow_skip && (ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
       ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
       ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false));
-    if (ps.phase != NXStartupScreen::Phase::Done && !skip)
+    if (skip && ps.phase != NXStartupScreen::Phase::FadeOut && ps.phase != NXStartupScreen::Phase::Done)
+    {
+      // Smoothly fast-forward into the merge dissolve instead of cutting abruptly.
+      SwitchUIAudio::StopBootAudio();
+      const float target_fade = s_reduce_animations ? (NXStartupScreen::kReducedDuration - 0.50f) : NXStartupScreen::kFadeStart;
+      s_startup_time = now - target_fade;
+      elapsed = target_fade;
+      ps = NXStartupScreen::GetPhaseState(elapsed, s_reduce_animations);
+    }
+    if (ps.phase != NXStartupScreen::Phase::Done)
     {
       splash_active = true;
       splash_overlay = ps.dashboard_reveal;
+      prewarm_dashboard = s_reduce_animations || (elapsed >= NXStartupScreen::kPrewarmStart);
     }
     else
     {
       s_startup_presentation = false;
       SwitchUIAudio::StopBootAudio();
       ImGuiFullscreen::SetBackgroundProgressSuppressed(false);
-      if (skip)
-        return;
     }
   }
   ImGuiFullscreen::SetBackgroundProgressSuppressed(splash_active);
 
-  if (!splash_active || splash_overlay > 0.0f)
+  if (!splash_active || prewarm_dashboard || splash_overlay > 0.0f)
   {
     if (!s_dashboard_initialized) {
       s_favorites = Host::GetBaseStringListSetting("GameList", "NXFavorites");
@@ -2213,7 +2301,7 @@ void DrawSwitchShell(bool home)
       EnterZone(FocusZone::HomeHero);
     }
     const ImGuiWindowFlags dash_flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
-                                        (AnyOverlayActive() ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs) : 0);
+                                        ((splash_active || AnyOverlayActive()) ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs) : 0);
     if (BeginFullscreenWindow(ImVec2(0, 0), ImGui::GetIO().DisplaySize, "nx-dashboard", UIBackgroundColor, 0, 0,
        dash_flags)) {
       if (ResetFocusHere() && s_dashboard_page == DashboardPage::Settings && s_was_in_settings_content &&
@@ -2301,6 +2389,12 @@ void DrawSwitchShell(bool home)
   if (splash_active)
   {
     const float elapsed = static_cast<float>(ImGui::GetTime() - s_startup_time);
+    if (splash_overlay > 0.0f)
+    {
+      ImVec4 veil = UIBackgroundColor;
+      veil.w = (1.0f - NXStartupScreen::Smoothstep(splash_overlay)) * 0.25f;
+      ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, Ink(veil));
+    }
     NXStartupScreen::Draw(ImGui::GetForegroundDrawList(), ImGui::GetIO().DisplaySize, elapsed, s_reduce_animations,
                           g_large_font, g_medium_font, ImGuiManager::GetFixedFont());
   }

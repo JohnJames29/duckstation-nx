@@ -177,6 +177,10 @@ bool IsGamepadInputSource();
 void CreateFooterTextString(SmallStringBase& dest, std::span<const std::pair<const char*, std::string_view>> items);
 void SetFullscreenFooterText(std::string_view text);
 void SetFullscreenFooterText(std::span<const std::pair<const char*, std::string_view>> items);
+#ifdef __SWITCH__
+using SwitchFooterCallback = void (*)(const char* footer_text);
+void SetSwitchFooterRenderer(SwitchFooterCallback cb);
+#endif
 void DrawFullscreenFooter();
 
 void PrerenderMenuButtonBorder();

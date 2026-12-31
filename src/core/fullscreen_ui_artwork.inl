@@ -227,8 +227,12 @@ struct ArtworkModalState
 {
   bool open = false;
   int open_frame = 0;
-  int focus_idx = 0; // 0..5 left action buttons
+  int focus_idx = 0; // 0..6 left action buttons
   int right_idx = -1; // >=0 when navigating right SteamGridDB pane
+  int last_game_idx = 0;
+  u32 active_game_id = 0;
+  bool heroes_mode = false;
+  bool scroll_dirty = false;
   std::string path;
   std::string serial;
   std::string raw_title;
@@ -239,8 +243,29 @@ struct ArtworkModalState
   std::vector<NXArtwork::SearchGame> games;
   std::vector<NXArtwork::MediaItem> items;
   std::unordered_map<u32, std::string> thumb_paths;
+  std::vector<u32> thumb_failed;
+  std::vector<u32> thumb_fallback_tried;
 };
 ArtworkModalState s_art_modal;
+
+bool HasThumbId(const std::vector<u32>& list, u32 id)
+{
+  return std::find(list.begin(), list.end(), id) != list.end();
+}
+
+std::string CleanSGDBQuery(const std::string& input)
+{
+  std::string out;
+  out.reserve(input.size());
+  int depth = 0;
+  for (char c : input)
+  {
+    if (c == '(' || c == '[') { depth++; continue; }
+    if (c == ')' || c == ']') { if (depth > 0) depth--; continue; }
+    if (depth == 0) out.push_back(c);
+  }
+  return NXArtwork::TrimWhitespace(out);
+}
 
 } // namespace
 
@@ -272,14 +297,20 @@ void CloseNXArtworkModal()
 
 void StartArtworkSGDBSearch(const std::string& query)
 {
-  if (query.empty())
+  const std::string clean_q = CleanSGDBQuery(query);
+  const std::string effective = clean_q.empty() ? query : clean_q;
+  if (effective.empty())
     return;
   s_art_modal.sgdb_busy = true;
-  s_art_modal.sgdb_status = fmt::format("Searching SteamGridDB for \"{}\"...", query);
+  s_art_modal.sgdb_status = fmt::format("Searching SteamGridDB for \"{}\"...", effective);
   s_art_modal.games.clear();
   s_art_modal.items.clear();
+  s_art_modal.thumb_failed.clear();
+  s_art_modal.thumb_fallback_tried.clear();
+  s_art_modal.active_game_id = 0;
   s_art_modal.right_idx = -1;
-  GetArtworkClient().SearchGames(query, [](bool ok, std::vector<NXArtwork::SearchGame> games, std::string err) {
+  s_art_modal.last_game_idx = 0;
+  GetArtworkClient().SearchGames(effective, [](bool ok, std::vector<NXArtwork::SearchGame> games, std::string err) {
     s_art_modal.sgdb_busy = false;
     if (!ok)
     {
@@ -289,22 +320,68 @@ void StartArtworkSGDBSearch(const std::string& query)
     }
     if (games.empty())
     {
-      s_art_modal.sgdb_status = "No matching games found on SteamGridDB.";
+      s_art_modal.sgdb_status = "No matching games found on SteamGridDB. Press Y to edit search.";
       return;
     }
     s_art_modal.games = std::move(games);
-    s_art_modal.sgdb_status = fmt::format("Found {} match(es). Press Right to pick.", s_art_modal.games.size());
+    s_art_modal.right_idx = 0;
+    s_art_modal.scroll_dirty = true;
+    s_art_modal.sgdb_status = fmt::format("Found {} match(es). Press A to browse, Y to search.", s_art_modal.games.size());
     SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+  });
+}
+
+void DownloadSGDBThumb(u32 id, const std::string& url, const std::string& fallback_url)
+{
+  if (url.empty())
+  {
+    if (!fallback_url.empty() && !HasThumbId(s_art_modal.thumb_fallback_tried, id))
+    {
+      s_art_modal.thumb_fallback_tried.push_back(id);
+      DownloadSGDBThumb(id, fallback_url, {});
+    }
+    else if (!HasThumbId(s_art_modal.thumb_failed, id))
+    {
+      s_art_modal.thumb_failed.push_back(id);
+    }
+    return;
+  }
+  const std::string tp = MakeSGDBCachePath(id, url);
+  if (FileSystem::FileExists(tp.c_str()))
+  {
+    s_art_modal.thumb_paths[id] = tp;
+    return;
+  }
+  GetArtworkClient().DownloadToFile(url, tp, [id, fallback_url](bool dok, std::string local, std::string) {
+    if (dok)
+    {
+      s_art_modal.thumb_paths[id] = std::move(local);
+    }
+    else if (!fallback_url.empty() && !HasThumbId(s_art_modal.thumb_fallback_tried, id))
+    {
+      s_art_modal.thumb_fallback_tried.push_back(id);
+      DownloadSGDBThumb(id, fallback_url, {});
+    }
+    else if (!HasThumbId(s_art_modal.thumb_failed, id))
+    {
+      s_art_modal.thumb_failed.push_back(id);
+    }
   });
 }
 
 void FetchArtworkSGDBMedia(u32 game_id, bool heroes)
 {
+  if (!game_id)
+    return;
   s_art_modal.sgdb_busy = true;
+  s_art_modal.active_game_id = game_id;
+  s_art_modal.heroes_mode = heroes;
   s_art_modal.sgdb_status = heroes ? "Fetching hero banners..." : "Fetching covers...";
   s_art_modal.items.clear();
+  s_art_modal.thumb_failed.clear();
+  s_art_modal.thumb_fallback_tried.clear();
   s_art_modal.right_idx = -1;
-  auto cb = [](bool ok, std::vector<NXArtwork::MediaItem> items, std::string err) {
+  auto cb = [heroes](bool ok, std::vector<NXArtwork::MediaItem> items, std::string err) {
     s_art_modal.sgdb_busy = false;
     if (!ok)
     {
@@ -315,28 +392,37 @@ void FetchArtworkSGDBMedia(u32 game_id, bool heroes)
     if (items.size() > 12)
       items.resize(12);
     s_art_modal.items = std::move(items);
+    s_art_modal.right_idx = s_art_modal.items.empty() ? -1 : 0;
+    s_art_modal.scroll_dirty = true;
     s_art_modal.sgdb_status = s_art_modal.items.empty()
-                                ? "No artwork found for this entry."
-                                : fmt::format("Loaded {} artwork option(s).", s_art_modal.items.size());
+                                ? (heroes ? "No hero banners found. Press L/R to switch." : "No covers found. Press L/R to switch.")
+                                : fmt::format("Loaded {} {} option(s). L/R: Covers/Heroes.",
+                                              s_art_modal.items.size(), heroes ? "hero banner" : "cover");
     for (const auto& it : s_art_modal.items)
-    {
-      const std::string tp = MakeSGDBCachePath(it.id, it.thumb);
-      if (FileSystem::FileExists(tp.c_str()))
-      {
-        s_art_modal.thumb_paths[it.id] = tp;
-        continue;
-      }
-      const u32 id = it.id;
-      GetArtworkClient().DownloadToFile(it.thumb, tp, [id](bool dok, std::string local, std::string) {
-        if (dok)
-          s_art_modal.thumb_paths[id] = std::move(local);
-      });
-    }
+      DownloadSGDBThumb(it.id, it.thumb, it.url);
   };
   if (heroes)
     GetArtworkClient().FetchHeroes(game_id, std::move(cb));
   else
     GetArtworkClient().FetchGrids(game_id, std::move(cb));
+}
+
+void OpenCustomSGDBSearchKeyboard()
+{
+  Host::ShowSwitchSoftwareKeyboard(
+    "Search SteamGridDB",
+    "Enter a game title to search on SteamGridDB.",
+    CleanSGDBQuery(s_art_modal.clean_title), 120u, false, false,
+    [](bool ok, std::string query) {
+      if (!ok)
+        return;
+      const std::string trimmed = NXArtwork::TrimWhitespace(query);
+      if (!trimmed.empty())
+      {
+        if (!NXArtwork::HasApiKey()) OpenNXSteamGridDBKeyDialog(true);
+        else StartArtworkSGDBSearch(trimmed);
+      }
+    });
 }
 
 struct ForwarderModalState
@@ -702,53 +788,135 @@ void DrawNXArtworkModals()
     return;
   }
 
-  // 2) Artwork Manager Modal
+  // 2) Artwork Manager Modal (aspect-preserving thumbnails + full 2D grid nav)
   if (s_art_modal.open)
   {
     const bool can_pad = !child_open && ImGui::GetFrameCount() > s_art_modal.open_frame;
+    const bool in_items = !s_art_modal.items.empty();
+    const bool in_games = s_art_modal.games.size() > 0 && !in_items;
+    const int n_right = in_items ? static_cast<int>(s_art_modal.items.size())
+                                 : static_cast<int>(s_art_modal.games.size());
+    const int grid_cols = in_items ? (s_art_modal.heroes_mode ? 2 : 3) : 1;
+
     if (can_pad && WantsToCloseMenu())
     {
-      CloseNXArtworkModal();
-      return;
+      if (in_items)
+      {
+        s_art_modal.items.clear();
+        s_art_modal.right_idx = s_art_modal.games.empty()
+                                  ? -1
+                                  : std::clamp(s_art_modal.last_game_idx, 0, static_cast<int>(s_art_modal.games.size()) - 1);
+        s_art_modal.scroll_dirty = true;
+      }
+      else if (s_art_modal.right_idx >= 0)
+      {
+        s_art_modal.right_idx = -1;
+      }
+      else
+      {
+        CloseNXArtworkModal();
+        return;
+      }
     }
 
-    const int n_right = !s_art_modal.items.empty() ? static_cast<int>(s_art_modal.items.size())
-                                                   : static_cast<int>(s_art_modal.games.size());
     const bool pad_up = can_pad && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow));
     const bool pad_down = can_pad && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow));
     const bool pad_left = can_pad && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow));
     const bool pad_right = can_pad && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow));
     const bool pad_ok = can_pad && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false));
+    const bool pad_search = can_pad && ImGui::IsKeyPressed(ImGuiKey_NavGamepadInput, false);
+    const bool pad_l = can_pad && ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false);
+    const bool pad_r = can_pad && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false);
 
-    if (pad_up)
+    if (pad_search)
+      OpenCustomSGDBSearchKeyboard();
+    else if ((pad_l || pad_r) && (in_items || in_games))
     {
-      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      if (s_art_modal.right_idx >= 0) s_art_modal.right_idx = std::max(0, s_art_modal.right_idx - 1);
-      else s_art_modal.focus_idx = std::max(0, s_art_modal.focus_idx - 1);
+      const bool next_heroes = pad_r ? true : false;
+      if (in_items && s_art_modal.active_game_id != 0 && next_heroes != s_art_modal.heroes_mode)
+      {
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+        FetchArtworkSGDBMedia(s_art_modal.active_game_id, next_heroes);
+      }
+      else if (in_games && next_heroes != s_art_modal.heroes_mode)
+      {
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+        s_art_modal.heroes_mode = next_heroes;
+      }
+    }
+    else if (pad_up)
+    {
+      if (s_art_modal.right_idx >= 0)
+      {
+        if (s_art_modal.right_idx >= grid_cols)
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+          s_art_modal.right_idx -= grid_cols;
+          s_art_modal.scroll_dirty = true;
+        }
+      }
+      else if (s_art_modal.focus_idx > 0)
+      {
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+        s_art_modal.focus_idx--;
+      }
     }
     else if (pad_down)
     {
-      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      if (s_art_modal.right_idx >= 0) s_art_modal.right_idx = std::min(std::max(0, n_right - 1), s_art_modal.right_idx + 1);
-      else s_art_modal.focus_idx = std::min(6, s_art_modal.focus_idx + 1);
+      if (s_art_modal.right_idx >= 0)
+      {
+        const int next = std::min(std::max(0, n_right - 1), s_art_modal.right_idx + grid_cols);
+        if (next != s_art_modal.right_idx)
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+          s_art_modal.right_idx = next;
+          s_art_modal.scroll_dirty = true;
+        }
+      }
+      else if (s_art_modal.focus_idx < 6)
+      {
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+        s_art_modal.focus_idx++;
+      }
     }
-    else if (pad_right && s_art_modal.right_idx < 0 && n_right > 0)
+    else if (pad_right && n_right > 0)
     {
-      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      s_art_modal.right_idx = 0;
+      if (s_art_modal.right_idx < 0)
+      {
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+        s_art_modal.right_idx = in_games ? std::clamp(s_art_modal.last_game_idx, 0, n_right - 1) : 0;
+        s_art_modal.scroll_dirty = true;
+      }
+      else if (in_items && (s_art_modal.right_idx % grid_cols) + 1 < grid_cols && s_art_modal.right_idx + 1 < n_right)
+      {
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+        s_art_modal.right_idx++;
+        s_art_modal.scroll_dirty = true;
+      }
     }
     else if (pad_left && s_art_modal.right_idx >= 0)
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      s_art_modal.right_idx = -1;
+      if (in_items && (s_art_modal.right_idx % grid_cols) > 0)
+      {
+        s_art_modal.right_idx--;
+        s_art_modal.scroll_dirty = true;
+      }
+      else
+      {
+        if (in_games)
+          s_art_modal.last_game_idx = s_art_modal.right_idx;
+        s_art_modal.right_idx = -1;
+      }
     }
 
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), display, IM_COL32(5, 8, 16, 198));
-    const ImVec2 sz(LayoutScale(940.0f), LayoutScale(580.0f));
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), display, IM_COL32(5, 8, 16, 204));
+    const ImVec2 sz(LayoutScale(1060.0f), LayoutScale(600.0f));
     const ImVec2 pos(std::floor((display.x - sz.x) * 0.5f), std::floor((display.y - sz.y) * 0.5f));
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(14.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(16.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.2f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(LayoutScale(22.0f), LayoutScale(18.0f)));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGuiFullscreen::UIPopupBackgroundColor);
     ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
@@ -761,24 +929,41 @@ void DrawNXArtworkModals()
     {
       ImDrawList* dl = ImGui::GetWindowDrawList();
       ImGui::PushFont(g_large_font);
-      ImGui::TextColored(UIPrimaryTextColor, ICON_FA_IMAGE "  Manage Artwork - %s", s_art_modal.clean_title.c_str());
+      ImGui::TextColored(UIPrimaryTextColor, ICON_FA_IMAGE "  Manage Artwork  -  %s", CleanSGDBQuery(s_art_modal.clean_title).c_str());
       ImGui::PopFont();
       ImGui::TextColored(UIDisabledColor, "%s  |  %s",
                          s_art_modal.serial.empty() ? "No Serial" : s_art_modal.serial.c_str(),
                          s_art_modal.sgdb_status.c_str());
-      ImGui::Spacing();
+      dl->AddLine(ImVec2(pos.x + LayoutScale(22.0f), ImGui::GetCursorScreenPos().y + LayoutScale(6.0f)),
+                  ImVec2(pos.x + sz.x - LayoutScale(22.0f), ImGui::GetCursorScreenPos().y + LayoutScale(6.0f)),
+                  ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(1.0f));
+      ImGui::Dummy(ImVec2(0, LayoutScale(14.0f)));
 
       const ImVec2 lp = ImGui::GetCursorScreenPos();
-      const float cov_sz = LayoutScale(210.0f);
-      dl->AddRectFilled(lp, ImVec2(lp.x + cov_sz, lp.y + cov_sz), IM_COL32(16, 22, 36, 255), LayoutScale(10.0f));
+      const float cov_sz = LayoutScale(214.0f);
+      dl->AddRectFilled(lp, ImVec2(lp.x + cov_sz, lp.y + cov_sz), IM_COL32(14, 19, 30, 255), LayoutScale(10.0f));
       if (GPUTexture* cur_tex = !s_art_modal.current_cover.empty()
                                   ? GetCachedTextureAsync(s_art_modal.current_cover.c_str())
                                   : nullptr)
-        dl->AddImageRounded(cur_tex, lp, ImVec2(lp.x + cov_sz, lp.y + cov_sz), ImVec2(0, 0), ImVec2(1, 1),
-                            IM_COL32(255, 255, 255, 255), LayoutScale(10.0f));
+      {
+        const auto fr = NXArtwork::FitRect(lp.x + LayoutScale(6.0f), lp.y + LayoutScale(6.0f),
+                                           cov_sz - LayoutScale(12.0f), cov_sz - LayoutScale(12.0f),
+                                           static_cast<float>(cur_tex->GetWidth()),
+                                           static_cast<float>(cur_tex->GetHeight()));
+        dl->AddImageRounded(cur_tex, ImVec2(fr.x, fr.y), ImVec2(fr.x + fr.w, fr.y + fr.h), ImVec2(0, 0), ImVec2(1, 1),
+                            IM_COL32(255, 255, 255, 255), LayoutScale(6.0f));
+      }
+      else
+      {
+        const char* nc = "No Cover";
+        const ImVec2 ns = g_medium_font->CalcTextSizeA(LayoutScale(14.0f), FLT_MAX, 0.0f, nc);
+        dl->AddText(g_medium_font, LayoutScale(14.0f),
+                    ImVec2(lp.x + (cov_sz - ns.x) * 0.5f, lp.y + (cov_sz - ns.y) * 0.5f),
+                    ImGui::GetColorU32(UIDisabledColor), nc);
+      }
       dl->AddRect(lp, ImVec2(lp.x + cov_sz, lp.y + cov_sz), ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(10.0f));
 
-      ImGui::SetCursorScreenPos(ImVec2(lp.x, lp.y + cov_sz + LayoutScale(14.0f)));
+      ImGui::SetCursorScreenPos(ImVec2(lp.x, lp.y + cov_sz + LayoutScale(12.0f)));
       ImGui::BeginGroup();
       const ImVec2 absz(cov_sz, LayoutScale(34.0f));
       const bool left_active = (s_art_modal.right_idx < 0);
@@ -849,69 +1034,152 @@ void DrawNXArtworkModals()
                                    });
         }
       }
-      if (abtn(6, ICON_FA_TIMES "  Close (B)"))
+      if (abtn(6, ICON_FA_TIMES "  Close"))
       {
         CloseNXArtworkModal();
         ImGui::EndGroup();
         ImGui::End();
         ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar(2);
+        ImGui::PopStyleVar(3);
         return;
       }
       ImGui::EndGroup();
 
-      // Right column with transparent background (matches modal cleanly)
-      ImGui::SetCursorScreenPos(ImVec2(lp.x + cov_sz + LayoutScale(24.0f), lp.y));
-      ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-      if (ImGui::BeginChild("nx-sgdb-results", ImVec2(sz.x - cov_sz - LayoutScale(72.0f), sz.y - LayoutScale(125.0f)),
-                            false, ImGuiWindowFlags_NoNav | (child_open ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0)))
+      // Right column header: Covers / Heroes tab toggle + Back / Custom Search
+      const float rx = lp.x + cov_sz + LayoutScale(24.0f);
+      const float rw_total = sz.x - cov_sz - LayoutScale(68.0f);
+      ImGui::SetCursorScreenPos(ImVec2(rx, lp.y));
+      if (in_items || in_games)
       {
-        if (s_art_modal.games.empty() && s_art_modal.items.empty())
+        if (in_items)
         {
-          ImGui::TextColored(UIPrimaryTextColor, "Local Artwork & SteamGridDB");
-          ImGui::Spacing();
-          ImGui::TextColored(UIDisabledColor,
-                             "- Use \"Import Local...\" to pick any PNG, JPG, or WebP from SD.\n"
-                             "- Use \"Adjust Current\" to crop (Fill/Fit), zoom, and pan.\n"
-                             "- Use \"SteamGridDB...\" with your own API key to browse covers.\n\n"
-                             "Existing custom artwork is never overwritten automatically.");
-        }
-        else if (!s_art_modal.items.empty())
-        {
-          if (ImGui::Button(ICON_FA_UNDO "  Back to Game Matches", ImVec2(LayoutScale(220.0f), LayoutScale(34.0f))))
+          if (DrawModalBtn(dl, ICON_FA_UNDO "  Matches", ImVec2(LayoutScale(128.0f), LayoutScale(32.0f)), false, false))
           {
             s_art_modal.items.clear();
-            s_art_modal.right_idx = -1;
+            s_art_modal.right_idx = s_art_modal.games.empty()
+                                      ? -1
+                                      : std::clamp(s_art_modal.last_game_idx, 0, static_cast<int>(s_art_modal.games.size()) - 1);
+            s_art_modal.scroll_dirty = true;
           }
+          ImGui::SameLine(0, LayoutScale(8.0f));
+        }
+        if (DrawModalBtn(dl, "Covers", ImVec2(LayoutScale(98.0f), LayoutScale(32.0f)), false, false, !s_art_modal.heroes_mode))
+        {
+          if (in_items && s_art_modal.active_game_id != 0) FetchArtworkSGDBMedia(s_art_modal.active_game_id, false);
+          else s_art_modal.heroes_mode = false;
+        }
+        ImGui::SameLine(0, LayoutScale(6.0f));
+        if (DrawModalBtn(dl, "Heroes", ImVec2(LayoutScale(98.0f), LayoutScale(32.0f)), false, false, s_art_modal.heroes_mode))
+        {
+          if (in_items && s_art_modal.active_game_id != 0) FetchArtworkSGDBMedia(s_art_modal.active_game_id, true);
+          else s_art_modal.heroes_mode = true;
+        }
+        ImGui::SameLine(0, LayoutScale(8.0f));
+        if (DrawModalBtn(dl, ICON_FA_SEARCH "  Edit Search", ImVec2(LayoutScale(140.0f), LayoutScale(32.0f)), false, false))
+          OpenCustomSGDBSearchKeyboard();
+        ImGui::SetCursorScreenPos(ImVec2(rx, lp.y + LayoutScale(42.0f)));
+      }
+
+      const float child_h = sz.y - LayoutScale(in_items || in_games ? 186.0f : 144.0f);
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
+      if (ImGui::BeginChild("nx-sgdb-results", ImVec2(rw_total, child_h),
+                            false, ImGuiWindowFlags_NoNav | (child_open ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0)))
+      {
+        ImDrawList* rdl = ImGui::GetWindowDrawList();
+        if (s_art_modal.games.empty() && s_art_modal.items.empty())
+        {
+          ImGui::PushFont(g_large_font);
+          ImGui::TextColored(UIPrimaryTextColor, "Local Artwork & SteamGridDB");
+          ImGui::PopFont();
           ImGui::Spacing();
-          int col = 0;
+          ImGui::TextWrapped("%s",
+                             "- Use \"Import Local...\" to pick any PNG, JPG, or WebP from SD.\n"
+                             "- Use \"Adjust Current\" to crop (Fill/Fit), zoom, and pan.\n"
+                             "- Use \"SteamGridDB...\" with your own API key to browse covers and hero banners.\n\n"
+                             "Press Y anytime to run a custom SteamGridDB title search.\n"
+                             "Existing custom artwork is never overwritten automatically.");
+        }
+        else if (in_items)
+        {
+          const float gap = LayoutScale(12.0f);
+          const float avail_w = ImGui::GetWindowWidth() - LayoutScale(12.0f);
+          const float card_w = std::floor((avail_w - gap * (grid_cols - 1)) / static_cast<float>(grid_cols));
+          const float card_h = LayoutScale(s_art_modal.heroes_mode ? 146.0f : 196.0f);
+          const float row_stride = card_h + gap;
+
+          if (s_art_modal.scroll_dirty && s_art_modal.right_idx >= 0)
+          {
+            const int row = s_art_modal.right_idx / grid_cols;
+            const float top = row * row_stride;
+            const float bot = top + card_h;
+            const float sy = ImGui::GetScrollY();
+            const float wh = ImGui::GetWindowHeight();
+            if (top < sy) ImGui::SetScrollY(std::max(0.0f, top - LayoutScale(4.0f)));
+            else if (bot > sy + wh) ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), bot - wh + LayoutScale(4.0f)));
+            s_art_modal.scroll_dirty = false;
+          }
+
           for (int idx = 0; idx < static_cast<int>(s_art_modal.items.size()); idx++)
           {
             const auto& item = s_art_modal.items[idx];
-            if (col > 0 && col < 3) ImGui::SameLine(0, LayoutScale(12.0f));
-            if (col == 3) col = 0;
+            const int col = idx % grid_cols;
+            if (col > 0) ImGui::SameLine(0, gap);
             ImGui::PushID(static_cast<int>(item.id));
             const ImVec2 ip = ImGui::GetCursorScreenPos();
-            const ImVec2 isz(LayoutScale(195.0f), LayoutScale(135.0f));
+            const ImVec2 isz(card_w, card_h);
             const bool f = (s_art_modal.right_idx == idx);
-            const bool hit = ImGui::Button("##art", isz) || (f && pad_ok);
-            ImDrawList* rdl = ImGui::GetWindowDrawList();
-            rdl->AddRectFilled(ip, ip + isz, IM_COL32(20, 28, 46, 255), LayoutScale(8.0f));
+            const bool clicked = ImGui::InvisibleButton("##art", isz);
+            const bool hovered = !IsGamepadInputSource() && ImGui::IsItemHovered();
+            const bool hit = clicked || (f && pad_ok);
+
+            rdl->AddRectFilled(ip, ip + isz, IM_COL32(16, 22, 36, 255), LayoutScale(10.0f));
+            bool drew_img = false;
             if (auto tit = s_art_modal.thumb_paths.find(item.id); tit != s_art_modal.thumb_paths.end())
             {
               if (GPUTexture* t = GetCachedTextureAsync(tit->second.c_str()))
-                rdl->AddImageRounded(t, ip, ip + isz, ImVec2(0, 0), ImVec2(1, 1),
-                                     IM_COL32(255, 255, 255, 255), LayoutScale(8.0f));
+              {
+                const auto fr = NXArtwork::FitRect(ip.x + LayoutScale(6.0f), ip.y + LayoutScale(6.0f),
+                                                   isz.x - LayoutScale(12.0f), isz.y - LayoutScale(32.0f),
+                                                   static_cast<float>(t->GetWidth()),
+                                                   static_cast<float>(t->GetHeight()));
+                rdl->AddImageRounded(t, ImVec2(fr.x, fr.y), ImVec2(fr.x + fr.w, fr.y + fr.h),
+                                     ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), LayoutScale(6.0f));
+                drew_img = true;
+              }
             }
-            if (f || ImGui::IsItemHovered())
-              rdl->AddRect(ip, ip + isz, ImGui::GetColorU32(UITextHighlightColor), LayoutScale(8.0f), 0, LayoutScale(2.6f));
+            if (!drew_img)
+            {
+              const char* msg = HasThumbId(s_art_modal.thumb_failed, item.id) ? "Preview N/A" : "Loading...";
+              const ImVec2 ms = g_medium_font->CalcTextSizeA(LayoutScale(14.0f), FLT_MAX, 0.0f, msg);
+              rdl->AddText(g_medium_font, LayoutScale(14.0f),
+                           ImVec2(ip.x + (isz.x - ms.x) * 0.5f, ip.y + (isz.y - LayoutScale(24.0f) - ms.y) * 0.5f),
+                           ImGui::GetColorU32(UIDisabledColor), msg);
+            }
+
+            if (f || hovered)
+            {
+              rdl->AddRect(ip - ImVec2(1.5f, 1.5f), ip + isz + ImVec2(1.5f, 1.5f),
+                           ImGui::GetColorU32(ImGuiFullscreen::ModAlpha(UITextHighlightColor, 0.30f)),
+                           LayoutScale(11.5f), 0, LayoutScale(3.0f));
+              rdl->AddRect(ip, ip + isz, ImGui::GetColorU32(UITextHighlightColor), LayoutScale(10.0f), 0, LayoutScale(2.5f));
+            }
+            else
+            {
+              rdl->AddRect(ip, ip + isz, ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(10.0f), 0, LayoutScale(1.0f));
+            }
+
             const std::string tag = fmt::format("{}x{}", item.width, item.height);
-            rdl->AddRectFilled(ImVec2(ip.x + 6, ip.y + isz.y - LayoutScale(24.0f)),
-                               ImVec2(ip.x + LayoutScale(86.0f), ip.y + isz.y - 6), IM_COL32(0, 0, 0, 185), LayoutScale(4.0f));
+            const ImVec2 ts = g_medium_font->CalcTextSizeA(LayoutScale(12.5f), FLT_MAX, 0.0f, tag.c_str());
+            rdl->AddRectFilled(ImVec2(ip.x + LayoutScale(8.0f), ip.y + isz.y - LayoutScale(26.0f)),
+                               ImVec2(ip.x + ts.x + LayoutScale(20.0f), ip.y + isz.y - LayoutScale(6.0f)),
+                               IM_COL32(0, 0, 0, 190), LayoutScale(5.0f));
             rdl->AddText(g_medium_font, LayoutScale(12.5f),
-                         ImVec2(ip.x + 12, ip.y + isz.y - LayoutScale(21.0f)), IM_COL32(255, 255, 255, 255), tag.c_str());
+                         ImVec2(ip.x + LayoutScale(14.0f), ip.y + isz.y - LayoutScale(23.0f)),
+                         IM_COL32(255, 255, 255, 255), tag.c_str());
             if (hit)
             {
+              s_art_modal.right_idx = idx;
               const std::string cache_full = MakeSGDBCachePath(item.id, item.url);
               s_art_modal.sgdb_status = "Downloading full-resolution artwork...";
               GetArtworkClient().DownloadToFile(item.url, cache_full, [](bool dok, std::string local, std::string err) {
@@ -928,35 +1196,56 @@ void DrawNXArtworkModals()
               });
             }
             ImGui::PopID();
-            col++;
           }
         }
         else
         {
-          ImGui::TextColored(UIPrimaryTextColor, "SteamGridDB Matches");
-          ImGui::Spacing();
+          const float row_h = LayoutScale(44.0f);
+          const float row_stride = row_h + LayoutScale(6.0f);
+          if (s_art_modal.scroll_dirty && s_art_modal.right_idx >= 0)
+          {
+            const float top = s_art_modal.right_idx * row_stride;
+            const float bot = top + row_h;
+            const float sy = ImGui::GetScrollY();
+            const float wh = ImGui::GetWindowHeight();
+            if (top < sy) ImGui::SetScrollY(std::max(0.0f, top - LayoutScale(4.0f)));
+            else if (bot > sy + wh) ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), bot - wh + LayoutScale(4.0f)));
+            s_art_modal.scroll_dirty = false;
+          }
           for (int idx = 0; idx < static_cast<int>(s_art_modal.games.size()); idx++)
           {
             const auto& g = s_art_modal.games[idx];
             ImGui::PushID(static_cast<int>(g.id));
-            const float rw = ImGui::GetContentRegionAvail().x;
+            const float rw = ImGui::GetWindowWidth() - LayoutScale(12.0f);
             const bool f = (s_art_modal.right_idx == idx);
-            if (DrawModalBtn(dl, fmt::format("{}##g", g.name).c_str(),
-                             ImVec2(rw - LayoutScale(120.0f), LayoutScale(40.0f)), f, f && pad_ok))
-              FetchArtworkSGDBMedia(g.id, false);
-            ImGui::SameLine(0, LayoutScale(8.0f));
-            if (ImGui::Button("Heroes", ImVec2(LayoutScale(106.0f), LayoutScale(40.0f))))
-              FetchArtworkSGDBMedia(g.id, true);
+            if (DrawModalBtn(dl, fmt::format("{}##g", g.name).c_str(), ImVec2(rw, row_h), f, f && pad_ok))
+            {
+              s_art_modal.last_game_idx = idx;
+              FetchArtworkSGDBMedia(g.id, s_art_modal.heroes_mode);
+            }
             ImGui::PopID();
           }
         }
       }
       ImGui::EndChild();
+      ImGui::PopStyleVar();
       ImGui::PopStyleColor();
+
+      // Unified Kenney bottom prompt bar inside Manage Artwork modal
+      const float fy = pos.y + sz.y - LayoutScale(24.0f);
+      const ImU32 pfg = ImGui::GetColorU32(UIPrimaryTextColor);
+      std::array<NXUIAssets::PromptItem, 5> art_prompts = {{
+        {NXUIAssets::PromptIcon::L, "Covers"},
+        {NXUIAssets::PromptIcon::R, "Heroes"},
+        {NXUIAssets::PromptIcon::Y, "Search"},
+        {NXUIAssets::PromptIcon::B, in_items ? "Matches" : "Close"},
+        {NXUIAssets::PromptIcon::A, "Select"},
+      }};
+      NXUIAssets::DrawPromptBar(art_prompts, pos.x + sz.x - LayoutScale(24.0f), fy, 15.0f, 23.0f, false, pfg, pfg);
     }
     ImGui::End();
     ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
     return;
   }
 

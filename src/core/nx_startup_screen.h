@@ -19,9 +19,10 @@ namespace NXStartupScreen {
 inline constexpr float kWakeEnd = 0.22f;
 inline constexpr float kCutStart = 3.55f;
 inline constexpr float kPhase2Start = 3.72f;
-inline constexpr float kFadeStart = 5.80f;
-inline constexpr float kTotalDuration = 6.20f;
-inline constexpr float kReducedDuration = 1.45f;
+inline constexpr float kPrewarmStart = 4.20f;
+inline constexpr float kFadeStart = 5.40f;
+inline constexpr float kTotalDuration = 6.35f;
+inline constexpr float kReducedDuration = 1.65f;
 
 inline constexpr float kIsoX = 0.86602540378f;
 inline constexpr float kIsoY = 0.5f;
@@ -99,10 +100,10 @@ inline PhaseState GetPhaseState(float elapsed, bool reduce_animations)
     if (elapsed >= kReducedDuration)
       return {Phase::Done, 0.0f, 1.0f};
     if (elapsed < 0.25f)
-      return {Phase::Oled, Smoothstep(elapsed / 0.25f), 1.0f};
-    if (elapsed >= kReducedDuration - 0.35f)
+      return {Phase::Oled, Smoothstep(elapsed / 0.25f), 0.0f};
+    if (elapsed >= kReducedDuration - 0.50f)
     {
-      const float r = Smoothstep((elapsed - (kReducedDuration - 0.35f)) / 0.35f);
+      const float r = Smoothstep((elapsed - (kReducedDuration - 0.50f)) / 0.50f);
       return {Phase::FadeOut, 1.0f - r, r};
     }
     return {Phase::Oled, 1.0f, 0.0f};
@@ -372,7 +373,17 @@ inline void Draw(ImDrawList* dl, ImVec2 display, float elapsed, bool reduce_anim
                   (display.y - 720.0f * ui_scale) * 0.5f + y * ui_scale);
   };
 
-  const float a = ps.bg_alpha;
+  const float r = (ps.phase == Phase::FadeOut) ? ps.dashboard_reveal : 0.0f;
+  // Choreographed merge dissolve into pre-warmed Home:
+  //   text/footer fade & drift out first (r 0.00..0.52),
+  //   duck gently lifts/scales & fades (r 0.08..0.65),
+  //   pitch-black OLED canvas dissolves seamlessly last (r 0.14..1.00).
+  const float a = (ps.phase == Phase::FadeOut) ? (1.0f - Smoothstep((r - 0.14f) / 0.86f)) : ps.bg_alpha;
+  const float duck_alpha = (ps.phase == Phase::FadeOut) ? (1.0f - Smoothstep((r - 0.08f) / 0.57f)) : ps.bg_alpha;
+  const float text_alpha = (ps.phase == Phase::FadeOut) ? (1.0f - Smoothstep(r / 0.52f)) : ps.bg_alpha;
+  const float exit_duck_scale = (ps.phase == Phase::FadeOut) ? (1.0f - 0.06f * Smoothstep(r)) : 1.0f;
+  const float exit_duck_dy = (ps.phase == Phase::FadeOut) ? (-S(10.0f) * Smoothstep(r)) : 0.0f;
+  const float exit_text_dy = (ps.phase == Phase::FadeOut) ? (-S(12.0f) * Smoothstep(r / 0.65f)) : 0.0f;
   const bool is_oled_visual = reduce_animations || (elapsed >= kPhase2Start);
   const bool in_hard_cut = !reduce_animations && (elapsed >= kCutStart && elapsed < kPhase2Start);
 
@@ -456,18 +467,18 @@ inline void Draw(ImDrawList* dl, ImVec2 display, float elapsed, bool reduce_anim
 
   // 4. Shared Voxel Duck Stage (256x256 logical centered around 640, 276)
   const float stage_sz = S(268.0f);
-  const ImVec2 stage_min(display.x * 0.5f - stage_sz * 0.5f, Pt(640.0f, 276.0f).y - stage_sz * 0.5f);
+  const ImVec2 stage_min(display.x * 0.5f - stage_sz * 0.5f, Pt(640.0f, 276.0f).y - stage_sz * 0.5f + exit_duck_dy);
 
   // Subtle OLED floor shadow directly under duck feet
-  if (is_oled_visual)
+  if (is_oled_visual && duck_alpha > 0.002f)
   {
     const ImVec2 sh_c(display.x * 0.5f, stage_min.y + stage_sz * 0.875f);
-    DrawRadialGlow(dl, sh_c, stage_sz * 0.28f, stage_sz * 0.068f, 160, 175, 200, 0.22f * a, 6);
-    DrawRadialGlow(dl, sh_c, stage_sz * 0.19f, stage_sz * 0.045f, 255, 140, 0, 0.12f * a, 5);
+    DrawRadialGlow(dl, sh_c, stage_sz * 0.28f, stage_sz * 0.068f, 160, 175, 200, 0.22f * duck_alpha, 6);
+    DrawRadialGlow(dl, sh_c, stage_sz * 0.19f, stage_sz * 0.045f, 255, 140, 0, 0.12f * duck_alpha, 5);
   }
 
   // Duck impact punch (Phase 2)
-  float duck_scale = 1.0f;
+  float duck_scale = exit_duck_scale;
   float white_mix = 0.0f;
   if (in_hard_cut)
   {
@@ -518,7 +529,7 @@ inline void Draw(ImDrawList* dl, ImVec2 display, float elapsed, bool reduce_anim
     t_sh.visible = false;
   }
 
-  DuckDrawCtx dctx{dl, stage_min, stage_sz / 512.0f, hero_center, hero_sx, hero_sy, duck_scale, white_mix, a};
+  DuckDrawCtx dctx{dl, stage_min, stage_sz / 512.0f, hero_center, hero_sx, hero_sy, duck_scale, white_mix, duck_alpha};
 
   // Exact painter's order from buildVoxelDuck()
   if (t_sh.visible)
@@ -605,11 +616,11 @@ inline void Draw(ImDrawList* dl, ImVec2 display, float elapsed, bool reduce_anim
                       HexCol(0xFF6B00, a * we));
     DrawTracked(dl, mono_font, sub_px, ImVec2(sx0 + pip + gap, sy0), HexCol(0x525866, a * we), sub, sub_tr);
   }
-  else if (is_oled_visual && (reduce_animations || elapsed >= kPhase2Start + 0.33f))
+  else if (is_oled_visual && text_alpha > 0.002f && (reduce_animations || elapsed >= kPhase2Start + 0.33f))
   {
     const float wu = reduce_animations ? 1.0f : Clamp01((elapsed - (kPhase2Start + 0.33f)) / 0.36f);
     const float we = EaseCrisp(wu);
-    const float dy_off = S(10.0f) * (1.0f - we);
+    const float dy_off = S(10.0f) * (1.0f - we) + exit_text_dy;
     const float w_px = S(54.0f);
     const float w_track = -w_px * 0.015f;
     const char* word = "DuckStation";
@@ -617,21 +628,21 @@ inline void Draw(ImDrawList* dl, ImVec2 display, float elapsed, bool reduce_anim
     const float wx = display.x * 0.5f - ww * 0.5f;
     const float wy = Pt(640.0f, 434.0f).y + dy_off;
     // Crisp pure white lockup (no CRT phosphor halo)
-    DrawTracked(dl, disp_font, w_px, ImVec2(wx, wy), Rgba(255, 255, 255, a * we), word, w_track, S(0.5f));
+    DrawTracked(dl, disp_font, w_px, ImVec2(wx, wy), Rgba(255, 255, 255, text_alpha * we), word, w_track, S(0.5f));
 
     const float sub_px = S(13.5f);
     const float sub_tr = sub_px * 0.28f;
     const char* sub = "PS1 EMULATION ENGINE";
     const float sw = MeasureTracked(mono_font, sub_px, sub, sub_tr);
     DrawTracked(dl, mono_font, sub_px, ImVec2(display.x * 0.5f - sw * 0.5f, wy + w_px + S(9.0f)),
-                HexCol(0x9BA3B4, a * we), sub, sub_tr);
+                HexCol(0x9BA3B4, text_alpha * we), sub, sub_tr);
   }
 
   // 6. Phase 2 Bottom Micro-Footer + Blinking Amber READY Square (crisp vector dots)
-  if (is_oled_visual && (reduce_animations || elapsed >= kPhase2Start + 1.15f))
+  if (is_oled_visual && text_alpha > 0.002f && (reduce_animations || elapsed >= kPhase2Start + 1.15f))
   {
     const float fu = reduce_animations ? 1.0f : Clamp01((elapsed - (kPhase2Start + 1.15f)) / 0.28f);
-    const float fa = fu * a;
+    const float fa = fu * text_alpha;
     const float f_px = S(11.0f);
     const float f_tr = f_px * 0.20f;
     const char* l1_a = "DUCKSTATION";
@@ -640,7 +651,7 @@ inline void Draw(ImDrawList* dl, ImVec2 display, float elapsed, bool reduce_anim
     const char* l2_b = "READY";
     const float w1 = MeasureTrackedBulletLine(mono_font, f_px, l1_a, l1_b, f_tr);
     const float w2 = MeasureTrackedBulletLine(mono_font, f_px, l2_a, l2_b, f_tr);
-    const float fy = display.y - S(58.0f);
+    const float fy = display.y - S(58.0f) + exit_text_dy * 0.5f;
     DrawTrackedBulletLine(dl, mono_font, f_px, ImVec2(display.x * 0.5f - w1 * 0.5f, fy), HexCol(0x8A909E, fa),
                           l1_a, l1_b, f_tr);
     const float sq = S(6.0f);
