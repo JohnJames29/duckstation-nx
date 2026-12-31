@@ -680,6 +680,7 @@ static float MeasureSwitchButtonHint(const char* key, const char* label);
 static float DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* key, const char* label);
 static void DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float rounding, bool focused);
 static void RenderSwitchOverlayFooter(const char* footer_text);
+static void DrawSwitchQuickFooter(ImDrawList* dl, std::span<const NXUIAssets::PromptItem> items);
 static void ApplyNXAudioSettings(SettingsInterface* si)
 {
   SwitchUIAudio::Config cfg;
@@ -3759,6 +3760,25 @@ void FullscreenUI::DrawSummarySettingsPage()
 
   MenuHeading(FSUI_CSTR("Details"));
 
+#ifdef __SWITCH__
+  if (s_game_settings_entry)
+  {
+    const auto info_row = [](const char* icon_label, const char* title, const std::string_view value) {
+      const std::string val_str(value);
+      if (MenuButton(icon_label, val_str.c_str(), true))
+        ImGuiFullscreen::OpenInfoMessageDialog(title, val_str);
+    };
+    info_row(FSUI_ICONSTR(ICON_FA_WINDOW_MAXIMIZE, "Title"), FSUI_STR("Title").c_str(), s_game_settings_entry->title);
+    info_row(FSUI_ICONSTR(ICON_FA_PAGER, "Serial"), FSUI_STR("Serial").c_str(), s_game_settings_entry->serial);
+    info_row(FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Type"), FSUI_STR("Type").c_str(),
+             GameList::GetEntryTypeDisplayName(s_game_settings_entry->type));
+    info_row(FSUI_ICONSTR(ICON_FA_BOX, "Region"), FSUI_STR("Region").c_str(),
+             Settings::GetDiscRegionDisplayName(s_game_settings_entry->region));
+    info_row(FSUI_ICONSTR(ICON_FA_STAR, "Compatibility Rating"), FSUI_STR("Compatibility Rating").c_str(),
+             GameDatabase::GetCompatibilityRatingDisplayName(s_game_settings_entry->compatibility));
+    info_row(FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Path"), FSUI_STR("Path").c_str(), s_game_settings_entry->path);
+  }
+#else
   if (s_game_settings_entry)
   {
     if (MenuButton(FSUI_ICONSTR(ICON_FA_WINDOW_MAXIMIZE, "Title"), s_game_settings_entry->title.c_str(), true))
@@ -3788,6 +3808,7 @@ void FullscreenUI::DrawSummarySettingsPage()
       CopyTextToClipboard(FSUI_STR("Game path copied to clipboard."), s_game_settings_entry->path);
     }
   }
+#endif
   else
   {
     MenuButton(FSUI_ICONSTR(ICON_FA_BAN, "Details unavailable for game not scanned in game list."), "");
@@ -6393,15 +6414,19 @@ void FullscreenUI::DrawPauseMenu()
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
       const bool pressed = ImGui::Button("##qitem", ImVec2(item_w, item_h));
-      if (just_focused && default_focus)
+      if (pressed || (just_focused && default_focus))
         ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
-      const bool focused = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+      const bool focused = pressed || ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
       ImGui::PopStyleColor(3);
       ImGui::PopID();
       ImGui::EndDisabled();
 
       if (focused && enabled)
+      {
         q_active_y = p.y;
+        if (pressed)
+          s_quick_pill_y = p.y;
+      }
       qdraws.push_back({p, icon, label, badge, enabled, focused});
       return pressed;
     };
@@ -6511,11 +6536,10 @@ void FullscreenUI::DrawPauseMenu()
           });
         }
         qdiv();
-        if (qbtn(ICON_FA_GAMEPAD, "Controllers & Multiplayer"))
+        if (qbtn(ICON_FA_GAMEPAD, "Connect Controllers"))
         {
           SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
-          SwitchToSettings();
-          s_settings_page = SettingsPage::Controller;
+          Host::RunOnCPUThread([]() { SwitchInputSource::ConnectControllers(true); });
         }
         if (qbtn(ICON_FA_PALETTE, "Graphics & Performance", nullptr, has_game))
         {
@@ -6571,8 +6595,12 @@ void FullscreenUI::DrawPauseMenu()
           SwitchToGameSettings();
           s_settings_page = SettingsPage::Audio;
         }
-        if (qbtn(ICON_FA_GAMEPAD, "Connect Controllers"))
-          Host::RunOnCPUThread([]() { SwitchInputSource::ConnectControllers(true); });
+        if (qbtn(ICON_FA_GAMEPAD, "Controllers & Multiplayer"))
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+          SwitchToSettings();
+          s_settings_page = SettingsPage::Controller;
+        }
         if (qbtn(ICON_FA_COMPACT_DISC, "Change Disc"))
         {
           s_current_main_window = MainWindowType::None;
@@ -6648,7 +6676,6 @@ void FullscreenUI::DrawPauseMenu()
   if (anniversary)
     ImGuiFullscreen::DrawAnniversaryStripes(dl, pt(1174, 656), LayoutScale(64));
   const bool swapped = std::strcmp(ConfirmKeyIcon(), ICON_PF_BUTTON_B) == 0;
-  const float right_x = anniversary ? LayoutScale(1152.0f) : LayoutScale(1248.0f);
   const NXUIAssets::PromptIcon confirm_ic = swapped ? NXUIAssets::PromptIcon::B : NXUIAssets::PromptIcon::A;
   const NXUIAssets::PromptIcon cancel_ic = swapped ? NXUIAssets::PromptIcon::A : NXUIAssets::PromptIcon::B;
   const std::array<NXUIAssets::PromptItem, 4> qprompts = {{
@@ -6657,16 +6684,7 @@ void FullscreenUI::DrawPauseMenu()
     {cancel_ic, "Back"},
     {confirm_ic, "Confirm"},
   }};
-  float qpx = right_x;
-  const ImU32 fg = ink(UIBackgroundTextColor);
-  for (int pi = static_cast<int>(qprompts.size()) - 1; pi >= 0; pi--)
-  {
-    const float w = NXUIAssets::MeasurePromptItem(qprompts[pi].icon, qprompts[pi].label, 18.0f, 29.0f);
-    qpx -= w;
-    NXUIAssets::DrawPromptItem(dl, qprompts[pi].icon, qprompts[pi].label, ImVec2(qpx, LayoutScale(687.0f)),
-                               18.0f, 29.0f, false, fg, fg);
-    qpx -= LayoutScale(24.0f);
-  }
+  DrawSwitchQuickFooter(dl, qprompts);
 
   if (!q_blocked)
   {
@@ -8756,12 +8774,16 @@ void FullscreenUI::ExitFullscreenAndOpenURL(const std::string_view& url)
   });
 }
 
-void FullscreenUI::CopyTextToClipboard(std::string title, const std::string_view& text)
+[[maybe_unused]] void FullscreenUI::CopyTextToClipboard(std::string title, const std::string_view& text)
 {
   if (Host::CopyTextToClipboard(text))
     ShowToast(std::string(), std::move(title));
   else
+#ifdef __SWITCH__
+    ImGuiFullscreen::OpenInfoMessageDialog(FSUI_STR("Details"), std::string(text));
+#else
     ShowToast(std::string(), FSUI_STR("Failed to copy text to clipboard."));
+#endif
 }
 
 void FullscreenUI::DrawAboutWindow()

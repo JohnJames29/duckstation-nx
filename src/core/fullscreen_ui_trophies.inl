@@ -88,12 +88,12 @@ void OpenTrophySourceMenu()
   OpenAnchoredChoiceDialog("Trophy Source", ImRect(Point(750, 118), Point(1120, 152)), false, std::move(choices),
     [has_acc = !account.empty()](s32 i, const std::string&, bool) {
     CloseChoiceDialog();
-    if (i == 0) { s_trophy_local = true; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true; }
+    if (i == 0) { s_trophy_local = true; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_list_hl_y = -1.0f; s_trophy_detail_hl_y = -1.0f; s_trophy_refresh = true; }
     else if (i == 1) {
       if (!has_acc) { DashboardPageTo(DashboardPage::Settings); s_settings_category = 6; return; }
-      s_trophy_local = false; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
+      s_trophy_local = false; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_list_hl_y = -1.0f; s_trophy_detail_hl_y = -1.0f; s_trophy_refresh = true;
     }
-    else if (i == 2) { s_trophy_local = true; s_trophy_unofficial = true; s_trophy_game = 0; s_trophy_refresh = true; }
+    else if (i == 2) { s_trophy_local = true; s_trophy_unofficial = true; s_trophy_game = 0; s_trophy_list_hl_y = -1.0f; s_trophy_detail_hl_y = -1.0f; s_trophy_refresh = true; }
     else if (i == 3) { DashboardPageTo(DashboardPage::Settings); s_settings_category = 6; }
   });
 }
@@ -160,19 +160,19 @@ void DrawTrophyCollection()
               ctrl_focus(FocusZone::TrophyToolbar, 0)))
   {
     s_focus_zone = FocusZone::TrophyToolbar; s_trophy_toolbar_idx = 0;
-    s_trophy_local = true; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
+    s_trophy_local = true; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_list_hl_y = -1.0f; s_trophy_detail_hl_y = -1.0f; s_trophy_refresh = true;
   }
   if (Control("tr_account", "Account", 862, 80, 112, 34, !s_trophy_local, has_account, true, 15.0f, 17.0f,
               ctrl_focus(FocusZone::TrophyToolbar, 1)))
   {
     s_focus_zone = FocusZone::TrophyToolbar; s_trophy_toolbar_idx = 1;
-    s_trophy_local = false; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_refresh = true;
+    s_trophy_local = false; s_trophy_unofficial = false; s_trophy_game = 0; s_trophy_list_hl_y = -1.0f; s_trophy_detail_hl_y = -1.0f; s_trophy_refresh = true;
   }
   if (Control("tr_unofficial", "Unofficial", 982, 80, 122, 34, s_trophy_unofficial, true, true, 15.0f, 17.0f,
               ctrl_focus(FocusZone::TrophyToolbar, 2)))
   {
     s_focus_zone = FocusZone::TrophyToolbar; s_trophy_toolbar_idx = 2;
-    s_trophy_unofficial = true; s_trophy_local = true; s_trophy_game = 0; s_trophy_refresh = true;
+    s_trophy_unofficial = true; s_trophy_local = true; s_trophy_game = 0; s_trophy_list_hl_y = -1.0f; s_trophy_detail_hl_y = -1.0f; s_trophy_refresh = true;
   }
   if (Control("tr_setup", ICON_FA_COG "  Setup", 1112, 80, 116, 34, false, true, true, 15.0f, 17.0f,
               ctrl_focus(FocusZone::TrophyToolbar, 3)))
@@ -271,23 +271,31 @@ void DrawTrophyCollection()
     }
 
     ImGui::SetCursorScreenPos(Point(52, 244));
+    const float row_h = LayoutScale(74);
+    const float row_gap = LayoutScale(8);
+    const float stride = row_h + row_gap;
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, row_gap));
     const ImGuiWindowFlags tr_child_flags = ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav |
       (AnyOverlayActive() ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
     ImGui::BeginChild("Trophy details", Point(1176, 398), 0, tr_child_flags);
     const float row_w = ImGui::GetWindowWidth() - (ImGui::GetScrollMaxY() > 0.0f ? LayoutScale(12.0f) : 0.0f);
-    const float row_h = LayoutScale(74);
-    const float stride = row_h + LayoutScale(8);
+    if (SwitchInputSource::IsTouchDragging() || std::abs(ImGui::GetIO().MouseWheel) > 0.001f)
+    {
+      s_trophy_detail_scroll_follow = false;
+      s_trophy_detail_scroll = ImGui::GetScrollY();
+    }
     if (s_trophy_detail_scroll_follow && s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx >= 0)
     {
       const float item_top = s_trophy_detail_idx * stride;
       const float item_bot = item_top + row_h;
       const float wh = ImGui::GetWindowHeight();
       const float max_s = ImGui::GetScrollMaxY();
-      float target_s = ImGui::GetScrollY();
-      if (item_top < target_s + LayoutScale(12)) target_s = std::max(0.0f, item_top - LayoutScale(12));
-      else if (item_bot > target_s + wh - LayoutScale(12)) target_s = std::min(max_s, item_bot - wh + LayoutScale(12));
-      if (s_reduce_animations || std::abs(target_s - s_trophy_detail_scroll) < 1.0f)
+      const float pad = LayoutScale(12);
+      float target_s = std::clamp(s_trophy_detail_scroll, 0.0f, max_s);
+      if (item_top < target_s + pad) target_s = std::max(0.0f, item_top - pad);
+      else if (item_bot > target_s + wh - pad) target_s = std::min(max_s, item_bot - wh + pad);
+      if (s_reduce_animations || std::abs(target_s - s_trophy_detail_scroll) < 0.5f)
       {
         s_trophy_detail_scroll = target_s;
         if (std::abs(target_s - ImGui::GetScrollY()) < 1.0f)
@@ -305,10 +313,11 @@ void DrawTrophyCollection()
     }
     if (s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx >= 0)
     {
-      const ImVec2 win_pos = ImGui::GetWindowPos();
-      const float target_y = win_pos.y + s_trophy_detail_idx * stride - ImGui::GetScrollY();
-      if (s_trophy_detail_hl_y < 0.0f || s_reduce_animations) s_trophy_detail_hl_y = target_y;
-      else s_trophy_detail_hl_y += (target_y - s_trophy_detail_hl_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
+      const float target_cy = s_trophy_detail_idx * stride;
+      if (s_trophy_detail_hl_y < 0.0f || s_reduce_animations || std::abs(target_cy - s_trophy_detail_hl_y) < 0.5f)
+        s_trophy_detail_hl_y = target_cy;
+      else
+        s_trophy_detail_hl_y += (target_cy - s_trophy_detail_hl_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 22.0f);
     }
     int opened_detail_idx = -1;
     ImGuiListClipper clipper;
@@ -320,6 +329,7 @@ void DrawTrophyCollection()
         const auto& t = g.trophies[index];
         const auto tier = NXTrophies::Classify(t.points);
         ImGui::PushID(static_cast<int>(t.id));
+        ImGui::SetCursorPosY(index * stride);
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::InvisibleButton("##trophy", ImVec2(row_w, row_h));
         const bool selected_row = s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx == index;
@@ -390,9 +400,10 @@ void DrawTrophyCollection()
     }
     if (s_focus_zone == FocusZone::TrophyList && s_trophy_detail_idx >= 0 && s_trophy_detail_hl_y >= 0.0f)
     {
-      const float hx = ImGui::GetWindowPos().x;
+      const ImVec2 wp = ImGui::GetWindowPos();
+      const float hy = std::floor(wp.y + s_trophy_detail_hl_y - ImGui::GetScrollY() + 0.5f);
       auto* hdl = ImGui::GetWindowDrawList();
-      hdl->AddRect(ImVec2(hx, s_trophy_detail_hl_y), ImVec2(hx + row_w, s_trophy_detail_hl_y + row_h),
+      hdl->AddRect(ImVec2(wp.x, hy), ImVec2(wp.x + row_w, hy + row_h),
                    Ink(UITextHighlightColor), LayoutScale(14), 0, LayoutScale(2.4f));
     }
     if (trophy_confirm && s_trophy_detail_idx >= 0 && s_trophy_detail_idx < n_trophies)
@@ -415,7 +426,7 @@ void DrawTrophyCollection()
       ImGuiFullscreen::OpenInfoMessageDialog(title_txt, std::move(description));
     }
     ImGui::EndChild();
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
     return;
   }
 
@@ -481,7 +492,11 @@ void DrawTrophyCollection()
   }
 
   ImGui::SetCursorScreenPos(Point(52, 252));
+  const float list_row_h = LayoutScale(80);
+  const float list_row_gap = LayoutScale(10);
+  const float list_stride = list_row_h + list_row_gap;
   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, list_row_gap));
   const ImGuiWindowFlags tr_list_flags = ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav |
     (AnyOverlayActive() ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0);
   ImGui::BeginChild("Trophy collections", Point(1176, 392), 0, tr_list_flags);
@@ -504,18 +519,24 @@ void DrawTrophyCollection()
   else
   {
     const float row_w = ImGui::GetWindowWidth() - (ImGui::GetScrollMaxY() > 0.0f ? LayoutScale(12.0f) : 0.0f);
-    const float row_h = LayoutScale(80);
-    const float stride = row_h + LayoutScale(10);
+    const float row_h = list_row_h;
+    const float stride = list_stride;
+    if (SwitchInputSource::IsTouchDragging() || std::abs(ImGui::GetIO().MouseWheel) > 0.001f)
+    {
+      s_trophy_list_scroll_follow = false;
+      s_trophy_list_scroll = ImGui::GetScrollY();
+    }
     if (s_trophy_list_scroll_follow && s_focus_zone == FocusZone::TrophyList)
     {
       const float item_top = s_trophy_row_idx * stride;
       const float item_bot = item_top + row_h;
       const float wh = ImGui::GetWindowHeight();
       const float max_s = ImGui::GetScrollMaxY();
-      float target_s = ImGui::GetScrollY();
-      if (item_top < target_s + LayoutScale(12)) target_s = std::max(0.0f, item_top - LayoutScale(12));
-      else if (item_bot > target_s + wh - LayoutScale(12)) target_s = std::min(max_s, item_bot - wh + LayoutScale(12));
-      if (s_reduce_animations || std::abs(target_s - s_trophy_list_scroll) < 1.0f)
+      const float pad = LayoutScale(12);
+      float target_s = std::clamp(s_trophy_list_scroll, 0.0f, max_s);
+      if (item_top < target_s + pad) target_s = std::max(0.0f, item_top - pad);
+      else if (item_bot > target_s + wh - pad) target_s = std::min(max_s, item_bot - wh + pad);
+      if (s_reduce_animations || std::abs(target_s - s_trophy_list_scroll) < 0.5f)
       {
         s_trophy_list_scroll = target_s;
         if (std::abs(target_s - ImGui::GetScrollY()) < 1.0f)
@@ -533,10 +554,11 @@ void DrawTrophyCollection()
     }
     if (s_focus_zone == FocusZone::TrophyList && n_games > 0)
     {
-      const ImVec2 win_pos = ImGui::GetWindowPos();
-      const float target_y = win_pos.y + s_trophy_row_idx * stride - ImGui::GetScrollY();
-      if (s_trophy_list_hl_y < 0.0f || s_reduce_animations) s_trophy_list_hl_y = target_y;
-      else s_trophy_list_hl_y += (target_y - s_trophy_list_hl_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
+      const float target_cy = s_trophy_row_idx * stride;
+      if (s_trophy_list_hl_y < 0.0f || s_reduce_animations || std::abs(target_cy - s_trophy_list_hl_y) < 0.5f)
+        s_trophy_list_hl_y = target_cy;
+      else
+        s_trophy_list_hl_y += (target_cy - s_trophy_list_hl_y) * std::min(1.0f, ImGui::GetIO().DeltaTime * 22.0f);
     }
     static constexpr NXTrophies::Tier tier_order[] = {
       NXTrophies::Tier::Platinum, NXTrophies::Tier::Gold, NXTrophies::Tier::Silver, NXTrophies::Tier::Bronze};
@@ -552,6 +574,7 @@ void DrawTrophyCollection()
         const u32 earned = g.Earned();
         const float pct = g.required ? (100.0f * earned / g.required) : 0.0f;
         ImGui::PushID(i);
+        ImGui::SetCursorPosY(i * stride);
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::InvisibleButton("##game_trophies", ImVec2(row_w, row_h));
         const bool selected_row = s_focus_zone == FocusZone::TrophyList && s_trophy_row_idx == i;
@@ -606,9 +629,10 @@ void DrawTrophyCollection()
     }
     if (s_focus_zone == FocusZone::TrophyList && n_games > 0 && s_trophy_list_hl_y >= 0.0f)
     {
-      const float hx = ImGui::GetWindowPos().x;
+      const ImVec2 wp = ImGui::GetWindowPos();
+      const float hy = std::floor(wp.y + s_trophy_list_hl_y - ImGui::GetScrollY() + 0.5f);
       auto* hdl = ImGui::GetWindowDrawList();
-      hdl->AddRect(ImVec2(hx, s_trophy_list_hl_y), ImVec2(hx + row_w, s_trophy_list_hl_y + row_h),
+      hdl->AddRect(ImVec2(wp.x, hy), ImVec2(wp.x + row_w, hy + row_h),
                    Ink(UITextHighlightColor), LayoutScale(16), 0, LayoutScale(2.4f));
     }
     if (list_confirm && s_trophy_row_idx >= 0 && s_trophy_row_idx < n_games)
@@ -626,5 +650,5 @@ void DrawTrophyCollection()
     }
   }
   ImGui::EndChild();
-  ImGui::PopStyleVar();
+  ImGui::PopStyleVar(2);
 }

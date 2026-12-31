@@ -13,19 +13,21 @@ static int TestTouchGestures()
   SwitchTouchGesture g;
   int checks = 0;
 
-  // 1) Clean Tap: down -> short wait -> lift => MouseDown frame T, MouseUp frame T+1, park frame T+2
+  // 1) Clean Tap: down -> short wait -> lift => MouseDown frame T, MouseUp frame T+1, hold frame T+2, park frame T+3
   {
     auto o0 = g.Update(true, 1, 200.0f, 300.0f, 1.0f, 1.0f, 1.00, 1.0f / 60.0f);
     if (o0.emit_mouse_down || o0.emit_mouse_up || o0.long_press_triggered) return 101; // NO down on press!
     auto o1 = g.Update(true, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.12, 1.0f / 60.0f);
     if (o1.emit_mouse_down || o1.is_dragging) return 102;
     auto o2 = g.Update(false, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.14, 1.0f / 60.0f);
-    if (!o2.emit_mouse_down || o2.emit_mouse_up) return 103;
+    if (!o2.emit_mouse_down || o2.emit_mouse_up || !o2.tap_stepped) return 103;
     auto o3 = g.Update(false, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.16, 1.0f / 60.0f);
-    if (!o3.emit_mouse_up) return 104;
+    if (!o3.emit_mouse_up || !o3.tap_stepped) return 104;
     auto o4 = g.Update(false, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.18, 1.0f / 60.0f);
-    if (!o4.park_mouse) return 105;
-    checks += 5;
+    if (!o4.set_mouse_pos || o4.park_mouse || !o4.tap_stepped) return 105;
+    auto o5 = g.Update(false, 1, 204.0f, 303.0f, 1.0f, 1.0f, 1.20, 1.0f / 60.0f);
+    if (!o5.park_mouse || !o5.tap_stepped) return 120;
+    checks += 6;
   }
 
   // 2) Drag / Swipe: moving >= 14px cancels tap & long-press, emits scroll + momentum, ZERO clicks!
@@ -38,12 +40,21 @@ static int TestTouchGestures()
     // Holding past long-press threshold while dragging must NEVER trigger long-press
     auto o2 = g.Update(true, 2, 400.0f, 420.0f, 1.0f, 1.0f, 2.75, 0.05f);
     if (o2.long_press_triggered || !o2.is_dragging || o2.emit_mouse_down || o2.emit_mouse_up) return 108;
-    // Releasing after drag must NEVER emit a click, and next idle frame emits momentum scroll
+    // Releasing after drag must NEVER emit a click, and preserves drag origin while momentum decays
     auto o3 = g.Update(false, 2, 400.0f, 420.0f, 1.0f, 1.0f, 2.80, 0.016f);
-    if (o3.emit_mouse_down || o3.emit_mouse_up || !o3.park_mouse) return 109;
+    if (o3.emit_mouse_down || o3.emit_mouse_up || o3.park_mouse || o3.drag_start_x != 400.0f || o3.drag_start_y != 500.0f) return 109;
     auto o4 = g.Update(false, 2, 400.0f, 420.0f, 1.0f, 1.0f, 2.82, 0.016f);
-    if (std::abs(o4.wheel_y) < 0.01f || o4.emit_mouse_down || o4.emit_mouse_up) return 110;
-    checks += 5;
+    if (std::abs(o4.wheel_y) < 0.01f || o4.emit_mouse_down || o4.emit_mouse_up || o4.drag_start_x != 400.0f || o4.drag_start_y != 500.0f) return 110;
+    // Decay until momentum settles and confirm it parks cleanly once done
+    bool parked = false;
+    for (int step = 0; step < 200; step++)
+    {
+      auto om = g.Update(false, 2, 400.0f, 420.0f, 1.0f, 1.0f, 2.84 + step * 0.016, 0.016f);
+      if (om.emit_mouse_down || om.emit_mouse_up) return 121;
+      if (om.park_mouse) { parked = true; break; }
+    }
+    if (!parked) return 122;
+    checks += 6;
   }
 
   // 3) Long press: holding < 14px for >= 0.48s triggers ONCE, suppresses click on release
@@ -61,7 +72,7 @@ static int TestTouchGestures()
     checks += 5;
   }
 
-  // 4) Frame-gated tap advance: polling twice in the same rendered frame MUST NOT skip MouseDown/Up
+  // 4) Frame-gated tap advance: polling twice in the same rendered frame MUST NOT skip MouseDown/Up/Hold/Park
   {
     g.Reset();
     (void)g.Update(true, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.00, 0.016f, true);
@@ -70,15 +81,53 @@ static int TestTouchGestures()
     auto same_frame = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.085, 0.005f, false);
     if (same_frame.emit_mouse_down || same_frame.park_mouse) return 116;
     auto next_down = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.10, 0.016f, true);
-    if (!next_down.emit_mouse_down || next_down.emit_mouse_up) return 117;
+    if (!next_down.emit_mouse_down || next_down.emit_mouse_up || !next_down.tap_stepped) return 117;
     auto next_up = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.116, 0.016f, true);
-    if (!next_up.emit_mouse_up || next_up.park_mouse) return 118;
-    auto next_park = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.132, 0.016f, true);
-    if (!next_park.park_mouse) return 119;
-    checks += 5;
+    if (!next_up.emit_mouse_up || next_up.park_mouse || !next_up.tap_stepped) return 118;
+    auto next_hold = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.132, 0.016f, true);
+    if (!next_hold.set_mouse_pos || next_hold.park_mouse || !next_hold.tap_stepped) return 119;
+    auto next_park = g.Update(false, 7, 530.0f, 36.0f, 1.0f, 1.0f, 10.148, 0.016f, true);
+    if (!next_park.park_mouse || !next_park.tap_stepped) return 123;
+    checks += 6;
   }
 
   return checks;
+}
+
+static int TestPromptFade()
+{
+  using NXDashboardNavigation::PromptFadeState;
+  PromptFadeState pf;
+  int c = 0;
+  if (pf.Update(100ULL, 0.016f, false)) return -1;
+  auto r0 = pf.GetRenderState();
+  if (r0.show_prev || r0.alpha != 1.0f || r0.y_offset != 0.0f) return -2;
+  c += 2;
+
+  // Trigger transition -> must capture prev and dip outgoing first
+  if (!pf.Update(200ULL, 0.016f, false)) return -3;
+  auto r1 = pf.GetRenderState();
+  if (!r1.show_prev || r1.alpha != 1.0f) return -4;
+  pf.Update(200ULL, 0.04f, false);
+  auto r2 = pf.GetRenderState();
+  if (!r2.show_prev || r2.alpha >= 1.0f || r2.alpha < 0.0f) return -5;
+  // Cross midpoint -> fade in new items
+  pf.Update(200ULL, 0.05f, false);
+  auto r3 = pf.GetRenderState();
+  if (r3.show_prev || r3.alpha < 0.0f || r3.alpha > 1.0f) return -6;
+  // Complete
+  pf.Update(200ULL, 0.05f, false);
+  pf.Update(200ULL, 0.05f, false);
+  auto r4 = pf.GetRenderState();
+  if (r4.show_prev || r4.alpha != 1.0f || r4.y_offset != 0.0f) return -7;
+  c += 5;
+
+  // Reduce animations snaps instantly
+  pf.Update(300ULL, 0.016f, true);
+  auto r5 = pf.GetRenderState();
+  if (r5.show_prev || r5.alpha != 1.0f || r5.y_offset != 0.0f) return -8;
+  c += 1;
+  return c;
 }
 
 static int TestLavaBackground()
@@ -458,6 +507,58 @@ int main()
     return touch_checks;
   }
   checks += touch_checks;
+
+  // End-to-end Dear ImGui single-tap click test (mirrors SwitchInputSource::UpdateTouch exact call order)
+  {
+    SwitchTouchGesture tg;
+    int clicks = 0;
+    auto run_touch_frame = [&](bool finger_down, float x, float y, double now) {
+      const auto o = tg.Update(finger_down, 1, x, y, 1.0f, 1.0f, now, 1.0f / 60.0f, true);
+      if (o.set_mouse_pos)
+      {
+        io.MousePos = ImVec2(o.mouse_x, o.mouse_y);
+        io.AddMousePosEvent(o.mouse_x, o.mouse_y);
+      }
+      if (o.emit_mouse_down)
+        io.AddMouseButtonEvent(0, true);
+      if (o.emit_mouse_up)
+        io.AddMouseButtonEvent(0, false);
+      if (o.park_mouse)
+      {
+        io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+      }
+      io.DeltaTime = 1.0f / 60.0f;
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos(ImVec2(100, 100));
+      ImGui::SetNextWindowSize(ImVec2(300, 200));
+      ImGui::Begin("QuickTouchTest", nullptr, ImGuiWindowFlags_NoDecoration);
+      if (ImGui::Button("QuickItem", ImVec2(220, 48)))
+        clicks++;
+      ImGui::End();
+      ImGui::Render();
+    };
+    run_touch_frame(false, 0.0f, 0.0f, 1.00);
+    run_touch_frame(true, 180.0f, 125.0f, 1.02);
+    run_touch_frame(false, 180.0f, 125.0f, 1.08); // phase 1 -> MouseDown
+    run_touch_frame(false, 180.0f, 125.0f, 1.10); // phase 2 -> MouseUp
+    run_touch_frame(false, 180.0f, 125.0f, 1.12); // phase 3 -> hold valid pos
+    run_touch_frame(false, 180.0f, 125.0f, 1.14); // phase 4 -> park
+    if (clicks != 1)
+    {
+      std::fprintf(stderr, "FAIL: End-to-end single touch tap registered %d clicks (expected 1)\n", clicks);
+      return 22;
+    }
+    checks += 1;
+  }
+
+  const int pf_checks = TestPromptFade();
+  if (pf_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: TestPromptFade error %d\n", pf_checks);
+    return 23;
+  }
+  checks += pf_checks;
 
   const int lava_checks = TestLavaBackground();
   if (lava_checks < 0)

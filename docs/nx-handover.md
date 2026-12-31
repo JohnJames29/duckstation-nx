@@ -1,11 +1,11 @@
 # DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `aabf0f951750dbe884949a1fbf26e283ff3c5e9ccd081281d9164592063b453e`
-  - **Build Size:** `27,024,361` bytes
+  - **Build SHA-256:** `f5a49e9b29ba453e810eed4c1d3148e65aeda89f287749d3910abbee7b92cb6f`
+  - **Build Size:** `27,089,897` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
 
 ## Root Causes & Fixes (from `71460ae`)
@@ -55,7 +55,25 @@
    - **Achievements Unhide & Smooth Navigation (`src/core/fullscreen_ui_trophies.inl`, `src/core/nx_trophies.cpp`):** Removed `"Hidden trophy"` masking so all locked trophies show real titles, descriptions, tier/points, lock icon, dimmed 3D chalice, cached locked/unlocked badge lookup, and `"Locked"`/`"Unlocked"` status. Added `ImGuiWindowFlags_NoNav` on both `BeginChild` lists, smooth exponential scroll + gliding rounded highlight border, direct `A`/Enter confirm, and `ZL`/`ZR` fast page jumps.
    - **Seamless Startup -> Home Merge (`src/core/nx_startup_screen.h`, `src/core/fullscreen_ui_switch.inl`):** Extended dissolve window (`kPrewarmStart=4.20f`, `kFadeStart=5.40f`, `kTotalDuration=6.35f`, `kReducedDuration=1.65f`), pre-warmed `nx-dashboard` underneath starting at `4.20s` (eliminating first-frame hitch), choreographed staggered fade/drift (text/footer -> duck -> OLED backdrop), added coordinated Home entrance veil, and converted skip inputs to fast-forward smoothly into the dissolve instead of hard-cutting.
 
+9. **Touch Single-Tap & Inertial Momentum, Achievements Highlight Alignment, Smooth Prompt Transitions, Integrated Disc Art Picker, Summary Clipboard Fix, Quick Menu Swap (from `f9ff600`):**
+   - **Touch Single-Tap & Smooth Momentum (`src/util/switch_touch_gesture.h`, `src/util/switch_input_source.cpp`, `src/core/fullscreen_ui.cpp`):** Extended deferred tap sequence to 4 frame-gated phases (`Down -> Up -> hold valid pos across MouseUp render frame -> Park`) via `tap_stepped` so single taps never drop `MouseUp` on `ButtonBehavior` (`PressedOnClickRelease`). Preserved `drag_start_x/y` during momentum decay until velocity settles and then parks cleanly once. Quick Menu `qbtn` highlights and activates immediately on single tap.
+   - **Achievements Highlight Alignment (`src/core/fullscreen_ui_trophies.inl`):** Tracked highlight Y in content-space (`idx * stride`), pushed matching `ImGuiStyleVar_ItemSpacing`, added explicit `SetCursorPosY(idx * stride)` inside `ImGuiListClipper` loops, cancelled auto-scroll during touch drag/wheel, and reset highlight state on source/game switches.
+   - **Smooth Controller Prompt Transitions (`src/core/nx_dashboard_navigation.h`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui.cpp`):** Added pure `PromptFadeState` (`0.18s` dip-and-rise, instant snap with `reduce_animations`), unified `DrawAnimatedPrompts` across Dashboard, `RenderSwitchOverlayFooterImpl`, and Quick Menu (`DrawSwitchQuickFooter`). Kept bottom-left controller bar + divider rock-steady across modal edges; hid duplicate Dashboard prompt row behind `Manage Artwork` / `Cheat Manager` modals; raised overlay footer bar opacity to `1.0f` to eliminate underlying text bleed-through.
+   - **SteamGridDB Touch & Integrated Console Disc Art Picker (`src/core/fullscreen_ui_artwork.inl`, `src/core/fullscreen_ui_cheats.inl`, `src/util/imgui_fullscreen.cpp`):** Fixed wildcard filters (`"*.png"`, `"*.jpg"`, `"*.jpeg"`, `"*.webp"`, `"*.cht"`, `"*.txt"`), clipped Matches highlight border to `rdl`, added smooth auto-scroll with touch-drag cancel, replaced stacked desktop `OpenFileSelector` Disc Art flow with an integrated 3-column Disc Art Browser inside `Manage Artwork` (live circular PS1 disc preview, `Discs` / `Covers` / `SD Card` location chips + `L`/`R` switching, circular disc thumbnails), and renamed `<Parent Directory>` to `Up One Folder` on Switch.
+   - **Summary Info Dialog & Quick Menu Swap (`src/core/fullscreen_ui.cpp`):** On Switch, Game Summary detail rows open `OpenInfoMessageDialog` instead of calling unavailable clipboard copy (`CopyTextToClipboard` also falls back to `Details` dialog and is marked `[[maybe_unused]]`). Swapped `Connect Controllers` into primary Quick Menu and moved `Controllers & Multiplayer` into `More Tools...`.
+
 ## Verification Results
+- **Host Test Suites (PASS on `f5a49e9b...`):**
+  - `scripts/test-nx-dashboard.sh`: **PASS 195 checks** (adds 4-phase tap, momentum origin/park, real Dear ImGui end-to-end single-tap click test, and `PromptFadeState` checks; plus all prior 183 checks)
+  - `scripts/test-nx-artwork.sh`: **PASS**
+  - `scripts/test-nx-audio.sh`: **PASS**
+- **Live Switch OLED Verification (`sys-autopilot`, launched via 39-bit HOME forwarder -> `f5a49e9b...` & `4f5818a0...`):**
+  - **Achievements fast nav (`4f5818a0...`):** Rapid `DOWN`/`ZR`/`UP` in Games List (`Driver: You Are The Wheelman`) and inside `Resident Evil: Survivor` trophy details (`VIP Access to Club Tyrant`) — pixel-aligned highlight borders, zero drift/clipping.
+  - **Integrated Disc Art picker (`4f5818a0...`):** Live circular disc preview, `Discs`/`Covers`/`SD Card` chips, `R` switched cleanly to `Covers` showing 3-col circular PS1 disc thumbnails.
+  - **Quick Menu swap (`4f5818a0...`):** Verified `Connect Controllers` directly in primary Quick Menu (above `Graphics & Performance`) and `Controllers & Multiplayer` inside `More Tools...`.
+  - **Footer polish (`f5a49e9b...`):** `Manage Artwork` hides duplicate Dashboard prompt row beneath modal; `Per-Game Settings -> Summary -> Title` shows crisp `Title` Info dialog (zero clipboard error) with solid opaque footer and zero `L Prev / R Next` bleed-through.
+  - **Production install untouched:** Re-verified `/switch/duckstation/duckstation.nro` SHA-256 unchanged (`d27e61c8...`).
+  - **Pending manual handheld touch check:** `sys-autopilot` cannot inject capacitive touch; confirm single-tap activation on Quick Menu items and SteamGridDB tap/inertial drag-scroll in handheld mode (validated end-to-end via real Dear ImGui host test).
 - **Host Test Suites (PASS):**
   - `scripts/test-nx-dashboard.sh`: **PASS 183 checks** (includes updated `NXStartupScreen` prewarm/merge window checks, 13 `StickNav` checks, frame-gated tap advance Case 4, Settings tiles, `ModalGuard`, `ModalStack`, `BeginChild` lockout, `BeginPopupModal` D-pad regression, L/R TopNav, Contextual panel placement, `SwitchTouchGesture`, calm multidirectional `NXLavaBackground`)
   - `scripts/test-nx-artwork.sh`: **PASS** (includes new `NXArtwork::FitRect` portrait/square/hero aspect-preservation checks, Fill/Fit, pan/zoom clamp, key mask, JSON parsers, batch policy)

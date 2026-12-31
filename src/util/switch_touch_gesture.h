@@ -30,6 +30,7 @@ public:
     bool emit_mouse_down = false;
     bool emit_mouse_up = false;
     bool park_mouse = false;
+    bool tap_stepped = false;
     bool tap_just_completed = false;
     float mouse_x = 0.0f;
     float mouse_y = 0.0f;
@@ -63,6 +64,7 @@ public:
     m_down_time = 0.0;
     m_tap_x = m_tap_y = 0.0f;
     m_vel_wx = m_vel_wy = 0.0f;
+    m_momentum_parking = false;
   }
 
   State GetState() const { return m_state; }
@@ -80,14 +82,16 @@ public:
     const float wheel_unit_x = kBaseWheelUnit * sx;
     const float wheel_unit_y = kBaseWheelUnit * sy;
 
-    // Advance deferred 2-frame click sequence from a completed tap at most once per rendered frame:
+    // Advance deferred 4-phase click sequence from a completed tap at most once per rendered frame:
     //   phase 1 -> MouseDown at (tap_x, tap_y)
     //   phase 2 -> MouseUp   at (tap_x, tap_y)
-    //   phase 3 -> park pointer off-screen
+    //   phase 3 -> keep mouse at (tap_x, tap_y) across the MouseUp render frame
+    //   phase 4 -> park pointer off-screen
     if (m_tap_phase > 0)
     {
       if (allow_tap_advance)
       {
+        out.tap_stepped = true;
         if (m_tap_phase == 1)
         {
           out.set_mouse_pos = true;
@@ -103,6 +107,13 @@ public:
           out.mouse_x = m_tap_x;
           out.mouse_y = m_tap_y;
           m_tap_phase = 3;
+        }
+        else if (m_tap_phase == 3)
+        {
+          out.set_mouse_pos = true;
+          out.mouse_x = m_tap_x;
+          out.mouse_y = m_tap_y;
+          m_tap_phase = 4;
         }
         else
         {
@@ -125,6 +136,7 @@ public:
         m_start_y = m_last_y = y;
         m_down_time = now_sec;
         m_vel_wx = m_vel_wy = 0.0f;
+        m_momentum_parking = false;
         return out;
       }
 
@@ -205,6 +217,7 @@ public:
       {
         out.set_mouse_pos = true;
         out.emit_mouse_down = true;
+        out.tap_stepped = true;
         m_tap_phase = 2;
       }
       else
@@ -217,7 +230,18 @@ public:
     {
       // End drag with smooth momentum decay; NEVER emit a click!
       m_state = State::Idle;
-      out.park_mouse = true;
+      if (std::abs(m_vel_wx) <= 0.08f && std::abs(m_vel_wy) <= 0.08f)
+      {
+        m_vel_wx = m_vel_wy = 0.0f;
+        m_momentum_parking = false;
+        out.park_mouse = true;
+      }
+      else
+      {
+        m_momentum_parking = true;
+        out.drag_start_x = m_start_x;
+        out.drag_start_y = m_start_y;
+      }
       return out;
     }
     if (m_state == State::LongPressed)
@@ -230,6 +254,8 @@ public:
     // Idle momentum scroll decay
     if (std::abs(m_vel_wx) > 0.08f || std::abs(m_vel_wy) > 0.08f)
     {
+      out.drag_start_x = m_start_x;
+      out.drag_start_y = m_start_y;
       out.wheel_x = m_vel_wx * dt;
       out.wheel_y = m_vel_wy * dt;
       const float decay = std::exp(-kMomentumDecay * dt);
@@ -237,6 +263,16 @@ public:
       m_vel_wy *= decay;
       if (std::abs(m_vel_wx) <= 0.08f) m_vel_wx = 0.0f;
       if (std::abs(m_vel_wy) <= 0.08f) m_vel_wy = 0.0f;
+      if (m_vel_wx == 0.0f && m_vel_wy == 0.0f && m_momentum_parking)
+      {
+        m_momentum_parking = false;
+        out.park_mouse = true;
+      }
+    }
+    else if (m_momentum_parking)
+    {
+      m_momentum_parking = false;
+      out.park_mouse = true;
     }
     return out;
   }
@@ -254,4 +290,5 @@ private:
   float m_tap_y = 0.0f;
   float m_vel_wx = 0.0f;
   float m_vel_wy = 0.0f;
+  bool m_momentum_parking = false;
 };

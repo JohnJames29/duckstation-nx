@@ -2347,7 +2347,11 @@ void ImGuiFullscreen::PopulateFileSelectorItems()
     if (sep_pos != std::string::npos)
       parent_path = Path::Canonicalize(s_file_selector_current_directory.substr(0, sep_pos));
 
+#ifdef __SWITCH__
+    s_file_selector_items.emplace_back(ICON_FA_FOLDER_OPEN "  Up One Folder", std::move(parent_path), false);
+#else
     s_file_selector_items.emplace_back(ICON_FA_FOLDER_OPEN "  <Parent Directory>", std::move(parent_path), false);
+#endif
     std::sort(results.begin(), results.end(), [](const FILESYSTEM_FIND_DATA& lhs, const FILESYSTEM_FIND_DATA& rhs) {
       if ((lhs.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY) !=
           (rhs.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY))
@@ -2583,7 +2587,11 @@ void ImGuiFullscreen::DrawFileSelector()
     if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_NavGamepadMenu, false))
     {
       if (!s_file_selector_items.empty() && s_file_selector_items.front().display_name == ICON_FA_FOLDER_OPEN
+#ifdef __SWITCH__
+                                              "  Up One Folder")
+#else
                                               "  <Parent Directory>")
+#endif
       {
         SetFileSelectorDirectory(std::move(s_file_selector_items.front().full_path));
         QueueResetFocus();

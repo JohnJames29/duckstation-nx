@@ -846,6 +846,117 @@ void DrawTopNavBar()
               Ink(UIDisabledColor), dest_name);
 }
 
+struct OwnedPromptItem
+{
+  NXUIAssets::PromptIcon icon;
+  std::string label;
+};
+
+NXDashboardNavigation::PromptFadeState s_prompt_fade;
+std::vector<OwnedPromptItem> s_prev_prompts;
+std::vector<OwnedPromptItem> s_cur_prompts;
+
+uint64_t HashPromptItems(std::span<const NXUIAssets::PromptItem> items)
+{
+  uint64_t h = 14695981039346656037ULL;
+  for (const auto& it : items)
+  {
+    h ^= static_cast<uint64_t>(it.icon) + 1ULL;
+    h *= 1099511628211ULL;
+    if (it.label)
+    {
+      for (const unsigned char* p = reinterpret_cast<const unsigned char*>(it.label); *p; ++p)
+      {
+        h ^= *p;
+        h *= 1099511628211ULL;
+      }
+    }
+    h ^= 0xFFULL;
+    h *= 1099511628211ULL;
+  }
+  return h;
+}
+
+int DrawAnimatedPrompts(ImDrawList* dl, std::span<const NXUIAssets::PromptItem> items, float right_x, float center_y,
+                        bool interactive)
+{
+  const uint64_t key = HashPromptItems(items);
+  const bool capture_prev = s_prompt_fade.Update(key, ImGui::GetIO().DeltaTime, s_reduce_animations);
+  if (capture_prev)
+    s_prev_prompts = s_cur_prompts;
+  if (s_cur_prompts.size() != items.size() || !s_prompt_fade.initialized || s_prompt_fade.progress == 0.0f ||
+      s_reduce_animations)
+  {
+    s_cur_prompts.clear();
+    s_cur_prompts.reserve(items.size());
+    for (const auto& it : items)
+      s_cur_prompts.push_back({it.icon, it.label ? std::string(it.label) : std::string()});
+  }
+  else
+  {
+    for (size_t i = 0; i < items.size(); i++)
+    {
+      if (s_cur_prompts[i].icon != items[i].icon || s_cur_prompts[i].label != (items[i].label ? items[i].label : ""))
+      {
+        s_cur_prompts[i].icon = items[i].icon;
+        s_cur_prompts[i].label = items[i].label ? items[i].label : "";
+      }
+    }
+  }
+
+  const auto rs = s_prompt_fade.GetRenderState();
+  const ImU32 fg = Ink(ImGuiFullscreen::ModAlpha(UIBackgroundTextColor, rs.alpha));
+  const float cy = center_y + LayoutScale(rs.y_offset);
+  if (rs.show_prev && !s_prev_prompts.empty())
+  {
+    constexpr float kFontPx = 17.5f;
+    constexpr float kIconPx = 29.0f;
+    const float gap = LayoutScale(24.0f);
+    float total_w = 0.0f;
+    for (size_t i = 0; i < s_prev_prompts.size(); i++)
+    {
+      if (i > 0) total_w += gap;
+      total_w += NXUIAssets::MeasurePromptItem(s_prev_prompts[i].icon, s_prev_prompts[i].label.c_str(), kFontPx, kIconPx);
+    }
+    float x = right_x - total_w;
+    for (size_t i = 0; i < s_prev_prompts.size(); i++)
+    {
+      const float w = NXUIAssets::MeasurePromptItem(s_prev_prompts[i].icon, s_prev_prompts[i].label.c_str(), kFontPx, kIconPx);
+      NXUIAssets::DrawPromptItem(dl, s_prev_prompts[i].icon, s_prev_prompts[i].label.c_str(), ImVec2(x, cy),
+                                 kFontPx, kIconPx, false, fg, fg);
+      x += w + gap;
+    }
+    return -1;
+  }
+  if (items.empty())
+    return -1;
+  if (interactive && !rs.show_prev && rs.alpha > 0.5f)
+    return NXUIAssets::DrawPromptBar(items, right_x, cy, 17.5f, 29.0f, false, fg, fg);
+
+  const float gap = LayoutScale(24.0f);
+  float total_w = 0.0f;
+  for (size_t i = 0; i < items.size(); i++)
+  {
+    if (i > 0) total_w += gap;
+    total_w += NXUIAssets::MeasurePromptItem(items[i].icon, items[i].label, 17.5f, 29.0f);
+  }
+  float x = right_x - total_w;
+  for (size_t i = 0; i < items.size(); i++)
+  {
+    const float w = NXUIAssets::MeasurePromptItem(items[i].icon, items[i].label, 17.5f, 29.0f);
+    NXUIAssets::DrawPromptItem(dl, items[i].icon, items[i].label, ImVec2(x, cy), 17.5f, 29.0f, false, fg, fg);
+    x += w + gap;
+  }
+  return -1;
+}
+
+void DrawSwitchQuickFooterImpl(ImDrawList* dl, std::span<const NXUIAssets::PromptItem> items)
+{
+  const bool anniversary = s_theme == NXTheme::Anniversary;
+  const float right_x = LayoutScale(anniversary ? 1152.0f : 1248.0f);
+  DrawAnimatedPrompts(dl, items, right_x, LayoutScale(687.0f), false);
+}
+
 void RenderSwitchOverlayFooterImpl(const char* raw)
 {
   if (!raw || !*raw)
@@ -855,7 +966,7 @@ void RenderSwitchOverlayFooterImpl(const char* raw)
   const bool dark = s_theme == NXTheme::Dark;
   const bool anniversary = s_theme == NXTheme::Anniversary;
   const float bar_top = LayoutScale(655.0f);
-  dl->AddRectFilled(ImVec2(0.0f, bar_top), display, Ink(ImGuiFullscreen::ModAlpha(UIBackgroundColor, 0.96f)));
+  dl->AddRectFilled(ImVec2(0.0f, bar_top), display, Ink(ImGuiFullscreen::ModAlpha(UIBackgroundColor, 1.0f)));
   dl->AddLine(Point(28, 655), Point(1252, 655), Ink(ImGuiFullscreen::ModAlpha(UIBackgroundLineColor, 0.65f)),
               LayoutScale(1.0f));
   NXUIAssets::DrawRealisticControllersBar(dl, LayoutScale(32.0f), LayoutScale(687.0f),
@@ -901,40 +1012,34 @@ void RenderSwitchOverlayFooterImpl(const char* raw)
   }
   if (!icons.empty())
   {
-    const float gap = LayoutScale(24.0f);
-    float total_w = 0.0f;
+    std::vector<NXUIAssets::PromptItem> pitems;
+    pitems.reserve(icons.size());
     for (size_t i = 0; i < icons.size(); i++)
-    {
-      if (i > 0) total_w += gap;
-      total_w += NXUIAssets::MeasurePromptItem(icons[i], labels[i].c_str(), 17.5f, 29.0f);
-    }
+      pitems.push_back({icons[i], labels[i].c_str()});
     const float right_x = LayoutScale(anniversary ? 1152.0f : 1248.0f);
-    const float cy = LayoutScale(687.0f);
-    const ImU32 fg = Ink(UIBackgroundTextColor);
-    float x = right_x - total_w;
-    for (size_t i = 0; i < icons.size(); i++)
-    {
-      NXUIAssets::DrawPromptItem(dl, icons[i], labels[i].c_str(), ImVec2(x, cy), 17.5f, 29.0f, false, fg, fg);
-      x += NXUIAssets::MeasurePromptItem(icons[i], labels[i].c_str(), 17.5f, 29.0f) + gap;
-    }
+    DrawAnimatedPrompts(dl, pitems, right_x, LayoutScale(687.0f), false);
   }
 }
 
 void DrawDashboardFooter(bool home)
 {
-  if (s_modal_blocked)
-    return;
   auto* dl = ImGui::GetWindowDrawList();
   const bool dark = s_theme == NXTheme::Dark;
   const bool anniversary = s_theme == NXTheme::Anniversary;
+  // Always keep the 64px footer chrome & bottom-left controller bar rock-steady (zero 1-frame blink on modal edges).
   dl->AddLine(Point(28, 655), Point(1252, 655), Ink(ImGuiFullscreen::ModAlpha(UIBackgroundLineColor, 0.65f)),
               LayoutScale(1.0f));
-
-  // Enlarged bottom-left realistic Nintendo Switch hardware controllers + player numbers
   NXUIAssets::DrawRealisticControllersBar(dl, LayoutScale(32.0f), LayoutScale(687.0f),
                                           Ink(UIBackgroundTextColor), Ink(UIDisabledColor), dark);
   if (anniversary)
     Stripes(dl, 1174, 656, 64);
+
+  const bool overlay_owns_footer = ImGuiFullscreen::IsChoiceDialogOpen() || ImGuiFullscreen::IsFileSelectorOpen() ||
+                                   ImGuiFullscreen::IsInputDialogOpen() || ImGuiFullscreen::IsMessageBoxDialogOpen() ||
+                                   s_save_state_selector_open || IsNXArtworkOrForwarderModalOpen() ||
+                                   IsNXCheatManagerOpen();
+  if (overlay_owns_footer)
+    return;
 
   const bool library = s_dashboard_page == DashboardPage::Library || s_dashboard_page == DashboardPage::Recents;
   const bool achievements = s_dashboard_page == DashboardPage::Achievements;
@@ -978,9 +1083,7 @@ void DrawDashboardFooter(bool home)
   }
 
   const float right_x = LayoutScale(anniversary ? 1152.0f : 1248.0f);
-  const ImU32 prompt_fg = Ink(UIBackgroundTextColor);
-  const int clicked = NXUIAssets::DrawPromptBar(items, right_x, LayoutScale(687.0f), 17.5f, 29.0f,
-                                                false, prompt_fg, prompt_fg);
+  const int clicked = DrawAnimatedPrompts(dl, items, right_x, LayoutScale(687.0f), !s_modal_blocked);
   if (clicked >= 0 && !s_modal_blocked)
   {
     const char* lbl = items[clicked].label;
@@ -2185,6 +2288,11 @@ void DrawDashboardSettings(bool achievements)
 void RenderSwitchOverlayFooter(const char* raw)
 {
   RenderSwitchOverlayFooterImpl(raw);
+}
+
+static void DrawSwitchQuickFooter(ImDrawList* dl, std::span<const NXUIAssets::PromptItem> items)
+{
+  DrawSwitchQuickFooterImpl(dl, items);
 }
 
 static bool RestoreDashboardPage()

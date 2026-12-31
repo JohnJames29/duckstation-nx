@@ -71,6 +71,79 @@ struct ModalGuard
   }
 };
 
+// Smooth dip-and-rise transition for bottom-right controller prompts so swaps never flicker.
+struct PromptFadeState
+{
+  static constexpr float kDuration = 0.18f;
+  static constexpr float kMid = 0.42f;
+
+  struct RenderState
+  {
+    bool show_prev = false;
+    float alpha = 1.0f;
+    float y_offset = 0.0f;
+  };
+
+  bool initialized = false;
+  uint64_t prev_key = 0;
+  uint64_t cur_key = 0;
+  float progress = 1.0f;
+
+  static float SmoothStep(float t)
+  {
+    const float c = std::clamp(t, 0.0f, 1.0f);
+    return c * c * (3.0f - 2.0f * c);
+  }
+
+  // Returns true when the caller should snapshot the outgoing item list into its prev buffer.
+  bool Update(uint64_t next_key, float dt, bool reduce_animations)
+  {
+    bool capture_prev = false;
+    if (!initialized)
+    {
+      initialized = true;
+      prev_key = next_key;
+      cur_key = next_key;
+      progress = 1.0f;
+      return false;
+    }
+    if (next_key != cur_key)
+    {
+      if (reduce_animations)
+      {
+        prev_key = next_key;
+        cur_key = next_key;
+        progress = 1.0f;
+      }
+      else
+      {
+        capture_prev = (progress >= kMid);
+        prev_key = capture_prev ? cur_key : prev_key;
+        cur_key = next_key;
+        progress = capture_prev ? 0.0f : std::min(progress, kMid * 0.5f);
+      }
+    }
+    else if (progress < 1.0f)
+    {
+      progress = std::min(1.0f, progress + std::clamp(dt, 0.0f, 0.05f) / kDuration);
+    }
+    return capture_prev;
+  }
+
+  RenderState GetRenderState() const
+  {
+    if (progress >= 1.0f)
+      return {false, 1.0f, 0.0f};
+    if (progress < kMid)
+    {
+      const float u = SmoothStep(progress / kMid);
+      return {true, 1.0f - u, u * 3.0f};
+    }
+    const float u = SmoothStep((progress - kMid) / (1.0f - kMid));
+    return {false, u, (1.0f - u) * 3.0f};
+  }
+};
+
 // Main top navigation bar switches exclusively on L/R (or direct touch), never D-pad.
 inline int StepTopTabLR(int current_tab, int count, bool l_pressed, bool r_pressed, bool blocked)
 {

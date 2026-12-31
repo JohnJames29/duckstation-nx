@@ -35,6 +35,10 @@ bool DrawModalBtn(ImDrawList* dl, const char* label, const ImVec2& sz, bool focu
   else if (primary)
     ImGui::PushStyleColor(ImGuiCol_Button, ImGuiFullscreen::ModAlpha(UISecondaryStrongColor, 0.72f));
   const bool clicked = ImGui::Button(label, sz);
+#ifdef __SWITCH__
+  if (clicked)
+    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+#endif
   if (focused || primary)
     ImGui::PopStyleColor();
   if (focused || ImGui::IsItemHovered())
@@ -223,16 +227,30 @@ void UpdateAdjustPreviewTexture()
   s_adjust_img.preview_dirty = false;
 }
 
+struct DiscBrowserEntry
+{
+  std::string name;
+  std::string full_path;
+  bool is_dir = false;
+  bool is_parent = false;
+};
+
 struct ArtworkModalState
 {
   bool open = false;
   int open_frame = 0;
   int focus_idx = 0; // 0..6 left action buttons
-  int right_idx = -1; // >=0 when navigating right SteamGridDB pane
+  int right_idx = -1; // >=0 when navigating right pane
   int last_game_idx = 0;
   u32 active_game_id = 0;
   bool heroes_mode = false;
+  bool disc_browser_mode = false;
+  int disc_source_tab = 0; // 0=Discs, 1=Covers, 2=SD Card
   bool scroll_dirty = false;
+  float results_scroll = 0.0f;
+  std::string disc_dir;
+  std::string current_disc_art;
+  std::vector<DiscBrowserEntry> disc_entries;
   std::string path;
   std::string serial;
   std::string raw_title;
@@ -247,6 +265,106 @@ struct ArtworkModalState
   std::vector<u32> thumb_fallback_tried;
 };
 ArtworkModalState s_art_modal;
+
+bool IsSupportedImageFile(std::string_view name)
+{
+  std::string ext = std::string(Path::GetExtension(name));
+  for (char& c : ext)
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp";
+}
+
+std::string FindExistingDiscArtPath(const std::string& raw_title)
+{
+  std::string safe = raw_title;
+  for (char& c : safe)
+  {
+    if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+      c = '_';
+  }
+  const std::string discs_dir = Path::Combine(EmuFolders::Covers, "discs");
+  static constexpr const char* kExts[] = {".png", ".jpg", ".jpeg", ".webp"};
+  for (const char* ext : kExts)
+  {
+    const std::string candidate = Path::Combine(discs_dir, safe + ext);
+    if (FileSystem::FileExists(candidate.c_str()))
+      return candidate;
+  }
+  return {};
+}
+
+void LoadDiscBrowserDir(const std::string& raw_dir)
+{
+  std::string dir = raw_dir;
+  while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\') && !(dir.size() == 7 && dir == "sdmc:/"))
+    dir.pop_back();
+  if (dir.empty())
+    dir = "sdmc:/";
+  s_art_modal.disc_dir = dir;
+  s_art_modal.disc_entries.clear();
+  s_art_modal.right_idx = 0;
+  s_art_modal.scroll_dirty = true;
+  s_art_modal.results_scroll = 0.0f;
+
+  // Add "Up Folder" tile when not at filesystem root
+  if (dir != "sdmc:/" && dir != "sdmc:" && dir != "/")
+  {
+    std::string parent;
+    const size_t slash = dir.find_last_of("/\\");
+    if (slash != std::string::npos)
+    {
+      parent = dir.substr(0, slash);
+      if (parent == "sdmc:")
+        parent = "sdmc:/";
+    }
+    if (!parent.empty())
+      s_art_modal.disc_entries.push_back({"Up Folder", std::move(parent), true, true});
+  }
+
+  FileSystem::FindResultsArray results;
+  FileSystem::FindFiles(dir.c_str(), "*",
+                        FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_RELATIVE_PATHS,
+                        &results);
+  std::sort(results.begin(), results.end(), [](const FILESYSTEM_FIND_DATA& a, const FILESYSTEM_FIND_DATA& b) {
+    const bool da = (a.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY) != 0;
+    const bool db = (b.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (da != db) return da;
+    return StringUtil::Strcasecmp(a.FileName.c_str(), b.FileName.c_str()) < 0;
+  });
+  for (const auto& fd : results)
+  {
+    if (fd.FileName.empty() || fd.FileName.front() == '.')
+      continue;
+    const bool is_dir = (fd.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (!is_dir && !IsSupportedImageFile(fd.FileName))
+      continue;
+    const std::string full = (dir.back() == '/') ? (dir + fd.FileName) : (dir + "/" + fd.FileName);
+    s_art_modal.disc_entries.push_back({fd.FileName, full, is_dir, false});
+  }
+}
+
+void OpenDiscArtBrowser(int source_tab = -1)
+{
+  s_art_modal.disc_browser_mode = true;
+  if (source_tab >= 0)
+    s_art_modal.disc_source_tab = source_tab;
+  std::string target_dir;
+  if (s_art_modal.disc_source_tab == 0)
+  {
+    target_dir = Path::Combine(EmuFolders::Covers, "discs");
+    FileSystem::EnsureDirectoryExists(target_dir.c_str(), false);
+  }
+  else if (s_art_modal.disc_source_tab == 1)
+  {
+    target_dir = EmuFolders::Covers;
+  }
+  else
+  {
+    target_dir = "sdmc:/";
+  }
+  LoadDiscBrowserDir(target_dir);
+  s_art_modal.sgdb_status = "Choose a PNG, JPG, or WebP for the circular PS1 disc";
+}
 
 bool HasThumbId(const std::vector<u32>& list, u32 id)
 {
@@ -281,6 +399,7 @@ void OpenNXArtworkModal(const GameList::Entry& e)
   s_art_modal.raw_title = e.title;
   s_art_modal.clean_title = e.title;
   s_art_modal.current_cover = GameList::GetCoverImagePathForEntry(&e);
+  s_art_modal.current_disc_art = FindExistingDiscArtPath(e.title);
   s_art_modal.sgdb_status = NXArtwork::HasApiKey()
                               ? fmt::format("SteamGridDB ready (key {})", NXArtwork::MaskApiKey(NXArtwork::LoadApiKey()))
                               : "SteamGridDB API key not set";
@@ -788,19 +907,36 @@ void DrawNXArtworkModals()
     return;
   }
 
-  // 2) Artwork Manager Modal (aspect-preserving thumbnails + full 2D grid nav)
+  // 2) Artwork Manager Modal (aspect-preserving thumbnails + integrated Disc Art picker + full 2D grid nav)
   if (s_art_modal.open)
   {
     const bool can_pad = !child_open && ImGui::GetFrameCount() > s_art_modal.open_frame;
-    const bool in_items = !s_art_modal.items.empty();
-    const bool in_games = s_art_modal.games.size() > 0 && !in_items;
-    const int n_right = in_items ? static_cast<int>(s_art_modal.items.size())
+    const bool in_disc_browser = s_art_modal.disc_browser_mode;
+    const bool in_items = !in_disc_browser && !s_art_modal.items.empty();
+    const bool in_games = !in_disc_browser && s_art_modal.games.size() > 0 && !in_items;
+    const int n_right = in_disc_browser ? static_cast<int>(s_art_modal.disc_entries.size())
+                      : in_items ? static_cast<int>(s_art_modal.items.size())
                                  : static_cast<int>(s_art_modal.games.size());
-    const int grid_cols = in_items ? (s_art_modal.heroes_mode ? 2 : 3) : 1;
+    const int grid_cols = in_disc_browser ? 3 : in_items ? (s_art_modal.heroes_mode ? 2 : 3) : 1;
 
     if (can_pad && WantsToCloseMenu())
     {
-      if (in_items)
+      if (in_disc_browser)
+      {
+        if (!s_art_modal.disc_entries.empty() && s_art_modal.disc_entries[0].is_parent && s_art_modal.right_idx >= 0)
+        {
+          LoadDiscBrowserDir(s_art_modal.disc_entries[0].full_path);
+        }
+        else
+        {
+          s_art_modal.disc_browser_mode = false;
+          s_art_modal.right_idx = -1;
+          s_art_modal.sgdb_status = NXArtwork::HasApiKey()
+            ? fmt::format("SteamGridDB ready (key {})", NXArtwork::MaskApiKey(NXArtwork::LoadApiKey()))
+            : "SteamGridDB API key not set";
+        }
+      }
+      else if (in_items)
       {
         s_art_modal.items.clear();
         s_art_modal.right_idx = s_art_modal.games.empty()
@@ -828,8 +964,14 @@ void DrawNXArtworkModals()
     const bool pad_l = can_pad && ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false);
     const bool pad_r = can_pad && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false);
 
-    if (pad_search)
+    if (pad_search && !in_disc_browser)
       OpenCustomSGDBSearchKeyboard();
+    else if ((pad_l || pad_r) && in_disc_browser)
+    {
+      const int next_tab = (s_art_modal.disc_source_tab + (pad_r ? 1 : 2)) % 3;
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+      OpenDiscArtBrowser(next_tab);
+    }
     else if ((pad_l || pad_r) && (in_items || in_games))
     {
       const bool next_heroes = pad_r ? true : false;
@@ -887,7 +1029,7 @@ void DrawNXArtworkModals()
         s_art_modal.right_idx = in_games ? std::clamp(s_art_modal.last_game_idx, 0, n_right - 1) : 0;
         s_art_modal.scroll_dirty = true;
       }
-      else if (in_items && (s_art_modal.right_idx % grid_cols) + 1 < grid_cols && s_art_modal.right_idx + 1 < n_right)
+      else if ((in_items || in_disc_browser) && (s_art_modal.right_idx % grid_cols) + 1 < grid_cols && s_art_modal.right_idx + 1 < n_right)
       {
         SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
         s_art_modal.right_idx++;
@@ -897,7 +1039,7 @@ void DrawNXArtworkModals()
     else if (pad_left && s_art_modal.right_idx >= 0)
     {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-      if (in_items && (s_art_modal.right_idx % grid_cols) > 0)
+      if ((in_items || in_disc_browser) && (s_art_modal.right_idx % grid_cols) > 0)
       {
         s_art_modal.right_idx--;
         s_art_modal.scroll_dirty = true;
@@ -942,9 +1084,25 @@ void DrawNXArtworkModals()
       const ImVec2 lp = ImGui::GetCursorScreenPos();
       const float cov_sz = LayoutScale(214.0f);
       dl->AddRectFilled(lp, ImVec2(lp.x + cov_sz, lp.y + cov_sz), IM_COL32(14, 19, 30, 255), LayoutScale(10.0f));
-      if (GPUTexture* cur_tex = !s_art_modal.current_cover.empty()
-                                  ? GetCachedTextureAsync(s_art_modal.current_cover.c_str())
-                                  : nullptr)
+      if (in_disc_browser)
+      {
+        const std::string& disc_prev_path = !s_art_modal.current_disc_art.empty()
+                                              ? s_art_modal.current_disc_art
+                                              : s_art_modal.current_cover;
+        GPUTexture* disc_tex = !disc_prev_path.empty() ? GetCachedTextureAsync(disc_prev_path.c_str()) : nullptr;
+        NXUIAssets::DrawTexturedDisc(dl, disc_tex,
+                                     ImVec2(lp.x + cov_sz * 0.5f, lp.y + cov_sz * 0.48f),
+                                     LayoutScale(76.0f), 0.0f, IM_COL32_WHITE, false,
+                                     s_theme == NXTheme::Dark, ImGui::GetColorU32(UITextHighlightColor), false);
+        const char* dlbl = !s_art_modal.current_disc_art.empty() ? "Current Disc Art" : "Cover Fallback";
+        const ImVec2 dls = g_medium_font->CalcTextSizeA(LayoutScale(12.5f), FLT_MAX, 0.0f, dlbl);
+        dl->AddText(g_medium_font, LayoutScale(12.5f),
+                    ImVec2(lp.x + (cov_sz - dls.x) * 0.5f, lp.y + cov_sz - LayoutScale(22.0f)),
+                    ImGui::GetColorU32(UIDisabledColor), dlbl);
+      }
+      else if (GPUTexture* cur_tex = !s_art_modal.current_cover.empty()
+                                       ? GetCachedTextureAsync(s_art_modal.current_cover.c_str())
+                                       : nullptr)
       {
         const auto fr = NXArtwork::FitRect(lp.x + LayoutScale(6.0f), lp.y + LayoutScale(6.0f),
                                            cov_sz - LayoutScale(12.0f), cov_sz - LayoutScale(12.0f),
@@ -967,15 +1125,15 @@ void DrawNXArtworkModals()
       ImGui::BeginGroup();
       const ImVec2 absz(cov_sz, LayoutScale(34.0f));
       const bool left_active = (s_art_modal.right_idx < 0);
-      auto abtn = [&](int idx, const char* label) -> bool {
+      auto abtn = [&](int idx, const char* label, bool primary_state = false) -> bool {
         const bool f = left_active && s_art_modal.focus_idx == idx;
-        const bool hit = DrawModalBtn(dl, label, absz, f, f && pad_ok);
+        const bool hit = DrawModalBtn(dl, label, absz, f, f && pad_ok, primary_state);
         if (hit) { s_art_modal.right_idx = -1; s_art_modal.focus_idx = idx; }
         return hit;
       };
       if (abtn(0, ICON_FA_UPLOAD "  Import Local..."))
       {
-        ImGuiFullscreen::FileSelectorFilters filters = {".png", ".jpg", ".jpeg", ".webp"};
+        ImGuiFullscreen::FileSelectorFilters filters = {"*.png", "*.jpg", "*.jpeg", "*.webp"};
         OpenFileSelector(ICON_FA_IMAGE "  Choose Image", false, [](const std::string& p) {
           CloseFileSelector();
           if (p.empty()) return;
@@ -985,17 +1143,9 @@ void DrawNXArtworkModals()
           });
         }, filters);
       }
-      if (abtn(1, ICON_FA_COMPACT_DISC "  Import Disc Art..."))
+      if (abtn(1, ICON_FA_COMPACT_DISC "  Disc Art", in_disc_browser))
       {
-        ImGuiFullscreen::FileSelectorFilters filters = {".png", ".jpg", ".jpeg", ".webp"};
-        OpenFileSelector(ICON_FA_COMPACT_DISC "  Choose Disc Art", false, [](const std::string& p) {
-          CloseFileSelector();
-          if (p.empty()) return;
-          const std::string dest = MakeDiscArtSavePath(s_art_modal.raw_title);
-          OpenNXAdjustImageModal(p, false, s_art_modal.clean_title, dest, [](const std::string&) {
-            ResetDashboardMedia();
-          }, true);
-        }, filters);
+        OpenDiscArtBrowser(s_art_modal.disc_source_tab);
       }
       if (abtn(2, ICON_FA_SLIDERS_H "  Adjust Current"))
       {
@@ -1013,6 +1163,7 @@ void DrawNXArtworkModals()
       }
       if (abtn(3, ICON_FA_SEARCH "  SteamGridDB..."))
       {
+        s_art_modal.disc_browser_mode = false;
         if (!NXArtwork::HasApiKey()) OpenNXSteamGridDBKeyDialog(true);
         else StartArtworkSGDBSearch(s_art_modal.clean_title);
       }
@@ -1045,11 +1196,32 @@ void DrawNXArtworkModals()
       }
       ImGui::EndGroup();
 
-      // Right column header: Covers / Heroes tab toggle + Back / Custom Search
+      // Right column header: Disc Art location chips OR SteamGridDB Covers / Heroes toggles
       const float rx = lp.x + cov_sz + LayoutScale(24.0f);
       const float rw_total = sz.x - cov_sz - LayoutScale(68.0f);
       ImGui::SetCursorScreenPos(ImVec2(rx, lp.y));
-      if (in_items || in_games)
+      if (in_disc_browser)
+      {
+        if (DrawModalBtn(dl, ICON_FA_COMPACT_DISC "  Discs", ImVec2(LayoutScale(106.0f), LayoutScale(32.0f)), false, false,
+                         s_art_modal.disc_source_tab == 0))
+          OpenDiscArtBrowser(0);
+        ImGui::SameLine(0, LayoutScale(8.0f));
+        if (DrawModalBtn(dl, ICON_FA_IMAGE "  Covers", ImVec2(LayoutScale(112.0f), LayoutScale(32.0f)), false, false,
+                         s_art_modal.disc_source_tab == 1))
+          OpenDiscArtBrowser(1);
+        ImGui::SameLine(0, LayoutScale(8.0f));
+        if (DrawModalBtn(dl, ICON_FA_FOLDER_OPEN "  SD Card", ImVec2(LayoutScale(118.0f), LayoutScale(32.0f)), false, false,
+                         s_art_modal.disc_source_tab == 2))
+          OpenDiscArtBrowser(2);
+        ImGui::SameLine(0, LayoutScale(14.0f));
+        const std::string crumb = s_art_modal.disc_dir.size() > 36
+          ? ("..." + s_art_modal.disc_dir.substr(s_art_modal.disc_dir.size() - 33))
+          : s_art_modal.disc_dir;
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(7.0f));
+        ImGui::TextColored(UIDisabledColor, "%s", crumb.c_str());
+        ImGui::SetCursorScreenPos(ImVec2(rx, lp.y + LayoutScale(42.0f)));
+      }
+      else if (in_items || in_games)
       {
         if (in_items)
         {
@@ -1080,14 +1252,147 @@ void DrawNXArtworkModals()
         ImGui::SetCursorScreenPos(ImVec2(rx, lp.y + LayoutScale(42.0f)));
       }
 
-      const float child_h = sz.y - LayoutScale(in_items || in_games ? 186.0f : 144.0f);
+      const float child_h = sz.y - LayoutScale(in_disc_browser || in_items || in_games ? 186.0f : 144.0f);
       ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
       ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, LayoutScale(6.0f));
       if (ImGui::BeginChild("nx-sgdb-results", ImVec2(rw_total, child_h),
                             false, ImGuiWindowFlags_NoNav | (child_open ? (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0)))
       {
         ImDrawList* rdl = ImGui::GetWindowDrawList();
-        if (s_art_modal.games.empty() && s_art_modal.items.empty())
+        if (SwitchInputSource::IsTouchDragging() || std::abs(ImGui::GetIO().MouseWheel) > 0.001f)
+        {
+          s_art_modal.scroll_dirty = false;
+          s_art_modal.results_scroll = ImGui::GetScrollY();
+        }
+        if (in_disc_browser)
+        {
+          if (s_art_modal.disc_entries.empty())
+          {
+            ImGui::PushFont(g_large_font);
+            ImGui::TextColored(UIPrimaryTextColor, "No Disc Images Here");
+            ImGui::PopFont();
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s",
+                               "Place PNG, JPG, or WebP disc artwork inside covers/discs,\n"
+                               "or press L / R to browse your Covers folder or SD Card.");
+          }
+          else
+          {
+            const float gap = LayoutScale(12.0f);
+            const float avail_w = ImGui::GetWindowWidth() - LayoutScale(12.0f);
+            const float card_w = std::floor((avail_w - gap * (grid_cols - 1)) / static_cast<float>(grid_cols));
+            const float card_h = LayoutScale(164.0f);
+            const float row_stride = card_h + gap;
+            if (s_art_modal.scroll_dirty && s_art_modal.right_idx >= 0)
+            {
+              const int row = s_art_modal.right_idx / grid_cols;
+              const float top = row * row_stride;
+              const float bot = top + card_h;
+              const float wh = ImGui::GetWindowHeight();
+              const float max_s = ImGui::GetScrollMaxY();
+              float target_s = std::clamp(s_art_modal.results_scroll, 0.0f, max_s);
+              if (top < target_s) target_s = std::max(0.0f, top - LayoutScale(4.0f));
+              else if (bot > target_s + wh) target_s = std::min(max_s, bot - wh + LayoutScale(4.0f));
+              if (s_reduce_animations || std::abs(target_s - s_art_modal.results_scroll) < 1.0f)
+              {
+                s_art_modal.results_scroll = target_s;
+                s_art_modal.scroll_dirty = false;
+              }
+              else
+              {
+                s_art_modal.results_scroll += (target_s - s_art_modal.results_scroll) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
+              }
+              ImGui::SetScrollY(std::clamp(s_art_modal.results_scroll, 0.0f, max_s));
+            }
+            else
+            {
+              s_art_modal.results_scroll = ImGui::GetScrollY();
+            }
+
+            std::string next_dir;
+            std::string pick_image;
+            for (int idx = 0; idx < static_cast<int>(s_art_modal.disc_entries.size()); idx++)
+            {
+              const auto& entry = s_art_modal.disc_entries[idx];
+              const int col = idx % grid_cols;
+              if (col > 0) ImGui::SameLine(0, gap);
+              ImGui::PushID(idx + 5000);
+              const ImVec2 ip = ImGui::GetCursorScreenPos();
+              const ImVec2 isz(card_w, card_h);
+              const bool f = (s_art_modal.right_idx == idx);
+              const bool clicked = ImGui::InvisibleButton("##disc_item", isz);
+              const bool hovered = !IsGamepadInputSource() && !SwitchInputSource::IsTouchDragging() && ImGui::IsItemHovered();
+              const bool hit = clicked || (f && pad_ok);
+
+              rdl->AddRectFilled(ip, ip + isz, IM_COL32(16, 22, 36, 255), LayoutScale(12.0f));
+              if (entry.is_dir)
+              {
+                const char* ic = entry.is_parent ? ICON_FA_UNDO : ICON_FA_FOLDER;
+                const ImVec2 ic_sz = g_large_font->CalcTextSizeA(LayoutScale(38.0f), FLT_MAX, 0.0f, ic);
+                rdl->AddText(g_large_font, LayoutScale(38.0f),
+                             ImVec2(ip.x + (isz.x - ic_sz.x) * 0.5f, ip.y + LayoutScale(40.0f)),
+                             ImGui::GetColorU32(entry.is_parent ? UIDisabledColor : UISecondaryStrongColor), ic);
+              }
+              else
+              {
+                GPUTexture* t = GetCachedTextureAsync(entry.full_path.c_str());
+                NXUIAssets::DrawTexturedDisc(rdl, t,
+                                             ImVec2(ip.x + isz.x * 0.5f, ip.y + LayoutScale(64.0f)),
+                                             LayoutScale(48.0f), 0.0f, IM_COL32_WHITE, f || hovered,
+                                             s_theme == NXTheme::Dark, ImGui::GetColorU32(UITextHighlightColor), false);
+              }
+
+              std::string lbl = entry.name;
+              const float label_px = LayoutScale(13.5f);
+              const float max_lw = isz.x - LayoutScale(20.0f);
+              if (g_medium_font->CalcTextSizeA(label_px, FLT_MAX, 0.0f, lbl.c_str()).x > max_lw && lbl.size() > 12)
+              {
+                while (lbl.size() > 6 &&
+                       g_medium_font->CalcTextSizeA(label_px, FLT_MAX, 0.0f, (lbl + "...").c_str()).x > max_lw)
+                  lbl.pop_back();
+                lbl += "...";
+              }
+              const ImVec2 ls = g_medium_font->CalcTextSizeA(label_px, FLT_MAX, 0.0f, lbl.c_str());
+              rdl->AddText(g_medium_font, label_px,
+                           ImVec2(ip.x + (isz.x - ls.x) * 0.5f, ip.y + isz.y - LayoutScale(32.0f)),
+                           ImGui::GetColorU32(UIPrimaryTextColor), lbl.c_str());
+
+              if (f || hovered)
+              {
+                rdl->AddRect(ip - ImVec2(1.5f, 1.5f), ip + isz + ImVec2(1.5f, 1.5f),
+                             ImGui::GetColorU32(ImGuiFullscreen::ModAlpha(UITextHighlightColor, 0.30f)),
+                             LayoutScale(13.5f), 0, LayoutScale(3.0f));
+                rdl->AddRect(ip, ip + isz, ImGui::GetColorU32(UITextHighlightColor), LayoutScale(12.0f), 0, LayoutScale(2.4f));
+              }
+              else
+              {
+                rdl->AddRect(ip, ip + isz, ImGui::GetColorU32(UIPrimaryLineColor), LayoutScale(12.0f), 0, LayoutScale(1.0f));
+              }
+
+              if (hit)
+              {
+                s_art_modal.right_idx = idx;
+                SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+                if (entry.is_dir)
+                  next_dir = entry.full_path;
+                else
+                  pick_image = entry.full_path;
+              }
+              ImGui::PopID();
+            }
+            if (!next_dir.empty())
+              LoadDiscBrowserDir(next_dir);
+            else if (!pick_image.empty())
+            {
+              const std::string dest = MakeDiscArtSavePath(s_art_modal.raw_title);
+              OpenNXAdjustImageModal(pick_image, false, s_art_modal.clean_title, dest, [](const std::string& saved) {
+                s_art_modal.current_disc_art = saved;
+                ResetDashboardMedia();
+              }, true);
+            }
+          }
+        }
+        else if (s_art_modal.games.empty() && s_art_modal.items.empty())
         {
           ImGui::PushFont(g_large_font);
           ImGui::TextColored(UIPrimaryTextColor, "Local Artwork & SteamGridDB");
@@ -1113,11 +1418,25 @@ void DrawNXArtworkModals()
             const int row = s_art_modal.right_idx / grid_cols;
             const float top = row * row_stride;
             const float bot = top + card_h;
-            const float sy = ImGui::GetScrollY();
             const float wh = ImGui::GetWindowHeight();
-            if (top < sy) ImGui::SetScrollY(std::max(0.0f, top - LayoutScale(4.0f)));
-            else if (bot > sy + wh) ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), bot - wh + LayoutScale(4.0f)));
-            s_art_modal.scroll_dirty = false;
+            const float max_s = ImGui::GetScrollMaxY();
+            float target_s = std::clamp(s_art_modal.results_scroll, 0.0f, max_s);
+            if (top < target_s) target_s = std::max(0.0f, top - LayoutScale(4.0f));
+            else if (bot > target_s + wh) target_s = std::min(max_s, bot - wh + LayoutScale(4.0f));
+            if (s_reduce_animations || std::abs(target_s - s_art_modal.results_scroll) < 1.0f)
+            {
+              s_art_modal.results_scroll = target_s;
+              s_art_modal.scroll_dirty = false;
+            }
+            else
+            {
+              s_art_modal.results_scroll += (target_s - s_art_modal.results_scroll) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
+            }
+            ImGui::SetScrollY(std::clamp(s_art_modal.results_scroll, 0.0f, max_s));
+          }
+          else
+          {
+            s_art_modal.results_scroll = ImGui::GetScrollY();
           }
 
           for (int idx = 0; idx < static_cast<int>(s_art_modal.items.size()); idx++)
@@ -1130,7 +1449,7 @@ void DrawNXArtworkModals()
             const ImVec2 isz(card_w, card_h);
             const bool f = (s_art_modal.right_idx == idx);
             const bool clicked = ImGui::InvisibleButton("##art", isz);
-            const bool hovered = !IsGamepadInputSource() && ImGui::IsItemHovered();
+            const bool hovered = !IsGamepadInputSource() && !SwitchInputSource::IsTouchDragging() && ImGui::IsItemHovered();
             const bool hit = clicked || (f && pad_ok);
 
             rdl->AddRectFilled(ip, ip + isz, IM_COL32(16, 22, 36, 255), LayoutScale(10.0f));
@@ -1206,11 +1525,25 @@ void DrawNXArtworkModals()
           {
             const float top = s_art_modal.right_idx * row_stride;
             const float bot = top + row_h;
-            const float sy = ImGui::GetScrollY();
             const float wh = ImGui::GetWindowHeight();
-            if (top < sy) ImGui::SetScrollY(std::max(0.0f, top - LayoutScale(4.0f)));
-            else if (bot > sy + wh) ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), bot - wh + LayoutScale(4.0f)));
-            s_art_modal.scroll_dirty = false;
+            const float max_s = ImGui::GetScrollMaxY();
+            float target_s = std::clamp(s_art_modal.results_scroll, 0.0f, max_s);
+            if (top < target_s) target_s = std::max(0.0f, top - LayoutScale(4.0f));
+            else if (bot > target_s + wh) target_s = std::min(max_s, bot - wh + LayoutScale(4.0f));
+            if (s_reduce_animations || std::abs(target_s - s_art_modal.results_scroll) < 1.0f)
+            {
+              s_art_modal.results_scroll = target_s;
+              s_art_modal.scroll_dirty = false;
+            }
+            else
+            {
+              s_art_modal.results_scroll += (target_s - s_art_modal.results_scroll) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
+            }
+            ImGui::SetScrollY(std::clamp(s_art_modal.results_scroll, 0.0f, max_s));
+          }
+          else
+          {
+            s_art_modal.results_scroll = ImGui::GetScrollY();
           }
           for (int idx = 0; idx < static_cast<int>(s_art_modal.games.size()); idx++)
           {
@@ -1218,7 +1551,7 @@ void DrawNXArtworkModals()
             ImGui::PushID(static_cast<int>(g.id));
             const float rw = ImGui::GetWindowWidth() - LayoutScale(12.0f);
             const bool f = (s_art_modal.right_idx == idx);
-            if (DrawModalBtn(dl, fmt::format("{}##g", g.name).c_str(), ImVec2(rw, row_h), f, f && pad_ok))
+            if (DrawModalBtn(rdl, fmt::format("{}##g", g.name).c_str(), ImVec2(rw, row_h), f, f && pad_ok))
             {
               s_art_modal.last_game_idx = idx;
               FetchArtworkSGDBMedia(g.id, s_art_modal.heroes_mode);
@@ -1234,14 +1567,27 @@ void DrawNXArtworkModals()
       // Unified Kenney bottom prompt bar inside Manage Artwork modal
       const float fy = pos.y + sz.y - LayoutScale(24.0f);
       const ImU32 pfg = ImGui::GetColorU32(UIPrimaryTextColor);
-      std::array<NXUIAssets::PromptItem, 5> art_prompts = {{
-        {NXUIAssets::PromptIcon::L, "Covers"},
-        {NXUIAssets::PromptIcon::R, "Heroes"},
-        {NXUIAssets::PromptIcon::Y, "Search"},
-        {NXUIAssets::PromptIcon::B, in_items ? "Matches" : "Close"},
-        {NXUIAssets::PromptIcon::A, "Select"},
-      }};
-      NXUIAssets::DrawPromptBar(art_prompts, pos.x + sz.x - LayoutScale(24.0f), fy, 15.0f, 23.0f, false, pfg, pfg);
+      if (in_disc_browser)
+      {
+        std::array<NXUIAssets::PromptItem, 4> art_prompts = {{
+          {NXUIAssets::PromptIcon::L, "Prev Folder"},
+          {NXUIAssets::PromptIcon::R, "Next Folder"},
+          {NXUIAssets::PromptIcon::B, "Back"},
+          {NXUIAssets::PromptIcon::A, "Select"},
+        }};
+        NXUIAssets::DrawPromptBar(art_prompts, pos.x + sz.x - LayoutScale(24.0f), fy, 15.0f, 23.0f, false, pfg, pfg);
+      }
+      else
+      {
+        std::array<NXUIAssets::PromptItem, 5> art_prompts = {{
+          {NXUIAssets::PromptIcon::L, "Covers"},
+          {NXUIAssets::PromptIcon::R, "Heroes"},
+          {NXUIAssets::PromptIcon::Y, "Search"},
+          {NXUIAssets::PromptIcon::B, in_items ? "Matches" : "Close"},
+          {NXUIAssets::PromptIcon::A, "Select"},
+        }};
+        NXUIAssets::DrawPromptBar(art_prompts, pos.x + sz.x - LayoutScale(24.0f), fy, 15.0f, 23.0f, false, pfg, pfg);
+      }
     }
     ImGui::End();
     ImGui::PopStyleColor(3);
@@ -1352,7 +1698,7 @@ void DrawNXArtworkModals()
       ImGui::Spacing();
       if (fbtn(2, ICON_FA_UPLOAD "  Import & Crop Local Icon..."))
       {
-        ImGuiFullscreen::FileSelectorFilters filters = {".png", ".jpg", ".jpeg", ".webp"};
+        ImGuiFullscreen::FileSelectorFilters filters = {"*.png", "*.jpg", "*.jpeg", "*.webp"};
         OpenFileSelector(ICON_FA_IMAGE "  Choose Forwarder Icon", false, [](const std::string& p) {
           CloseFileSelector();
           if (p.empty()) return;

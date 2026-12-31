@@ -376,7 +376,7 @@ void SwitchInputSource::UpdateTouch()
     s_touch_tap_y.store(out.mouse_y, std::memory_order_relaxed);
     s_touch_tap_pending.store(true, std::memory_order_release);
   }
-  if (out.emit_mouse_down || out.emit_mouse_up || (out.park_mouse && !out.is_dragging && !out.long_press_triggered))
+  if (out.tap_stepped)
     m_last_tap_imgui_frame = cur_frame;
 
   if (out.set_mouse_pos)
@@ -403,9 +403,10 @@ void SwitchInputSource::UpdateTouch()
     s_touch_drag_pending.store(true, std::memory_order_release);
   }
 
+  const bool has_drag_origin = out.is_dragging || (out.drag_start_x != 0.0f || out.drag_start_y != 0.0f);
   if (std::abs(out.wheel_y) > 0.001f)
   {
-    if (out.is_dragging)
+    if (has_drag_origin)
       ImGuiManager::UpdateMousePosition(out.drag_start_x, out.drag_start_y);
     InputBindingKey wy{};
     wy.source_type = InputSourceType::Pointer;
@@ -415,7 +416,7 @@ void SwitchInputSource::UpdateTouch()
   }
   if (std::abs(out.wheel_x) > 0.001f && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
   {
-    if (out.is_dragging)
+    if (has_drag_origin)
       ImGuiManager::UpdateMousePosition(out.drag_start_x, out.drag_start_y);
     InputBindingKey wx{};
     wx.source_type = InputSourceType::Pointer;

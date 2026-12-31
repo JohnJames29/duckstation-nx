@@ -261,7 +261,7 @@ void OpenNXCheatRowActions(u32 index)
 
 void OpenNXCheatImport()
 {
-  ImGuiFullscreen::FileSelectorFilters filters = {".cht", ".txt"};
+  ImGuiFullscreen::FileSelectorFilters filters = {"*.cht", "*.txt"};
   OpenFileSelector(ICON_FA_UPLOAD "  Import Cheat File", false, [](const std::string& path) {
     CloseFileSelector();
     if (path.empty())
