@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/nx_controller_indicators.h"
 #include "core/nx_dashboard_navigation.h"
 #include "core/nx_lava_background.h"
 #include "core/nx_startup_screen.h"
@@ -210,6 +211,62 @@ static int TestLavaBackground()
     return -12;
 
   return 12;
+}
+
+static int TestControllerIndicators()
+{
+  using namespace NXControllerIndicators;
+  int c = 0;
+
+  if (ClassifyStyle(0) != ControllerKind::None) return -1;
+  if (ClassifyStyle(kStyleHandheld) != ControllerKind::Handheld) return -2;
+  if (ClassifyStyle(kStyleJoyDual) != ControllerKind::JoyConPair) return -3;
+  if (ClassifyStyle(kStyleJoyLeft) != ControllerKind::JoyConLeftHorizontal) return -4;
+  if (ClassifyStyle(kStyleJoyRight) != ControllerKind::JoyConRightHorizontal) return -5;
+  if (ClassifyStyle(kStyleFullKey) != ControllerKind::ProController) return -6;
+  if (ClassifyStyle(kStyleGc) != ControllerKind::ProController) return -7;
+  c += 7;
+
+  // Unpack libnx RGBA8 layout (R=byte0, G=byte1, B=byte2, A=byte3)
+  const Rgba nb = UnpackSwitchRgba(0xFFE6B90Au);
+  if (nb.r != 0x0A || nb.g != 0xB9 || nb.b != 0xE6 || nb.a != 0xFF) return -8;
+  const Rgba nr = UnpackSwitchRgba(0xFF283CFFu);
+  if (nr.r != 0xFF || nr.g != 0x3C || nr.b != 0x28 || nr.a != 0xFF) return -9;
+  const Rgba wh = UnpackSwitchRgba(0xFFE6E6E6u);
+  if (wh.r != 0xE6 || wh.g != 0xE6 || wh.b != 0xE6) return -10;
+  if (UnpackSwitchRgba(0).IsValid()) return -11;
+  c += 4;
+
+  // Player 1..8 LED masks match Switch conventions
+  const uint8_t expected_leds[8] = {0b0001, 0b0011, 0b0111, 0b1111, 0b1001, 0b0101, 0b1101, 0b0110};
+  for (uint32_t p = 0; p < 8; p++)
+  {
+    if (PlayerLedMask(p) != expected_leds[p]) return -12;
+    c++;
+  }
+
+  // Theme-safe contrast resolution: preserve Neon Blue hue, lift black Pro on Dark OLED, outline White on Light
+  const auto blue_dark = ResolvePartColors(0xFFE6B90Au, 0xFF1E1E1Eu, true);
+  if ((blue_dark.body & 0xFFu) != 0x0A || ((blue_dark.body >> 16) & 0xFFu) != 0xE6) return -13;
+  const auto blk_dark = ResolvePartColors(0xFF141414u, 0xFF1E1E1Eu, true);
+  const float blk_body_l = Luminance({static_cast<uint8_t>(blk_dark.body & 0xFF), static_cast<uint8_t>((blk_dark.body >> 8) & 0xFF), static_cast<uint8_t>((blk_dark.body >> 16) & 0xFF), 255});
+  const float blk_det_l = Luminance({static_cast<uint8_t>(blk_dark.detail & 0xFF), static_cast<uint8_t>((blk_dark.detail >> 8) & 0xFF), static_cast<uint8_t>((blk_dark.detail >> 16) & 0xFF), 255});
+  if (blk_body_l <= Luminance({0x14, 0x14, 0x14, 255})) return -14;
+  if (std::fabs(blk_det_l - blk_body_l) < 0.18f) return -15;
+  const auto wht_light = ResolvePartColors(0xFFE6E6E6u, 0xFFDCDCDCu, false);
+  const uint8_t wht_out_a = static_cast<uint8_t>((wht_light.outline >> 24) & 0xFF);
+  const float wht_body_l = Luminance({static_cast<uint8_t>(wht_light.body & 0xFF), static_cast<uint8_t>((wht_light.body >> 8) & 0xFF), static_cast<uint8_t>((wht_light.body >> 16) & 0xFF), 255});
+  const float wht_det_l = Luminance({static_cast<uint8_t>(wht_light.detail & 0xFF), static_cast<uint8_t>((wht_light.detail >> 8) & 0xFF), static_cast<uint8_t>((wht_light.detail >> 16) & 0xFF), 255});
+  if (wht_out_a < 150) return -16;
+  if (std::fabs(wht_det_l - wht_body_l) < 0.18f) return -17;
+  c += 5;
+
+  // Compact width budget: 4 chips fit well inside left ~340px
+  const float four_w = 4.0f * (9.0f + IconLogicalWidth(ControllerKind::ProController) + 7.0f + 9.0f + 9.0f) + 3.0f * kChipSpacing;
+  if (four_w >= 340.0f) return -18;
+  c += 1;
+
+  return c;
 }
 
 static int TestStartupScreen()
@@ -575,6 +632,14 @@ int main()
     return -stick_checks + 400;
   }
   checks += stick_checks;
+
+  const int ctrl_checks = TestControllerIndicators();
+  if (ctrl_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: TestControllerIndicators error %d\n", ctrl_checks);
+    return 24;
+  }
+  checks += ctrl_checks;
 
   const int startup_checks = TestStartupScreen();
   if (startup_checks < 0)

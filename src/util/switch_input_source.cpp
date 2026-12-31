@@ -50,9 +50,18 @@ static_assert(std::size(s_switch_generic_binding_button_mapping) == SwitchInputS
 
 using namespace SwitchInputPolicy;
 static std::array<std::atomic<u32>, SwitchInputSource::NUM_CONTROLLERS> s_physical_styles{};
+static std::mutex s_indicator_mutex;
+static std::array<SwitchInputSource::ControllerIndicator, SwitchInputSource::NUM_CONTROLLERS> s_indicators{};
 u32 SwitchInputSource::PhysicalStyle(u32 player)
 {
   return s_physical_styles.at(player).load(std::memory_order_relaxed);
+}
+SwitchInputSource::ControllerIndicator SwitchInputSource::GetControllerIndicator(u32 player)
+{
+  if (player >= NUM_CONTROLLERS)
+    return {};
+  std::lock_guard<std::mutex> lock(s_indicator_mutex);
+  return s_indicators[player];
 }
 SwitchInputSource* SwitchInputSource::s_instance = nullptr;
 std::atomic<bool> SwitchInputSource::s_reset_requested{false};
@@ -82,6 +91,10 @@ void SwitchInputSource::UpdateSettings(SettingsInterface&, std::unique_lock<std:
 void SwitchInputSource::Shutdown() {
   ResetAll();
   for (auto& style : s_physical_styles) style.store(0, std::memory_order_relaxed);
+  {
+    std::lock_guard<std::mutex> lock(s_indicator_mutex);
+    s_indicators.fill({});
+  }
   for(auto& data:m_controllers) if(data.has_style_event) { eventClose(&data.style_event); data.has_style_event=false; }
   if(s_instance==this) s_instance=nullptr;
 }
@@ -192,10 +205,83 @@ bool SwitchInputSource::RefreshTopology()
     if (physically_connected) m_last_player[native] = i+1;
     const bool connected = physically_connected && i < m_player_limit;
     const u32 style=connected?padGetStyleSet(&data.pad_state):0;
+
+    ControllerIndicator ind{};
+    ind.style = indicator_style;
+    ind.physical = physically_connected;
+    ind.connected = connected;
+    if (physically_connected)
+    {
+      const u32 attrs = padGetAttributes(&data.pad_state);
+      if (indicator_style & (HidNpadStyleTag_NpadHandheld | HidNpadStyleTag_NpadJoyDual))
+      {
+        if (attrs & HidNpadAttribute_IsLeftConnected) ind.halves_mask |= 0x1;
+        if (attrs & HidNpadAttribute_IsRightConnected) ind.halves_mask |= 0x2;
+        if (ind.halves_mask == 0) ind.halves_mask = 0x3;
+      }
+      else if (indicator_style & HidNpadStyleTag_NpadJoyLeft)
+      {
+        ind.halves_mask = 0x1;
+      }
+      else if (indicator_style & HidNpadStyleTag_NpadJoyRight)
+      {
+        ind.halves_mask = 0x2;
+      }
+      else
+      {
+        ind.halves_mask = 0x3;
+      }
+
+      HidNpadControllerColor c_single{}, c_left{}, c_right{};
+      if (R_SUCCEEDED(hidGetNpadControllerColorSingle(id, &c_single)))
+      {
+        ind.single_body_rgba = c_single.main;
+        ind.single_btn_rgba = c_single.sub;
+      }
+      if (R_SUCCEEDED(hidGetNpadControllerColorSplit(id, &c_left, &c_right)))
+      {
+        ind.left_body_rgba = c_left.main;
+        ind.left_btn_rgba = c_left.sub;
+        ind.right_body_rgba = c_right.main;
+        ind.right_btn_rgba = c_right.sub;
+      }
+      if ((indicator_style & HidNpadStyleTag_NpadJoyLeft) && ind.left_body_rgba == 0 && ind.single_body_rgba != 0)
+      {
+        ind.left_body_rgba = ind.single_body_rgba;
+        ind.left_btn_rgba = ind.single_btn_rgba;
+      }
+      if ((indicator_style & HidNpadStyleTag_NpadJoyRight) && ind.right_body_rgba == 0 && ind.single_body_rgba != 0)
+      {
+        ind.right_body_rgba = ind.single_body_rgba;
+        ind.right_btn_rgba = ind.single_btn_rgba;
+      }
+
+      if (indicator_style & (HidNpadStyleTag_NpadHandheld | HidNpadStyleTag_NpadJoyDual))
+      {
+        HidPowerInfo p_left{}, p_right{};
+        hidGetNpadPowerInfoSplit(id, &p_left, &p_right);
+        u32 min_bat = 4;
+        if (ind.halves_mask & 0x1) min_bat = std::min(min_bat, p_left.battery_level);
+        if (ind.halves_mask & 0x2) min_bat = std::min(min_bat, p_right.battery_level);
+        ind.battery_level = static_cast<u8>(std::min<u32>(min_bat, 4));
+      }
+      else
+      {
+        HidPowerInfo p_single{};
+        hidGetNpadPowerInfoSingle(id, &p_single);
+        ind.battery_level = static_cast<u8>(std::min<u32>(p_single.battery_level, 4));
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(s_indicator_mutex);
+      s_indicators[i] = ind;
+    }
+
     if (data.has_style_event) eventWait(&data.style_event,0);
     if(id_changed || connected!=data.connected || style!=data.style) {
-      SwitchStartup::Detail("controller player=%u native_id=%u connected=%u style=0x%x",
-          i+1,static_cast<unsigned>(id),connected?1:0,style);
+      SwitchStartup::Detail("controller player=%u native_id=%u connected=%u style=0x%x l=0x%08x r=0x%08x fk=0x%08x",
+          i+1,static_cast<unsigned>(id),connected?1:0,style,
+          ind.left_body_rgba,ind.right_body_rgba,ind.single_body_rgba);
       ReleaseState(i);
       data.connected=connected; data.style=style;
       data.layout=(style&HidNpadStyleTag_NpadJoyLeft)?Layout::Left:

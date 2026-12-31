@@ -48,7 +48,23 @@ public:
                                     SwitchInputPolicy::Layout layout, std::string_view serial = {});
   static void ResolvePadBindings(SettingsInterface& output, SettingsInterface& legacy, u32 pad);
 
+  struct ControllerIndicator
+  {
+    u32 style = 0;            // HidNpadStyleTag (Handheld, JoyDual, JoyLeft, JoyRight, FullKey, Gc)
+    u32 left_body_rgba = 0;   // libnx RGBA8 (R=byte0, G=byte1, B=byte2, A=byte3); 0 = unset
+    u32 left_btn_rgba = 0;
+    u32 right_body_rgba = 0;
+    u32 right_btn_rgba = 0;
+    u32 single_body_rgba = 0;
+    u32 single_btn_rgba = 0;
+    u8 halves_mask = 0;       // bit0 = left half connected, bit1 = right half connected
+    u8 battery_level = 4;     // 0..4
+    bool connected = false;   // active within player_limit
+    bool physical = false;    // physically connected
+  };
+
   static u32 PhysicalStyle(u32 player);
+  static ControllerIndicator GetControllerIndicator(u32 player);
   static bool ConsumeTouchTap(float* out_x, float* out_y);
   static bool ConsumeTouchLongPress(float* out_x, float* out_y);
   static bool ConsumeTouchDragDelta(float* out_dx, float* out_dy, float* out_start_x, float* out_start_y);

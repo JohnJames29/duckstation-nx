@@ -1,11 +1,11 @@
 # DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `f5a49e9b29ba453e810eed4c1d3148e65aeda89f287749d3910abbee7b92cb6f`
-  - **Build Size:** `27,089,897` bytes
+  - **Build SHA-256:** `eceaa9543efbe3b89736dc7f1e0b99e6669db3a1405fa085faa852a08678409f`
+  - **Build Size:** `27,093,993` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
 
 ## Root Causes & Fixes (from `71460ae`)
@@ -62,7 +62,21 @@
    - **SteamGridDB Touch & Integrated Console Disc Art Picker (`src/core/fullscreen_ui_artwork.inl`, `src/core/fullscreen_ui_cheats.inl`, `src/util/imgui_fullscreen.cpp`):** Fixed wildcard filters (`"*.png"`, `"*.jpg"`, `"*.jpeg"`, `"*.webp"`, `"*.cht"`, `"*.txt"`), clipped Matches highlight border to `rdl`, added smooth auto-scroll with touch-drag cancel, replaced stacked desktop `OpenFileSelector` Disc Art flow with an integrated 3-column Disc Art Browser inside `Manage Artwork` (live circular PS1 disc preview, `Discs` / `Covers` / `SD Card` location chips + `L`/`R` switching, circular disc thumbnails), and renamed `<Parent Directory>` to `Up One Folder` on Switch.
    - **Summary Info Dialog & Quick Menu Swap (`src/core/fullscreen_ui.cpp`):** On Switch, Game Summary detail rows open `OpenInfoMessageDialog` instead of calling unavailable clipboard copy (`CopyTextToClipboard` also falls back to `Details` dialog and is marked `[[maybe_unused]]`). Swapped `Connect Controllers` into primary Quick Menu and moved `Controllers & Multiplayer` into `More Tools...`.
 
+10. **Switch-Native Bottom-Left Connected Controller Indicators (from `748415e`):**
+    - **`SwitchInputSource::ControllerIndicator` (`src/util/switch_input_source.{h,cpp}`):** Polls live `style`, `halves_mask`, `battery_level`, `connected`/`physical` state, and real hardware RGBA8 colors via `hidGetNpadControllerColorSingle` / `hidGetNpadControllerColorSplit` (plus `hidGetNpadPowerInfoSingle`/`Split`) on every topology refresh.
+    - **Pure Indicator Helper (`src/core/nx_controller_indicators.h`):** Classifies `Handheld`, `JoyConPair`, `JoyConLeftHorizontal`, `JoyConRightHorizontal`, and `ProController` (`FullKey`/`Gc`), unpacks libnx `RGBA8`, enforces theme-safe contrast (`ResolvePartColors`: preserves real Joy-Con colors, gently lifts near-black Pro Controllers on Dark OLED, applies dark-slate outline for OLED White on Light/Anniversary, guarantees `|L_detail - L_body| >= 0.18`), and encodes authentic Switch 4-LED player masks for P1–P8.
+    - **Crisp Vector Rendering (`src/core/nx_ui_assets.cpp`):** Replaced miniature PNG renders inside `DrawRealisticControllersBar` with compact `38px`-tall rounded status chips featuring 4-LED Switch green/amber player strip, distinct flat-geometric vector silhouettes for all 4 hardware forms (incl. disconnected `"No Controller"` chip), and crisp player numbers; bottom-right Kenney button prompts left completely unchanged.
+
 ## Verification Results
+- **Host Test Suites (PASS on `eceaa954...`):**
+  - `scripts/test-nx-dashboard.sh`: **PASS 220 checks** (adds 25 `TestControllerIndicators` checks for style classification, `RGBA8` unpacking, P1–P8 LED masks, theme-safe contrast, and width budget)
+  - `scripts/test-nx-artwork.sh`: **PASS**
+  - `scripts/test-nx-audio.sh`: **PASS**
+- **Live Switch OLED Verification (`sys-autopilot`, 39-bit HOME forwarder -> `eceaa954...`):**
+  - Verified compact Switch-native Pro Controller status chip (`■□□□` green LED 1 + charcoal/light-rim silhouette + player `1`) on **DuckStation Dark** (Home & Settings), **DuckStation Light** (light grey), and **PlayStation 30th Anniversary** (heritage grey + diagonal stripes).
+  - Bottom-right Kenney prompts unchanged across all 3 themes; restored Dark theme and cleared virtual input.
+  - Production `/switch/duckstation/duckstation.nro` SHA-256 unchanged (`d27e61c8...`).
+  - **Physical check note:** Live verification exercised the connected virtual Pro Controller (`FullKey`); paired Joy-Con, individual horizontal Joy-Con, handheld attachment, and custom Joy-Con hardware colors are wired via live `libnx` HID queries and verified in host unit tests — spot-check in handheld/detached Joy-Con modes as convenient.
 - **Host Test Suites (PASS on `f5a49e9b...`):**
   - `scripts/test-nx-dashboard.sh`: **PASS 195 checks** (adds 4-phase tap, momentum origin/park, real Dear ImGui end-to-end single-tap click test, and `PromptFadeState` checks; plus all prior 183 checks)
   - `scripts/test-nx-artwork.sh`: **PASS**
