@@ -261,9 +261,14 @@ static int TestControllerIndicators()
   if (std::fabs(wht_det_l - wht_body_l) < 0.18f) return -17;
   c += 5;
 
-  // Compact width budget: 4 chips fit well inside left ~340px
-  const float four_w = 4.0f * (9.0f + IconLogicalWidth(ControllerKind::ProController) + 7.0f + 9.0f + 9.0f) + 3.0f * kChipSpacing;
-  if (four_w >= 340.0f) return -18;
+  const auto charcoal_dark = ResolvePartColors(0xFF313131u, 0xFF141414u, true);
+  const float char_body_l = Luminance({static_cast<uint8_t>(charcoal_dark.body & 0xFF), static_cast<uint8_t>((charcoal_dark.body >> 8) & 0xFF), static_cast<uint8_t>((charcoal_dark.body >> 16) & 0xFF), 255});
+  if (char_body_l <= Luminance({0x31, 0x31, 0x31, 255})) return -19;
+  c += 1;
+
+  // Compact width budget: 4 standalone icons fit cleanly inside left ~360px
+  const float four_w = 4.0f * (IconLogicalWidth(ControllerKind::ProController) + 6.5f + 9.0f) + 3.0f * kUnitSpacing;
+  if (four_w >= 360.0f) return -18;
   c += 1;
 
   return c;

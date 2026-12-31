@@ -685,7 +685,7 @@ static void ApplyNXAudioSettings(SettingsInterface* si)
 {
   SwitchUIAudio::Config cfg;
   cfg.music_enabled = si->GetBoolValue("NXAudio", "MusicEnabled", true);
-  cfg.music_volume = static_cast<u32>(std::clamp(si->GetIntValue("NXAudio", "MusicVolume", 35), 0, 100));
+  cfg.music_volume = static_cast<u32>(std::clamp(si->GetIntValue("NXAudio", "MusicVolume", 50), 0, 100));
   cfg.sfx_enabled = si->GetBoolValue("NXAudio", "SfxEnabled", true);
   cfg.sfx_volume = static_cast<u32>(std::clamp(si->GetIntValue("NXAudio", "SfxVolume", 65), 0, 100));
   cfg.achievement_sfx_enabled = si->GetBoolValue("NXAudio", "AchievementSfxEnabled", true);
@@ -695,7 +695,7 @@ static SwitchUIAudio::Config LoadNXAudioSettings()
 {
   SwitchUIAudio::Config cfg;
   cfg.music_enabled = Host::GetBaseBoolSettingValue("NXAudio", "MusicEnabled", true);
-  cfg.music_volume = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("NXAudio", "MusicVolume", 35), 0, 100));
+  cfg.music_volume = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("NXAudio", "MusicVolume", 50), 0, 100));
   cfg.sfx_enabled = Host::GetBaseBoolSettingValue("NXAudio", "SfxEnabled", true);
   cfg.sfx_volume = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("NXAudio", "SfxVolume", 65), 0, 100));
   cfg.achievement_sfx_enabled = Host::GetBaseBoolSettingValue("NXAudio", "AchievementSfxEnabled", true);
@@ -3910,7 +3910,7 @@ void FullscreenUI::DrawInterfaceSettingsPage()
     ApplyNXAudioSettings(bsi);
   if (bsi->GetBoolValue("NXAudio", "MusicEnabled", true))
   {
-    s32 mv = std::clamp(bsi->GetIntValue("NXAudio", "MusicVolume", 35), 0, 100);
+    s32 mv = std::clamp(bsi->GetIntValue("NXAudio", "MusicVolume", 50), 0, 100);
     if (RangeButton(ICON_FA_VOLUME_DOWN "  Music volume", "Adjust dashboard background music volume.",
                     &mv, 0, 100, 5, "%d%%"))
     {

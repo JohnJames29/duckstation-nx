@@ -90,17 +90,17 @@ inline ResolvedStyleColors ResolvePartColors(uint32_t raw_body, uint32_t raw_btn
   Rgba body = UnpackSwitchRgba(raw_body);
   if (body.IsValid())
   {
-    // Lift near-black Pro Controllers slightly on dark OLED without altering Joy-Con hues.
-    if (dark_theme && Luminance(body) < 0.18f)
+    // Lift charcoal/matte-black shells slightly on dark OLED while preserving vibrant/light Joy-Con hues 100%.
+    if (dark_theme && Luminance(body) < 0.25f)
     {
-      body.r = static_cast<uint8_t>(body.r + (0x38 - body.r) * 0.30f);
-      body.g = static_cast<uint8_t>(body.g + (0x42 - body.g) * 0.30f);
-      body.b = static_cast<uint8_t>(body.b + (0x52 - body.b) * 0.30f);
+      body.r = static_cast<uint8_t>(body.r + (0x56 - body.r) * 0.32f);
+      body.g = static_cast<uint8_t>(body.g + (0x61 - body.g) * 0.32f);
+      body.b = static_cast<uint8_t>(body.b + (0x73 - body.b) * 0.32f);
     }
   }
   else
   {
-    body = dark_theme ? Rgba{158, 168, 184, 255} : Rgba{94, 104, 120, 255};
+    body = dark_theme ? Rgba{168, 178, 194, 255} : Rgba{94, 104, 120, 255};
   }
 
   const float body_lum = Luminance(body);
@@ -108,19 +108,19 @@ inline ResolvedStyleColors ResolvePartColors(uint32_t raw_body, uint32_t raw_btn
   Rgba outline{};
   if (dark_theme)
   {
-    if (body_lum < 0.38f)
-      outline = {230, 238, 250, byte_a(148)};
+    if (body_lum < 0.42f)
+      outline = {235, 243, 255, byte_a(184)};
     else if (body_lum <= 0.78f)
-      outline = {255, 255, 255, byte_a(82)};
+      outline = {255, 255, 255, byte_a(96)};
     else
-      outline = {10, 14, 24, byte_a(115)};
+      outline = {10, 14, 24, byte_a(120)};
   }
   else
   {
     if (body_lum > 0.65f)
-      outline = {24, 34, 52, byte_a(178)};
+      outline = {24, 34, 52, byte_a(194)};
     else
-      outline = {24, 34, 52, byte_a(108)};
+      outline = {24, 34, 52, byte_a(118)};
   }
 
   Rgba btn = UnpackSwitchRgba(raw_btn);
@@ -130,7 +130,7 @@ inline ResolvedStyleColors ResolvePartColors(uint32_t raw_body, uint32_t raw_btn
   else if (body_lum >= 0.42f)
     detail = {22, 27, 36, 255};
   else
-    detail = {236, 242, 250, 255};
+    detail = {238, 244, 252, 255};
 
   return {
     IM_COL32(body.r, body.g, body.b, byte_a(255)),
@@ -156,23 +156,23 @@ inline uint8_t PlayerLedMask(uint32_t player_index)
   }
 }
 
-inline constexpr float kChipHeight = 38.0f;
-inline constexpr float kChipSpacing = 10.0f;
-inline constexpr float kIconHeight = 22.0f;
+inline constexpr float kUnitSpacing = 22.0f;
+inline constexpr float kChipSpacing = kUnitSpacing;
+inline constexpr float kIconHeight = 25.0f;
 inline constexpr float kLedStripHeight = 5.0f;
-inline constexpr float kLedToIconGap = 3.5f;
+inline constexpr float kLedToIconGap = 4.0f;
 
 inline float IconLogicalWidth(ControllerKind kind)
 {
   switch (kind)
   {
-    case ControllerKind::Handheld:              return 44.0f;
-    case ControllerKind::JoyConPair:            return 26.0f;
+    case ControllerKind::Handheld:              return 52.0f;
+    case ControllerKind::JoyConPair:            return 29.0f;
     case ControllerKind::JoyConLeftHorizontal:
-    case ControllerKind::JoyConRightHorizontal: return 32.0f;
+    case ControllerKind::JoyConRightHorizontal: return 38.0f;
     case ControllerKind::ProController:
     case ControllerKind::None:
-    default:                                    return 32.0f;
+    default:                                    return 38.0f;
   }
 }
 

@@ -224,25 +224,18 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
   const auto S = [](float v) { return ImGuiFullscreen::LayoutScale(v); };
   const auto snap = [](float v) { return std::floor(v + 0.5f); };
 
-  const float chip_h = S(kChipHeight);
-  const float chip_r = S(10.0f);
-  const float chip_gap = S(kChipSpacing);
-  const float pad_x = S(9.0f);
-  const float icon_to_num = S(7.0f);
+  const float unit_gap = S(kUnitSpacing);
+  const float icon_to_num = S(6.5f);
   const float num_px = S(15.5f);
-  const float led_sz = S(3.6f);
-  const float led_gap = S(2.4f);
+  const float led_sz = S(4.2f);
+  const float led_gap = S(3.0f);
   const float led_row_w = led_sz * 4.0f + led_gap * 3.0f;
   const float icon_h = S(kIconHeight);
   const float total_inner_h = S(kLedStripHeight + kLedToIconGap + kIconHeight);
-  const ImU32 chip_fill = dark_theme ? IM_COL32(255, 255, 255, 13) : IM_COL32(20, 30, 48, 13);
-  const ImU32 chip_border = dark_theme ? IM_COL32(255, 255, 255, 28) : IM_COL32(20, 30, 48, 36);
-  const ImU32 led_off = dark_theme ? IM_COL32(255, 255, 255, 38) : IM_COL32(20, 30, 48, 44);
-  const ImU32 led_on = dark_theme ? IM_COL32(74, 222, 128, 255) : IM_COL32(22, 163, 74, 255);
-  const ImU32 led_on_inactive = dark_theme ? IM_COL32(245, 180, 74, 190) : IM_COL32(180, 118, 24, 200);
-  const ImU32 stroke_px = static_cast<ImU32>(1);
-  (void)stroke_px;
-  const float line_w = std::max(1.0f, S(1.2f));
+  const ImU32 led_off = dark_theme ? IM_COL32(255, 255, 255, 42) : IM_COL32(20, 30, 48, 48);
+  const ImU32 led_on = dark_theme ? IM_COL32(92, 230, 118, 255) : IM_COL32(22, 163, 74, 255);
+  const ImU32 led_on_inactive = dark_theme ? IM_COL32(245, 180, 74, 205) : IM_COL32(180, 118, 24, 210);
+  const float line_w = std::max(1.1f, S(1.3f));
 
   const auto draw_leds = [&](float icon_cx, float strip_top, u32 player_idx, bool active, bool dim_all) {
     const u8 mask = dim_all ? 0u : PlayerLedMask(player_idx);
@@ -254,29 +247,29 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
       const ImVec2 la(lx0 + b * (led_sz + led_gap), ly0);
       const ImVec2 lb(la.x + led_sz, la.y + led_sz);
       if (lit && active && dark_theme)
-        dl->AddCircleFilled(ImVec2((la.x + lb.x) * 0.5f, (la.y + lb.y) * 0.5f), led_sz * 0.85f,
-                            IM_COL32(74, 222, 128, 52), 10);
+        dl->AddCircleFilled(ImVec2((la.x + lb.x) * 0.5f, (la.y + lb.y) * 0.5f), led_sz * 0.90f,
+                            IM_COL32(92, 230, 118, 56), 12);
       dl->AddRectFilled(la, lb, lit ? (active ? led_on : led_on_inactive) : led_off, S(1.0f));
     }
   };
 
-  const auto draw_joy_half = [&](ImVec2 a, ImVec2 b, ImDrawFlags corners, const ResolvedStyleColors& col,
+  const auto draw_joy_half = [&](ImVec2 a, ImVec2 b, ImDrawFlags outer_corners, const ResolvedStyleColors& col,
                                  bool is_left, bool present) {
-    const float cr = S(4.2f);
+    const float cr = S(5.5f);
     if (!present)
     {
-      dl->AddRect(a, b, col.outline, cr, corners, line_w);
+      dl->AddRect(a, b, col.outline, cr, outer_corners, line_w);
       return;
     }
-    dl->AddRectFilled(a, b, col.body, cr, corners);
-    dl->AddRect(a, b, col.outline, cr, corners, line_w);
+    dl->AddRectFilled(a, b, col.body, cr, outer_corners);
+    dl->AddRect(a, b, col.outline, cr, outer_corners, line_w);
     const float cx = (a.x + b.x) * 0.5f;
     const float h = b.y - a.y;
-    const float stick_y = is_left ? (a.y + h * 0.30f) : (a.y + h * 0.68f);
-    const float btn_y = is_left ? (a.y + h * 0.68f) : (a.y + h * 0.30f);
-    dl->AddCircleFilled(ImVec2(cx, stick_y), S(1.9f), col.detail, 12);
-    const float d = S(2.1f);
-    const float br = S(0.95f);
+    const float stick_y = is_left ? (a.y + h * 0.30f) : (a.y + h * 0.69f);
+    const float btn_y = is_left ? (a.y + h * 0.69f) : (a.y + h * 0.30f);
+    dl->AddCircleFilled(ImVec2(cx, stick_y), S(2.25f), col.detail, 12);
+    const float d = S(2.35f);
+    const float br = S(1.0f);
     dl->AddCircleFilled(ImVec2(cx, btn_y - d), br, col.detail, 8);
     dl->AddCircleFilled(ImVec2(cx, btn_y + d), br, col.detail, 8);
     dl->AddCircleFilled(ImVec2(cx - d, btn_y), br, col.detail, 8);
@@ -284,81 +277,112 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
   };
 
   const auto draw_pro_icon = [&](ImVec2 p0, float w, float h, const ResolvedStyleColors& col, bool outlined_only) {
-    // Authentic flat-geometric Switch Pro Controller silhouette: top shoulders + center + angled grips.
-    const float top_y = p0.y + S(1.5f);
-    const float body_bot = p0.y + h * 0.66f;
-    const float grip_bot = p0.y + h - S(0.5f);
-    const std::array<ImVec2, 8> hull = {{
-      {p0.x + w * 0.19f, top_y},
-      {p0.x + w * 0.81f, top_y},
-      {p0.x + w * 0.96f, p0.y + h * 0.38f},
-      {p0.x + w * 0.93f, grip_bot},
-      {p0.x + w * 0.72f, grip_bot},
-      {p0.x + w * 0.63f, body_bot},
-      {p0.x + w * 0.37f, body_bot},
-      {p0.x + w * 0.28f, grip_bot},
+    // Smooth 24-point Switch Pro Controller contour (L/R shoulder arcs, angled grips, concave arch).
+    const std::array<ImVec2, 24> contour = {{
+      {p0.x + w * 0.24f, p0.y + h * 0.03f},
+      {p0.x + w * 0.36f, p0.y + h * 0.08f},
+      {p0.x + w * 0.64f, p0.y + h * 0.08f},
+      {p0.x + w * 0.76f, p0.y + h * 0.03f},
+      {p0.x + w * 0.85f, p0.y + h * 0.09f},
+      {p0.x + w * 0.91f, p0.y + h * 0.27f},
+      {p0.x + w * 0.95f, p0.y + h * 0.56f},
+      {p0.x + w * 0.97f, p0.y + h * 0.82f},
+      {p0.x + w * 0.93f, p0.y + h * 0.95f},
+      {p0.x + w * 0.84f, p0.y + h * 0.98f},
+      {p0.x + w * 0.77f, p0.y + h * 0.91f},
+      {p0.x + w * 0.71f, p0.y + h * 0.72f},
+      {p0.x + w * 0.64f, p0.y + h * 0.67f},
+      {p0.x + w * 0.36f, p0.y + h * 0.67f},
+      {p0.x + w * 0.29f, p0.y + h * 0.72f},
+      {p0.x + w * 0.23f, p0.y + h * 0.91f},
+      {p0.x + w * 0.16f, p0.y + h * 0.98f},
+      {p0.x + w * 0.07f, p0.y + h * 0.95f},
+      {p0.x + w * 0.03f, p0.y + h * 0.82f},
+      {p0.x + w * 0.05f, p0.y + h * 0.56f},
+      {p0.x + w * 0.09f, p0.y + h * 0.27f},
+      {p0.x + w * 0.15f, p0.y + h * 0.09f},
+      {p0.x + w * 0.20f, p0.y + h * 0.04f},
+      {p0.x + w * 0.24f, p0.y + h * 0.03f},
     }};
-    // Build full symmetric convex-ish shape cleanly with 2 rounded grips + central torso.
-    const ImVec2 lg_a(p0.x + S(1.0f), p0.y + h * 0.22f);
-    const ImVec2 lg_b(p0.x + w * 0.30f, grip_bot);
-    const ImVec2 rg_a(p0.x + w * 0.70f, p0.y + h * 0.22f);
-    const ImVec2 rg_b(p0.x + w - S(1.0f), grip_bot);
-    const ImVec2 mid_a(p0.x + w * 0.16f, top_y);
-    const ImVec2 mid_b(p0.x + w * 0.84f, body_bot);
-    (void)hull;
-
-    const ImVec2 p_l_top(p0.x + w * 0.17f, top_y + S(1.0f));
-    const ImVec2 p_r_top(p0.x + w * 0.83f, top_y + S(1.0f));
     if (!outlined_only)
     {
-      // Angled grip caps (left & right)
-      dl->AddQuadFilled(ImVec2(p0.x + w * 0.14f, p0.y + h * 0.18f), ImVec2(p0.x + w * 0.34f, p0.y + h * 0.20f),
-                        ImVec2(p0.x + w * 0.25f, grip_bot), ImVec2(p0.x + w * 0.04f, grip_bot - S(1.2f)), col.body);
-      dl->AddQuadFilled(ImVec2(p0.x + w * 0.66f, p0.y + h * 0.20f), ImVec2(p0.x + w * 0.86f, p0.y + h * 0.18f),
-                        ImVec2(p0.x + w * 0.96f, grip_bot - S(1.2f)), ImVec2(p0.x + w * 0.75f, grip_bot), col.body);
-      dl->AddRectFilled(mid_a, mid_b, col.body, S(5.2f));
-      dl->AddCircleFilled(ImVec2(p0.x + w * 0.145f, grip_bot - S(2.0f)), S(3.0f), col.body, 12);
-      dl->AddCircleFilled(ImVec2(p0.x + w * 0.855f, grip_bot - S(2.0f)), S(3.0f), col.body, 12);
-      dl->AddCircleFilled(ImVec2(p_l_top.x + S(1.0f), p_l_top.y + S(2.0f)), S(3.4f), col.body, 12);
-      dl->AddCircleFilled(ImVec2(p_r_top.x - S(1.0f), p_r_top.y + S(2.0f)), S(3.4f), col.body, 12);
+      // Fill interior using concave-safe decomposed convex primitives matching contour closely
+      const std::array<ImVec2, 8> torso = {{
+        {p0.x + w * 0.16f, p0.y + h * 0.09f},
+        {p0.x + w * 0.84f, p0.y + h * 0.09f},
+        {p0.x + w * 0.90f, p0.y + h * 0.28f},
+        {p0.x + w * 0.86f, p0.y + h * 0.60f},
+        {p0.x + w * 0.66f, p0.y + h * 0.67f},
+        {p0.x + w * 0.34f, p0.y + h * 0.67f},
+        {p0.x + w * 0.14f, p0.y + h * 0.60f},
+        {p0.x + w * 0.10f, p0.y + h * 0.28f},
+      }};
+      const std::array<ImVec2, 6> left_grip = {{
+        {p0.x + w * 0.11f, p0.y + h * 0.25f},
+        {p0.x + w * 0.32f, p0.y + h * 0.30f},
+        {p0.x + w * 0.29f, p0.y + h * 0.72f},
+        {p0.x + w * 0.22f, p0.y + h * 0.92f},
+        {p0.x + w * 0.12f, p0.y + h * 0.97f},
+        {p0.x + w * 0.04f, p0.y + h * 0.84f},
+      }};
+      const std::array<ImVec2, 6> right_grip = {{
+        {p0.x + w * 0.68f, p0.y + h * 0.30f},
+        {p0.x + w * 0.89f, p0.y + h * 0.25f},
+        {p0.x + w * 0.96f, p0.y + h * 0.84f},
+        {p0.x + w * 0.88f, p0.y + h * 0.97f},
+        {p0.x + w * 0.78f, p0.y + h * 0.92f},
+        {p0.x + w * 0.71f, p0.y + h * 0.72f},
+      }};
+      const std::array<ImVec2, 4> l_sh = {{
+        {p0.x + w * 0.15f, p0.y + h * 0.09f},
+        {p0.x + w * 0.24f, p0.y + h * 0.03f},
+        {p0.x + w * 0.36f, p0.y + h * 0.09f},
+        {p0.x + w * 0.20f, p0.y + h * 0.14f},
+      }};
+      const std::array<ImVec2, 4> r_sh = {{
+        {p0.x + w * 0.64f, p0.y + h * 0.09f},
+        {p0.x + w * 0.76f, p0.y + h * 0.03f},
+        {p0.x + w * 0.85f, p0.y + h * 0.09f},
+        {p0.x + w * 0.80f, p0.y + h * 0.14f},
+      }};
+      dl->AddConvexPolyFilled(left_grip.data(), static_cast<int>(left_grip.size()), col.body);
+      dl->AddConvexPolyFilled(right_grip.data(), static_cast<int>(right_grip.size()), col.body);
+      dl->AddConvexPolyFilled(l_sh.data(), static_cast<int>(l_sh.size()), col.body);
+      dl->AddConvexPolyFilled(r_sh.data(), static_cast<int>(r_sh.size()), col.body);
+      dl->AddConvexPolyFilled(torso.data(), static_cast<int>(torso.size()), col.body);
     }
-    // Crisp outer silhouette stroke
-    (void)lg_a; (void)lg_b; (void)rg_a; (void)rg_b;
-    const std::array<ImVec2, 10> outline_pts = {{
-      {p0.x + w * 0.20f, top_y},
-      {p0.x + w * 0.80f, top_y},
-      {p0.x + w * 0.90f, p0.y + h * 0.24f},
-      {p0.x + w * 0.96f, grip_bot - S(2.0f)},
-      {p0.x + w * 0.77f, grip_bot},
-      {p0.x + w * 0.65f, body_bot},
-      {p0.x + w * 0.35f, body_bot},
-      {p0.x + w * 0.23f, grip_bot},
-      {p0.x + w * 0.04f, grip_bot - S(2.0f)},
-      {p0.x + w * 0.10f, p0.y + h * 0.24f},
-    }};
-    dl->AddPolyline(outline_pts.data(), static_cast<int>(outline_pts.size()), col.outline, ImDrawFlags_Closed, line_w);
+    dl->AddPolyline(contour.data(), static_cast<int>(contour.size()) - 1, col.outline, ImDrawFlags_Closed, line_w);
 
     if (!outlined_only)
     {
-      // Offset left stick + bottom-left D-pad + top-right face diamond + bottom-right stick
-      dl->AddCircleFilled(ImVec2(p0.x + w * 0.28f, p0.y + h * 0.30f), S(2.3f), col.detail, 12);
-      const float dx = p0.x + w * 0.37f;
+      // Offset left stick + subtle center micro dots + bottom-left D-pad + top-right diamond + right stick
+      const ImVec2 ls(p0.x + w * 0.27f, p0.y + h * 0.32f);
+      dl->AddCircleFilled(ls, S(2.8f), col.detail, 14);
+      dl->AddCircle(ls, S(3.0f), col.outline, 14, S(0.8f));
+
+      const float dx = p0.x + w * 0.38f;
       const float dy = p0.y + h * 0.50f;
-      const float arm = S(2.4f);
-      const float th = S(0.85f);
+      const float arm = S(2.8f);
+      const float th = S(1.0f);
       dl->AddRectFilled(ImVec2(dx - arm, dy - th), ImVec2(dx + arm, dy + th), col.detail);
       dl->AddRectFilled(ImVec2(dx - th, dy - arm), ImVec2(dx + th, dy + arm), col.detail);
 
       const float bx = p0.x + w * 0.72f;
-      const float by = p0.y + h * 0.30f;
-      const float bd = S(2.2f);
-      const float br = S(0.95f);
+      const float by = p0.y + h * 0.31f;
+      const float bd = S(2.6f);
+      const float br = S(1.05f);
       dl->AddCircleFilled(ImVec2(bx, by - bd), br, col.detail, 8);
       dl->AddCircleFilled(ImVec2(bx, by + bd), br, col.detail, 8);
       dl->AddCircleFilled(ImVec2(bx - bd, by), br, col.detail, 8);
       dl->AddCircleFilled(ImVec2(bx + bd, by), br, col.detail, 8);
 
-      dl->AddCircleFilled(ImVec2(p0.x + w * 0.63f, p0.y + h * 0.50f), S(2.3f), col.detail, 12);
+      const ImVec2 rs(p0.x + w * 0.62f, p0.y + h * 0.50f);
+      dl->AddCircleFilled(rs, S(2.8f), col.detail, 14);
+      dl->AddCircle(rs, S(3.0f), col.outline, 14, S(0.8f));
+
+      // Minus / Plus / Home micro-accents in center bridge
+      dl->AddCircleFilled(ImVec2(p0.x + w * 0.44f, p0.y + h * 0.25f), S(0.8f), col.detail, 6);
+      dl->AddCircleFilled(ImVec2(p0.x + w * 0.56f, p0.y + h * 0.25f), S(0.8f), col.detail, 6);
     }
   };
 
@@ -379,15 +403,9 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     const float icon_w = S(IconLogicalWidth(kind));
     const std::string num = fmt::format("{}", p + 1);
     const ImVec2 num_sz = f->CalcTextSizeA(num_px, FLT_MAX, 0.0f, num.c_str());
-    const float chip_w = pad_x + icon_w + icon_to_num + num_sz.x + pad_x;
-
-    const ImVec2 ca(snap(x), snap(center_y - chip_h * 0.5f));
-    const ImVec2 cb(snap(x + chip_w), snap(center_y + chip_h * 0.5f));
-    dl->AddRectFilled(ca, cb, chip_fill, chip_r);
-    dl->AddRect(ca, cb, chip_border, chip_r, 0, S(1.0f));
 
     const float inner_top = center_y - total_inner_h * 0.5f;
-    const float icon_x = ca.x + pad_x;
+    const float icon_x = snap(x);
     const float icon_y = snap(inner_top + S(kLedStripHeight + kLedToIconGap));
     const float icon_cx = icon_x + icon_w * 0.5f;
 
@@ -395,35 +413,38 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
 
     if (kind == ControllerKind::Handheld)
     {
-      const float jc_w = S(10.5f);
+      const float jc_w = S(11.5f);
       const float scr_x0 = icon_x + jc_w + S(0.5f);
       const float scr_x1 = icon_x + icon_w - jc_w - S(0.5f);
-      const ImVec2 sa(snap(scr_x0), snap(icon_y + S(1.0f)));
-      const ImVec2 sb(snap(scr_x1), snap(icon_y + icon_h - S(1.0f)));
+      const ImVec2 sa(snap(scr_x0), snap(icon_y + S(0.6f)));
+      const ImVec2 sb(snap(scr_x1), snap(icon_y + icon_h - S(0.6f)));
       const ImU32 scr_body = dark_theme ? IM_COL32(28, 34, 46, static_cast<int>(255 * alpha))
                                         : IM_COL32(42, 50, 64, static_cast<int>(255 * alpha));
-      const ImU32 scr_bezel = dark_theme ? IM_COL32(190, 204, 224, static_cast<int>(135 * alpha))
-                                         : IM_COL32(24, 34, 52, static_cast<int>(120 * alpha));
-      dl->AddRectFilled(sa, sb, scr_body, S(1.2f));
-      dl->AddRect(sa, sb, scr_bezel, S(1.2f), 0, line_w);
+      const ImU32 scr_bezel = dark_theme ? IM_COL32(215, 226, 242, static_cast<int>(165 * alpha))
+                                         : IM_COL32(24, 34, 52, static_cast<int>(145 * alpha));
+      dl->AddRectFilled(sa, sb, scr_body, S(1.4f));
+      dl->AddRect(sa, sb, scr_bezel, S(1.4f), 0, line_w);
       dl->AddRectFilled(ImVec2(sa.x + S(2.0f), sa.y + S(2.0f)), ImVec2(sb.x - S(2.0f), sb.y - S(2.0f)),
-                        dark_theme ? IM_COL32(12, 16, 24, static_cast<int>(255 * alpha))
-                                   : IM_COL32(22, 28, 38, static_cast<int>(255 * alpha)),
+                        dark_theme ? IM_COL32(10, 14, 22, static_cast<int>(255 * alpha))
+                                   : IM_COL32(20, 26, 36, static_cast<int>(255 * alpha)),
                         S(0.6f));
+      // Subtle top inner glass highlight
+      dl->AddLine(ImVec2(sa.x + S(3.0f), sa.y + S(2.5f)), ImVec2(sb.x - S(3.0f), sa.y + S(2.5f)),
+                  IM_COL32(255, 255, 255, static_cast<int>(36 * alpha)), S(1.0f));
 
       const auto lc = ResolvePartColors(ind.left_body_rgba, ind.left_btn_rgba, dark_theme, alpha);
       const auto rc = ResolvePartColors(ind.right_body_rgba, ind.right_btn_rgba, dark_theme, alpha);
-      draw_joy_half(ImVec2(snap(icon_x), icon_y), ImVec2(snap(icon_x + jc_w), icon_y + icon_h),
+      draw_joy_half(ImVec2(icon_x, icon_y), ImVec2(snap(icon_x + jc_w), icon_y + icon_h),
                     ImDrawFlags_RoundCornersLeft, lc, true, (ind.halves_mask & 0x1) != 0);
       draw_joy_half(ImVec2(snap(icon_x + icon_w - jc_w), icon_y), ImVec2(snap(icon_x + icon_w), icon_y + icon_h),
                     ImDrawFlags_RoundCornersRight, rc, false, (ind.halves_mask & 0x2) != 0);
     }
     else if (kind == ControllerKind::JoyConPair)
     {
-      const float jc_w = S(10.8f);
+      const float jc_w = S(12.2f);
       const auto lc = ResolvePartColors(ind.left_body_rgba, ind.left_btn_rgba, dark_theme, alpha);
       const auto rc = ResolvePartColors(ind.right_body_rgba, ind.right_btn_rgba, dark_theme, alpha);
-      draw_joy_half(ImVec2(snap(icon_x), icon_y), ImVec2(snap(icon_x + jc_w), icon_y + icon_h),
+      draw_joy_half(ImVec2(icon_x, icon_y), ImVec2(snap(icon_x + jc_w), icon_y + icon_h),
                     ImDrawFlags_RoundCornersLeft, lc, true, (ind.halves_mask & 0x1) != 0);
       draw_joy_half(ImVec2(snap(icon_x + icon_w - jc_w), icon_y), ImVec2(snap(icon_x + icon_w), icon_y + icon_h),
                     ImDrawFlags_RoundCornersRight, rc, false, (ind.halves_mask & 0x2) != 0);
@@ -436,22 +457,21 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
       const u32 btn_raw = is_left ? (ind.left_btn_rgba ? ind.left_btn_rgba : ind.single_btn_rgba)
                                   : (ind.right_btn_rgba ? ind.right_btn_rgba : ind.single_btn_rgba);
       const auto jc = ResolvePartColors(body_raw, btn_raw, dark_theme, alpha);
-      const float h_jc = S(14.0f);
+      const float h_jc = S(16.5f);
       const float hy0 = snap(icon_y + (icon_h - h_jc) * 0.5f);
-      const ImVec2 ja(snap(icon_x), hy0);
+      const ImVec2 ja(icon_x, hy0);
       const ImVec2 jb(snap(icon_x + icon_w), hy0 + h_jc);
-      // Tiny SL / SR rail shoulder nubs along the top edge
-      const ImU32 rail = jc.outline;
-      dl->AddRectFilled(ImVec2(ja.x + S(5.5f), ja.y - S(1.4f)), ImVec2(ja.x + S(11.5f), ja.y + S(0.4f)), rail, S(0.6f));
-      dl->AddRectFilled(ImVec2(jb.x - S(11.5f), ja.y - S(1.4f)), ImVec2(jb.x - S(5.5f), ja.y + S(0.4f)), rail, S(0.6f));
-      dl->AddRectFilled(ja, jb, jc.body, h_jc * 0.46f);
-      dl->AddRect(ja, jb, jc.outline, h_jc * 0.46f, 0, line_w);
+      // Tiny SL / SR rail bumps along top edge
+      dl->AddRectFilled(ImVec2(ja.x + S(6.5f), ja.y - S(1.6f)), ImVec2(ja.x + S(13.5f), ja.y + S(0.4f)), jc.outline, S(0.6f));
+      dl->AddRectFilled(ImVec2(jb.x - S(13.5f), ja.y - S(1.6f)), ImVec2(jb.x - S(6.5f), ja.y + S(0.4f)), jc.outline, S(0.6f));
+      dl->AddRectFilled(ja, jb, jc.body, S(7.8f));
+      dl->AddRect(ja, jb, jc.outline, S(7.8f), 0, line_w);
       // Horizontal stick on left, 4-button diamond on right
       const float mid_y = (ja.y + jb.y) * 0.5f;
-      dl->AddCircleFilled(ImVec2(ja.x + S(9.0f), mid_y), S(2.6f), jc.detail, 12);
-      const float bx = jb.x - S(9.0f);
-      const float bd = S(2.5f);
-      const float br = S(1.05f);
+      dl->AddCircleFilled(ImVec2(ja.x + S(10.5f), mid_y), S(3.0f), jc.detail, 14);
+      const float bx = jb.x - S(10.5f);
+      const float bd = S(2.9f);
+      const float br = S(1.15f);
       dl->AddCircleFilled(ImVec2(bx, mid_y - bd), br, jc.detail, 8);
       dl->AddCircleFilled(ImVec2(bx, mid_y + bd), br, jc.detail, 8);
       dl->AddCircleFilled(ImVec2(bx - bd, mid_y), br, jc.detail, 8);
@@ -460,14 +480,14 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     else
     {
       const auto pc = ResolvePartColors(ind.single_body_rgba, ind.single_btn_rgba, dark_theme, alpha);
-      draw_pro_icon(ImVec2(snap(icon_x), icon_y), icon_w, icon_h, pc, false);
+      draw_pro_icon(ImVec2(icon_x, icon_y), icon_w, icon_h, pc, false);
     }
 
     const float nx = snap(icon_x + icon_w + icon_to_num);
-    const float ny = snap(center_y - num_sz.y * 0.50f);
+    const float ny = snap(icon_y + (icon_h - num_sz.y) * 0.50f);
     dl->AddText(f, num_px, ImVec2(nx, ny), ind.connected ? text_col : muted_col, num.c_str());
 
-    x = cb.x + chip_gap;
+    x = nx + num_sz.x + unit_gap;
     drawn++;
   }
 
@@ -477,18 +497,14 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     const char* label = "No Controller";
     const float lpx = S(14.5f);
     const ImVec2 lsz = f->CalcTextSizeA(lpx, FLT_MAX, 0.0f, label);
-    const float chip_w = pad_x + icon_w + icon_to_num + lsz.x + pad_x;
-    const ImVec2 ca(snap(left_x), snap(center_y - chip_h * 0.5f));
-    const ImVec2 cb(snap(left_x + chip_w), snap(center_y + chip_h * 0.5f));
-    dl->AddRectFilled(ca, cb, chip_fill, chip_r);
-    dl->AddRect(ca, cb, chip_border, chip_r, 0, S(1.0f));
     const float inner_top = center_y - total_inner_h * 0.5f;
-    const float icon_x = ca.x + pad_x;
+    const float icon_x = snap(left_x);
     const float icon_y = snap(inner_top + S(kLedStripHeight + kLedToIconGap));
     draw_leds(icon_x + icon_w * 0.5f, inner_top, 0, false, true);
-    const auto mc = ResolvePartColors(0, 0, dark_theme, 0.55f);
-    draw_pro_icon(ImVec2(snap(icon_x), icon_y), icon_w, icon_h, mc, true);
-    dl->AddText(f, lpx, ImVec2(snap(icon_x + icon_w + icon_to_num), snap(center_y - lsz.y * 0.50f)), muted_col, label);
+    const auto mc = ResolvePartColors(0, 0, dark_theme, 0.58f);
+    draw_pro_icon(ImVec2(icon_x, icon_y), icon_w, icon_h, mc, true);
+    dl->AddText(f, lpx, ImVec2(snap(icon_x + icon_w + icon_to_num), snap(icon_y + (icon_h - lsz.y) * 0.50f)),
+                muted_col, label);
   }
 #else
   (void)dl; (void)left_x; (void)center_y; (void)text_col; (void)muted_col; (void)dark_theme;

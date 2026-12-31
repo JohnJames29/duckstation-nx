@@ -64,7 +64,7 @@ std::atomic<u64> s_last_move_stamp{0};
 std::atomic<s64> s_last_move_ns{0};
 
 std::atomic<bool> s_music_enabled{true};
-std::atomic<float> s_music_volume{0.35f};
+std::atomic<float> s_music_volume{0.50f};
 std::atomic<bool> s_sfx_enabled{true};
 std::atomic<float> s_sfx_volume{0.65f};
 std::atomic<bool> s_ach_sfx_enabled{true};
@@ -200,8 +200,8 @@ void UIAudioThread(void*)
         for (u32 i = 0; i < s_ui_frames_per_buf; i++)
         {
           s_bgm_fade += (music_target - s_bgm_fade) * 0.00018f;
-          mix[i * 2 + 0] *= s_bgm_fade * 0.36f;
-          mix[i * 2 + 1] *= s_bgm_fade * 0.36f;
+          mix[i * 2 + 0] *= s_bgm_fade * 0.58f;
+          mix[i * 2 + 1] *= s_bgm_fade * 0.58f;
         }
       }
       else

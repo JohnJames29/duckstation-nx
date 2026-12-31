@@ -279,9 +279,11 @@ bool SwitchInputSource::RefreshTopology()
 
     if (data.has_style_event) eventWait(&data.style_event,0);
     if(id_changed || connected!=data.connected || style!=data.style) {
-      SwitchStartup::Detail("controller player=%u native_id=%u connected=%u style=0x%x l=0x%08x r=0x%08x fk=0x%08x",
+      SwitchStartup::Detail("controller player=%u native_id=%u connected=%u style=0x%x l=0x%08x/0x%08x r=0x%08x/0x%08x fk=0x%08x/0x%08x",
           i+1,static_cast<unsigned>(id),connected?1:0,style,
-          ind.left_body_rgba,ind.right_body_rgba,ind.single_body_rgba);
+          ind.left_body_rgba,ind.left_btn_rgba,
+          ind.right_body_rgba,ind.right_btn_rgba,
+          ind.single_body_rgba,ind.single_btn_rgba);
       ReleaseState(i);
       data.connected=connected; data.style=style;
       data.layout=(style&HidNpadStyleTag_NpadJoyLeft)?Layout::Left:

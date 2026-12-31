@@ -27,7 +27,7 @@ enum class Sfx : u8
 struct Config
 {
   bool music_enabled = true;
-  u32 music_volume = 35; // 0..100
+  u32 music_volume = 50; // 0..100
   bool sfx_enabled = true;
   u32 sfx_volume = 65;   // 0..100
   bool achievement_sfx_enabled = true;
