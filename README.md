@@ -97,6 +97,14 @@ DuckStation-NX installs to `sdmc:/switch/duckstation-nx/` so it does **not** ove
 
 ---
 
+## Known Limitations
+
+- **Single horizontal Joy-Con:** Provides one analog stick (no right analog stick) for PS1 games that rely on dual-stick controls.
+- **RetroAchievements Hardcore mode:** Intentionally blocks cheats and save-state loading while active.
+- **Online features are optional:** RetroAchievements sync and SteamGridDB artwork search require Wi-Fi (and your own SteamGridDB API key for artwork search).
+
+---
+
 ## Troubleshooting
 
 - **Crashes or black screen on launch:** Ensure you launched in **full-RAM mode** (title takeover), not Album/applet mode.
