@@ -1,13 +1,9 @@
 ﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 296 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M122 26 H68 A40 40 0 0 0 28 66 V188 A44 44 0 0 0 72 232 H122 Z" stroke-width="12.5"/>
-  <path d="M174 26 H228 A40 40 0 0 1 268 66 V188 A44 44 0 0 1 224 232 H174 Z" stroke-width="12.5"/>
-  <path d="M36 25 C50 15 80 13 102 20 M260 25 C246 15 216 13 194 20" stroke-width="9"/>
-  <line x1="98" y1="52" x2="112" y2="52" stroke-width="9"/>
-  <circle cx="73" cy="88" r="18" stroke-width="12.5"/>
-  <circle cx="75" cy="136" r="7.6" stroke-width="9"/><circle cx="75" cy="176" r="7.6" stroke-width="9"/><circle cx="55" cy="156" r="7.6" stroke-width="9"/><circle cx="95" cy="156" r="7.6" stroke-width="9"/>
-  <rect x="87" y="196" width="13" height="13" stroke-width="9"/>
-  <path d="M185 52 H199 M192 45 V59" stroke-width="9"/>
-  <circle cx="221" cy="70" r="7.6" stroke-width="9"/><circle cx="221" cy="110" r="7.6" stroke-width="9"/><circle cx="201" cy="90" r="7.6" stroke-width="9"/><circle cx="241" cy="90" r="7.6" stroke-width="9"/>
-  <circle cx="223" cy="156" r="18" stroke-width="12.5"/>
-  <circle cx="200" cy="202" r="9" stroke-width="9"/><circle cx="200" cy="202" r="4.2" fill="currentColor" stroke="none"/>
+  <path d="M122 26 H68 A40 40 0 0 0 28 66 V188 A44 44 0 0 0 72 232 H122 Z" stroke-width="11.5"/>
+  <path d="M174 26 H228 A40 40 0 0 1 268 66 V188 A44 44 0 0 1 224 232 H174 Z" stroke-width="11.5"/>
+  <path d="M36 25 C50 15 80 13 102 20 M260 25 C246 15 216 13 194 20" stroke-width="8.5"/>
+  <circle cx="73" cy="88" r="19" stroke-width="9"/>
+  <circle cx="75" cy="140" r="7.5" stroke-width="7.5"/><circle cx="75" cy="180" r="7.5" stroke-width="7.5"/><circle cx="55" cy="160" r="7.5" stroke-width="7.5"/><circle cx="95" cy="160" r="7.5" stroke-width="7.5"/>
+  <circle cx="221" cy="70" r="7.5" stroke-width="7.5"/><circle cx="221" cy="110" r="7.5" stroke-width="7.5"/><circle cx="201" cy="90" r="7.5" stroke-width="7.5"/><circle cx="241" cy="90" r="7.5" stroke-width="7.5"/>
+  <circle cx="223" cy="160" r="19" stroke-width="9"/>
 </svg>

@@ -1,8 +1,8 @@
 ﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 144" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M94 128 C56 130 26 108 16 72" stroke-width="8.5"/>
-  <path d="M18 16 H366 V68 A56 56 0 0 1 310 124 H74 A56 56 0 0 1 18 68 Z" stroke-width="11.5"/>
-  <line x1="46" y1="38" x2="66" y2="38" stroke-width="8.5"/>
-  <circle cx="114" cy="68" r="23" stroke-width="11.5"/>
-  <circle cx="216" cy="41" r="10.5" stroke-width="8.5"/><circle cx="216" cy="95" r="10.5" stroke-width="8.5"/><circle cx="189" cy="68" r="10.5" stroke-width="8.5"/><circle cx="243" cy="68" r="10.5" stroke-width="8.5"/>
-  <rect x="276" y="58" width="19" height="19" stroke-width="8.5"/>
+  <path d="M94 128 C56 130 26 108 16 72" stroke-width="8"/>
+  <path d="M18 16 H366 V68 A56 56 0 0 1 310 124 H74 A56 56 0 0 1 18 68 Z" stroke-width="10.5"/>
+  <line x1="46" y1="38" x2="66" y2="38" stroke-width="8"/>
+  <circle cx="114" cy="68" r="23" stroke-width="8.5"/>
+  <circle cx="216" cy="41" r="9.5" stroke-width="7.5"/><circle cx="216" cy="95" r="9.5" stroke-width="7.5"/><circle cx="189" cy="68" r="9.5" stroke-width="7.5"/><circle cx="243" cy="68" r="9.5" stroke-width="7.5"/>
+  <rect x="276" y="58" width="19" height="19" stroke-width="7.5"/>
 </svg>

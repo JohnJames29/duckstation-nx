@@ -1,7 +1,12 @@
 ﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M102 26 H54 A40 40 0 0 0 14 66 V188 A44 44 0 0 0 58 232 H102 Z" stroke-width="12"/>
-  <path d="M474 26 H522 A40 40 0 0 1 562 66 V188 A44 44 0 0 1 518 232 H474 Z" stroke-width="12"/>
-  <rect x="102" y="26" width="372" height="206" stroke-width="12"/>
-  <rect x="124" y="46" width="328" height="166" stroke-width="9.5"/>
-  <line x1="116" y1="20" x2="146" y2="20" stroke-width="9.5"/>
+  <path d="M102 26 H54 A40 40 0 0 0 14 66 V188 A44 44 0 0 0 58 232 H102 Z" stroke-width="11.5"/>
+  <path d="M474 26 H522 A40 40 0 0 1 562 66 V188 A44 44 0 0 1 518 232 H474 Z" stroke-width="11.5"/>
+  <path d="M22 25 C36 15 66 13 88 20 M554 25 C540 15 510 13 488 20" stroke-width="8.5"/>
+  <rect x="102" y="26" width="372" height="206" stroke-width="11.5"/>
+  <rect x="126" y="48" width="324" height="162" stroke-width="8.5"/>
+  <line x1="116" y1="20" x2="146" y2="20" stroke-width="8"/>
+  <circle cx="56" cy="88" r="18" stroke-width="9"/>
+  <circle cx="58" cy="141" r="7.2" stroke-width="7.5"/><circle cx="58" cy="179" r="7.2" stroke-width="7.5"/><circle cx="39" cy="160" r="7.2" stroke-width="7.5"/><circle cx="77" cy="160" r="7.2" stroke-width="7.5"/>
+  <circle cx="518" cy="71" r="7.2" stroke-width="7.5"/><circle cx="518" cy="109" r="7.2" stroke-width="7.5"/><circle cx="499" cy="90" r="7.2" stroke-width="7.5"/><circle cx="537" cy="90" r="7.2" stroke-width="7.5"/>
+  <circle cx="520" cy="160" r="18" stroke-width="9"/>
 </svg>

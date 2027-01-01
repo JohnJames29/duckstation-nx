@@ -31,22 +31,14 @@ enum class PromptIcon : u8
 
 enum class ControllerLayer : u8
 {
-  ProBody,
-  ProLines,
-  PairLeftBody,
-  PairLeftLines,
-  PairRightBody,
-  PairRightLines,
-  HorizLeftBody,
-  HorizLeftLines,
-  HorizRightBody,
-  HorizRightLines,
-  HandheldTabletBody,
-  HandheldTabletLines,
-  HandheldLeftBody,
-  HandheldLeftLines,
-  HandheldRightBody,
-  HandheldRightLines,
+  Pro,
+  PairLeft,
+  PairRight,
+  HorizLeft,
+  HorizRight,
+  HandheldTablet,
+  HandheldLeft,
+  HandheldRight,
   Count
 };
 

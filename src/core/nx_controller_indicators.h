@@ -72,6 +72,51 @@ inline float Luminance(Rgba c)
   return (0.299f * c.r + 0.587f * c.g + 0.114f * c.b) / 255.0f;
 }
 
+inline ImU32 ResolveOutlineColor(uint32_t raw_body, bool dark_theme, float alpha_scale = 1.0f)
+{
+  const float a = std::clamp(alpha_scale, 0.0f, 1.0f);
+  const auto byte_a = [a](uint8_t base) {
+    return static_cast<uint8_t>(std::clamp(std::lround(base * a), 0L, 255L));
+  };
+
+  const ImU32 neutral =
+    dark_theme ? IM_COL32(232, 240, 252, byte_a(255)) : IM_COL32(26, 36, 54, byte_a(255));
+
+  const Rgba body = UnpackSwitchRgba(raw_body);
+  if (!body.IsValid())
+    return neutral;
+
+  const uint8_t cmax = std::max({body.r, body.g, body.b});
+  const uint8_t cmin = std::min({body.r, body.g, body.b});
+  const int chroma = static_cast<int>(cmax) - static_cast<int>(cmin);
+  if (chroma < 38)
+    return neutral; // Neutral black/grey/white shells use crisp theme outline
+
+  float r = body.r;
+  float g = body.g;
+  float b = body.b;
+  const float lum = Luminance(body);
+
+  if (dark_theme && lum < 0.36f)
+  {
+    const float lift = (0.42f - lum) / std::max(0.01f, 1.0f - lum);
+    r += (255.0f - r) * lift;
+    g += (255.0f - g) * lift;
+    b += (255.0f - b) * lift;
+  }
+  else if (!dark_theme && lum > 0.56f)
+  {
+    const float scale = 0.48f / lum;
+    r *= scale;
+    g *= scale;
+    b *= scale;
+  }
+
+  return IM_COL32(static_cast<uint8_t>(std::clamp(std::lround(r), 0L, 255L)),
+                  static_cast<uint8_t>(std::clamp(std::lround(g), 0L, 255L)),
+                  static_cast<uint8_t>(std::clamp(std::lround(b), 0L, 255L)), byte_a(255));
+}
+
 struct ResolvedStyleColors
 {
   ImU32 body;
@@ -82,72 +127,9 @@ struct ResolvedStyleColors
 inline ResolvedStyleColors ResolvePartColors(uint32_t raw_body, uint32_t raw_btn, bool dark_theme,
                                              float alpha_scale = 1.0f)
 {
-  const float a = std::clamp(alpha_scale, 0.0f, 1.0f);
-  const auto byte_a = [a](uint8_t base) {
-    return static_cast<uint8_t>(std::clamp(std::lround(base * a), 0L, 255L));
-  };
-
-  Rgba body = UnpackSwitchRgba(raw_body);
-  if (body.IsValid())
-  {
-    // Lift charcoal/matte-black shells gently while preserving vibrant & white Joy-Con hues 100%.
-    if (dark_theme && Luminance(body) < 0.25f)
-    {
-      body.r = static_cast<uint8_t>(body.r + (0x56 - body.r) * 0.34f);
-      body.g = static_cast<uint8_t>(body.g + (0x61 - body.g) * 0.34f);
-      body.b = static_cast<uint8_t>(body.b + (0x73 - body.b) * 0.34f);
-    }
-    else if (!dark_theme && Luminance(body) < 0.30f)
-    {
-      body.r = static_cast<uint8_t>(body.r + (0x92 - body.r) * 0.42f);
-      body.g = static_cast<uint8_t>(body.g + (0x9B - body.g) * 0.42f);
-      body.b = static_cast<uint8_t>(body.b + (0xAA - body.b) * 0.42f);
-    }
-  }
-  else
-  {
-    body = dark_theme ? Rgba{72, 79, 92, 255} : Rgba{110, 118, 130, 255};
-  }
-
-  const float body_lum = Luminance(body);
-
-  Rgba outline{};
-  if (dark_theme)
-  {
-    if (body_lum < 0.42f)
-      outline = {224, 234, 248, byte_a(255)};
-    else
-      outline = {22, 27, 36, byte_a(255)};
-  }
-  else
-  {
-    outline = {24, 34, 52, byte_a(255)};
-  }
-
-  Rgba btn = UnpackSwitchRgba(raw_btn);
-  Rgba detail{};
-  if (dark_theme)
-  {
-    if (btn.IsValid() && std::fabs(Luminance(btn) - body_lum) >= 0.25f)
-      detail = btn;
-    else if (body_lum >= 0.42f)
-      detail = {22, 27, 36, 255};
-    else
-      detail = {224, 234, 248, 255};
-  }
-  else
-  {
-    if (body_lum >= 0.32f)
-      detail = {24, 34, 52, 255};
-    else
-      detail = {236, 242, 250, 255};
-  }
-
-  return {
-    IM_COL32(body.r, body.g, body.b, byte_a(255)),
-    IM_COL32(detail.r, detail.g, detail.b, byte_a(255)),
-    IM_COL32(outline.r, outline.g, outline.b, outline.a),
-  };
+  (void)raw_btn;
+  const ImU32 out = ResolveOutlineColor(raw_body, dark_theme, alpha_scale);
+  return {out, out, out};
 }
 
 // Nintendo Switch 4-LED player assignment pattern (0-based player index 0..7).
@@ -167,23 +149,24 @@ inline uint8_t PlayerLedMask(uint32_t player_index)
   }
 }
 
-inline constexpr float kUnitSpacing = 22.0f;
+inline constexpr float kUnitSpacing = 24.0f;
 inline constexpr float kChipSpacing = kUnitSpacing;
-inline constexpr float kIconHeight = 27.0f;
+inline constexpr float kIconHeight = 34.0f;
+inline constexpr float kHorizIconHeight = 20.6f;
 inline constexpr float kLedStripHeight = 4.5f;
-inline constexpr float kLedToIconGap = 3.5f;
+inline constexpr float kLedToIconGap = 4.0f;
 
 inline float IconLogicalWidth(ControllerKind kind)
 {
   switch (kind)
   {
-    case ControllerKind::Handheld:              return 60.5f; // 576 / 256 * 27
-    case ControllerKind::JoyConPair:            return 31.0f; // 296 / 256 * 27
+    case ControllerKind::Handheld:              return 76.5f;  // 576 / 256 * 34.0
+    case ControllerKind::JoyConPair:            return 39.3f;  // 296 / 256 * 34.0
     case ControllerKind::JoyConLeftHorizontal:
-    case ControllerKind::JoyConRightHorizontal: return 44.0f; // 384 / 144 * 16.5
+    case ControllerKind::JoyConRightHorizontal: return 55.0f;  // 384 / 144 * 20.625
     case ControllerKind::ProController:
     case ControllerKind::None:
-    default:                                    return 37.0f; // 352 / 256 * 27
+    default:                                    return 46.75f; // 352 / 256 * 34.0
   }
 }
 

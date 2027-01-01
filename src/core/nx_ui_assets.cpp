@@ -54,22 +54,14 @@ constexpr std::array<const char*, static_cast<size_t>(PromptIcon::Count)> kPromp
 };
 
 constexpr std::array<const char*, static_cast<size_t>(ControllerLayer::Count)> kControllerLayerFiles = {
-  "nx/controllers/pro_body.png",
-  "nx/controllers/pro_lines.png",
-  "nx/controllers/pair_left_body.png",
-  "nx/controllers/pair_left_lines.png",
-  "nx/controllers/pair_right_body.png",
-  "nx/controllers/pair_right_lines.png",
-  "nx/controllers/horiz_left_body.png",
-  "nx/controllers/horiz_left_lines.png",
-  "nx/controllers/horiz_right_body.png",
-  "nx/controllers/horiz_right_lines.png",
-  "nx/controllers/handheld_tablet_body.png",
-  "nx/controllers/handheld_tablet_lines.png",
-  "nx/controllers/handheld_left_body.png",
-  "nx/controllers/handheld_left_lines.png",
-  "nx/controllers/handheld_right_body.png",
-  "nx/controllers/handheld_right_lines.png",
+  "nx/controllers/pro_outline.png",
+  "nx/controllers/pair_left_outline.png",
+  "nx/controllers/pair_right_outline.png",
+  "nx/controllers/horiz_left_outline.png",
+  "nx/controllers/horiz_right_outline.png",
+  "nx/controllers/handheld_tablet_outline.png",
+  "nx/controllers/handheld_left_outline.png",
+  "nx/controllers/handheld_right_outline.png",
 };
 
 constexpr std::array<const char*, static_cast<size_t>(TrophyIcon::Count)> kTrophyFiles = {
@@ -237,10 +229,10 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
   const auto snap = [](float v) { return std::floor(v + 0.5f); };
 
   const float unit_gap = S(kUnitSpacing);
-  const float icon_to_num = S(6.5f);
-  const float num_px = S(15.5f);
-  const float led_sz = S(4.0f);
-  const float led_gap = S(2.8f);
+  const float icon_to_num = S(7.5f);
+  const float num_px = S(17.5f);
+  const float led_sz = S(4.5f);
+  const float led_gap = S(3.2f);
   const float led_row_w = led_sz * 4.0f + led_gap * 3.0f;
   const float icon_h = S(kIconHeight);
   const float total_inner_h = S(kLedStripHeight + kLedToIconGap + kIconHeight);
@@ -267,11 +259,6 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
                             IM_COL32(92, 230, 118, 56), 12);
       dl->AddRectFilled(la, lb, lit ? (active ? led_on : led_on_inactive) : led_off, S(1.0f));
     }
-  };
-
-  const auto with_alpha = [](ImU32 col, float scale) -> ImU32 {
-    const ImU32 a = static_cast<ImU32>(std::clamp(std::lround(((col >> IM_COL32_A_SHIFT) & 0xFFu) * scale), 0L, 255L));
-    return (col & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
   };
 
   float x = left_x;
@@ -303,81 +290,40 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     {
       const ImVec2 a(icon_x, icon_y);
       const ImVec2 b(icon_x + icon_w, icon_y + icon_h);
-      const ImU32 tab_body = dark_theme ? IM_COL32(24, 30, 42, static_cast<int>(255 * alpha))
-                                        : IM_COL32(78, 88, 104, static_cast<int>(255 * alpha));
-      const ImU32 tab_line = dark_theme ? IM_COL32(220, 230, 245, static_cast<int>(255 * alpha))
-                                        : IM_COL32(24, 34, 52, static_cast<int>(255 * alpha));
-      draw_layer(ControllerLayer::HandheldTabletBody, a, b, tab_body);
-      draw_layer(ControllerLayer::HandheldTabletLines, a, b, tab_line);
-
-      const auto lc = ResolvePartColors(ind.left_body_rgba, ind.left_btn_rgba, dark_theme, alpha);
-      const auto rc = ResolvePartColors(ind.right_body_rgba, ind.right_btn_rgba, dark_theme, alpha);
-      if (ind.halves_mask & 0x1)
-      {
-        draw_layer(ControllerLayer::HandheldLeftBody, a, b, lc.body);
-        draw_layer(ControllerLayer::HandheldLeftLines, a, b, lc.detail);
-      }
-      else
-      {
-        draw_layer(ControllerLayer::HandheldLeftLines, a, b, with_alpha(lc.outline, 0.42f));
-      }
-      if (ind.halves_mask & 0x2)
-      {
-        draw_layer(ControllerLayer::HandheldRightBody, a, b, rc.body);
-        draw_layer(ControllerLayer::HandheldRightLines, a, b, rc.detail);
-      }
-      else
-      {
-        draw_layer(ControllerLayer::HandheldRightLines, a, b, with_alpha(rc.outline, 0.42f));
-      }
+      draw_layer(ControllerLayer::HandheldTablet, a, b, ResolveOutlineColor(0, dark_theme, alpha));
+      draw_layer(ControllerLayer::HandheldLeft, a, b,
+                 ResolveOutlineColor(ind.left_body_rgba, dark_theme,
+                                     (ind.halves_mask & 0x1) ? alpha : alpha * 0.36f));
+      draw_layer(ControllerLayer::HandheldRight, a, b,
+                 ResolveOutlineColor(ind.right_body_rgba, dark_theme,
+                                     (ind.halves_mask & 0x2) ? alpha : alpha * 0.36f));
     }
     else if (kind == ControllerKind::JoyConPair)
     {
       const ImVec2 a(icon_x, icon_y);
       const ImVec2 b(icon_x + icon_w, icon_y + icon_h);
-      const auto lc = ResolvePartColors(ind.left_body_rgba, ind.left_btn_rgba, dark_theme, alpha);
-      const auto rc = ResolvePartColors(ind.right_body_rgba, ind.right_btn_rgba, dark_theme, alpha);
-      if (ind.halves_mask & 0x1)
-      {
-        draw_layer(ControllerLayer::PairLeftBody, a, b, lc.body);
-        draw_layer(ControllerLayer::PairLeftLines, a, b, lc.detail);
-      }
-      else
-      {
-        draw_layer(ControllerLayer::PairLeftLines, a, b, with_alpha(lc.outline, 0.42f));
-      }
-      if (ind.halves_mask & 0x2)
-      {
-        draw_layer(ControllerLayer::PairRightBody, a, b, rc.body);
-        draw_layer(ControllerLayer::PairRightLines, a, b, rc.detail);
-      }
-      else
-      {
-        draw_layer(ControllerLayer::PairRightLines, a, b, with_alpha(rc.outline, 0.42f));
-      }
+      draw_layer(ControllerLayer::PairLeft, a, b,
+                 ResolveOutlineColor(ind.left_body_rgba, dark_theme,
+                                     (ind.halves_mask & 0x1) ? alpha : alpha * 0.36f));
+      draw_layer(ControllerLayer::PairRight, a, b,
+                 ResolveOutlineColor(ind.right_body_rgba, dark_theme,
+                                     (ind.halves_mask & 0x2) ? alpha : alpha * 0.36f));
     }
     else if (kind == ControllerKind::JoyConLeftHorizontal || kind == ControllerKind::JoyConRightHorizontal)
     {
       const bool is_left = (kind == ControllerKind::JoyConLeftHorizontal);
       const u32 body_raw = is_left ? (ind.left_body_rgba ? ind.left_body_rgba : ind.single_body_rgba)
                                    : (ind.right_body_rgba ? ind.right_body_rgba : ind.single_body_rgba);
-      const u32 btn_raw = is_left ? (ind.left_btn_rgba ? ind.left_btn_rgba : ind.single_btn_rgba)
-                                  : (ind.right_btn_rgba ? ind.right_btn_rgba : ind.single_btn_rgba);
-      const auto jc = ResolvePartColors(body_raw, btn_raw, dark_theme, alpha);
-      const float h_jc = S(16.5f);
+      const float h_jc = S(kHorizIconHeight);
       const float hy0 = snap(icon_y + (icon_h - h_jc) * 0.5f);
-      const ImVec2 a(icon_x, hy0);
-      const ImVec2 b(icon_x + icon_w, hy0 + h_jc);
-      draw_layer(is_left ? ControllerLayer::HorizLeftBody : ControllerLayer::HorizRightBody, a, b, jc.body);
-      draw_layer(is_left ? ControllerLayer::HorizLeftLines : ControllerLayer::HorizRightLines, a, b, jc.detail);
+      draw_layer(is_left ? ControllerLayer::HorizLeft : ControllerLayer::HorizRight,
+                 ImVec2(icon_x, hy0), ImVec2(icon_x + icon_w, hy0 + h_jc),
+                 ResolveOutlineColor(body_raw, dark_theme, alpha));
     }
     else
     {
-      const auto pc = ResolvePartColors(ind.single_body_rgba, ind.single_btn_rgba, dark_theme, alpha);
-      const ImVec2 a(icon_x, icon_y);
-      const ImVec2 b(icon_x + icon_w, icon_y + icon_h);
-      draw_layer(ControllerLayer::ProBody, a, b, pc.body);
-      draw_layer(ControllerLayer::ProLines, a, b, pc.detail);
+      draw_layer(ControllerLayer::Pro, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_w, icon_y + icon_h),
+                 ResolveOutlineColor(ind.single_body_rgba, dark_theme, alpha));
     }
 
     const float nx = snap(icon_x + icon_w + icon_to_num);
@@ -392,15 +338,14 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
   {
     const float icon_w = S(IconLogicalWidth(ControllerKind::ProController));
     const char* label = "No Controller";
-    const float lpx = S(14.5f);
+    const float lpx = S(15.5f);
     const ImVec2 lsz = f->CalcTextSizeA(lpx, FLT_MAX, 0.0f, label);
     const float inner_top = center_y - total_inner_h * 0.5f;
     const float icon_x = snap(left_x);
     const float icon_y = snap(inner_top + S(kLedStripHeight + kLedToIconGap));
     draw_leds(icon_x + icon_w * 0.5f, inner_top, 0, false, true);
-    const auto mc = ResolvePartColors(0, 0, dark_theme, 0.52f);
-    draw_layer(ControllerLayer::ProLines, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_w, icon_y + icon_h),
-               mc.outline);
+    draw_layer(ControllerLayer::Pro, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_w, icon_y + icon_h),
+               ResolveOutlineColor(0, dark_theme, 0.48f));
     dl->AddText(f, lpx, ImVec2(snap(icon_x + icon_w + icon_to_num), snap(icon_y + (icon_h - lsz.y) * 0.50f)),
                 muted_col, label);
   }

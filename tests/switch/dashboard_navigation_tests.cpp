@@ -245,38 +245,42 @@ static int TestControllerIndicators()
     c++;
   }
 
-  // Theme-safe contrast resolution: preserve Neon Blue hue, lift black Pro on Dark OLED, outline White on Light
-  const auto blue_dark = ResolvePartColors(0xFFE6B90Au, 0xFF1E1E1Eu, true);
-  if ((blue_dark.body & 0xFFu) != 0x0A || ((blue_dark.body >> 16) & 0xFFu) != 0xE6) return -13;
-  const auto blk_dark = ResolvePartColors(0xFF141414u, 0xFF1E1E1Eu, true);
-  const float blk_body_l = Luminance({static_cast<uint8_t>(blk_dark.body & 0xFF), static_cast<uint8_t>((blk_dark.body >> 8) & 0xFF), static_cast<uint8_t>((blk_dark.body >> 16) & 0xFF), 255});
-  const float blk_det_l = Luminance({static_cast<uint8_t>(blk_dark.detail & 0xFF), static_cast<uint8_t>((blk_dark.detail >> 8) & 0xFF), static_cast<uint8_t>((blk_dark.detail >> 16) & 0xFF), 255});
-  if (blk_body_l <= Luminance({0x14, 0x14, 0x14, 255})) return -14;
-  if (std::fabs(blk_det_l - blk_body_l) < 0.18f) return -15;
-  const auto wht_light = ResolvePartColors(0xFFE6E6E6u, 0xFFDCDCDCu, false);
-  const uint8_t wht_out_a = static_cast<uint8_t>((wht_light.outline >> 24) & 0xFF);
-  const float wht_body_l = Luminance({static_cast<uint8_t>(wht_light.body & 0xFF), static_cast<uint8_t>((wht_light.body >> 8) & 0xFF), static_cast<uint8_t>((wht_light.body >> 16) & 0xFF), 255});
-  const float wht_det_l = Luminance({static_cast<uint8_t>(wht_light.detail & 0xFF), static_cast<uint8_t>((wht_light.detail >> 8) & 0xFF), static_cast<uint8_t>((wht_light.detail >> 16) & 0xFF), 255});
-  if (wht_out_a < 150) return -16;
-  if (std::fabs(wht_det_l - wht_body_l) < 0.18f) return -17;
-  c += 5;
+  // Hollow outline color rules:
+  // - Neutral black/charcoal/white shells -> light outline on Dark, dark outline on Light/Anniversary
+  // - Chromatic Joy-Con shells preserve exact hue (Neon Blue, Neon Red), Neon Yellow darkens on Light
+  const auto lum_of = [](ImU32 col) {
+    return Luminance({static_cast<uint8_t>(col & 0xFFu),
+                      static_cast<uint8_t>((col >> 8) & 0xFFu),
+                      static_cast<uint8_t>((col >> 16) & 0xFFu), 255});
+  };
+  const ImU32 blk_dark = ResolveOutlineColor(0xFF141414u, true);
+  const ImU32 char_dark = ResolveOutlineColor(0xFF3C3C3Cu, true);
+  const ImU32 wht_dark = ResolveOutlineColor(0xFFE6E6E6u, true);
+  if (lum_of(blk_dark) < 0.85f || lum_of(char_dark) < 0.85f || lum_of(wht_dark) < 0.85f) return -13;
 
-  const auto charcoal_dark = ResolvePartColors(0xFF313131u, 0xFF141414u, true);
-  const float char_body_l = Luminance({static_cast<uint8_t>(charcoal_dark.body & 0xFF), static_cast<uint8_t>((charcoal_dark.body >> 8) & 0xFF), static_cast<uint8_t>((charcoal_dark.body >> 16) & 0xFF), 255});
-  if (char_body_l <= Luminance({0x31, 0x31, 0x31, 255})) return -19;
-  c += 1;
+  const ImU32 blk_light = ResolveOutlineColor(0xFF141414u, false);
+  const ImU32 char_light = ResolveOutlineColor(0xFF3C3C3Cu, false);
+  const ImU32 wht_light = ResolveOutlineColor(0xFFE6E6E6u, false);
+  if (lum_of(blk_light) > 0.20f || lum_of(char_light) > 0.20f || lum_of(wht_light) > 0.20f) return -14;
+  c += 2;
 
-  // Verify light-theme dark Pro Controller lifts cleanly and uses dark slate lines (not white sticker edge)
-  const auto pro_light = ResolvePartColors(0xFF3C3C3Cu, 0xFF141414u, false);
-  const float pl_body_l = Luminance({static_cast<uint8_t>(pro_light.body & 0xFF), static_cast<uint8_t>((pro_light.body >> 8) & 0xFF), static_cast<uint8_t>((pro_light.body >> 16) & 0xFF), 255});
-  const float pl_det_l = Luminance({static_cast<uint8_t>(pro_light.detail & 0xFF), static_cast<uint8_t>((pro_light.detail >> 8) & 0xFF), static_cast<uint8_t>((pro_light.detail >> 16) & 0xFF), 255});
-  if (pl_body_l <= Luminance({0x3C, 0x3C, 0x3C, 255}) || pl_det_l >= 0.25f) return -20;
-  c += 1;
+  const ImU32 blue_dark = ResolveOutlineColor(0xFFE6B90Au, true);
+  const ImU32 blue_light = ResolveOutlineColor(0xFFE6B90Au, false);
+  if ((blue_dark & 0xFFu) != 0x0A || ((blue_dark >> 16) & 0xFFu) != 0xE6 || blue_dark != blue_light) return -15;
+  const ImU32 red_dark = ResolveOutlineColor(0xFF283CFFu, true);
+  const ImU32 red_light = ResolveOutlineColor(0xFF283CFFu, false);
+  if ((red_dark & 0xFFu) != 0xFF || ((red_dark >> 16) & 0xFFu) != 0x28 || red_dark != red_light) return -16;
+  const ImU32 yel_dark = ResolveOutlineColor(0xFF00FFE6u, true);
+  const ImU32 yel_light = ResolveOutlineColor(0xFF00FFE6u, false);
+  if (lum_of(yel_dark) < 0.70f || lum_of(yel_light) > 0.52f) return -17;
+  c += 3;
 
-  // Compact width budget: 4 standalone icons fit cleanly inside left ~360px
-  const float four_w = 4.0f * (IconLogicalWidth(ControllerKind::ProController) + 6.5f + 9.0f) + 3.0f * kUnitSpacing;
+  // Verify +25% logical dimensions and 4-player standalone width budget (< 360px)
+  if (kIconHeight < 33.0f || IconLogicalWidth(ControllerKind::ProController) < 45.0f ||
+      IconLogicalWidth(ControllerKind::Handheld) < 75.0f) return -19;
+  const float four_w = 4.0f * (IconLogicalWidth(ControllerKind::ProController) + 7.5f + 10.0f) + 3.0f * kUnitSpacing;
   if (four_w >= 360.0f) return -18;
-  c += 1;
+  c += 2;
 
   return c;
 }
