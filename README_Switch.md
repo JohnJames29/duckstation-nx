@@ -1,6 +1,6 @@
 # DuckStation-NX (Nintendo Switch)
 
-See [`README.md`](README.md) for the full DuckStation-NX `v0.71.0` documentation, installation/upgrade guide, controls reference (including single horizontal Joy-Con `SL`/`SR` and Quick Menu shortcuts), recommended settings, troubleshooting, build instructions, credits, and licensing.
+See [`README.md`](README.md) for the full DuckStation-NX documentation, installation/upgrade guide, controls reference (including single horizontal Joy-Con `SL`/`SR` and Quick Menu shortcuts), recommended settings, troubleshooting, build instructions, credits, and licensing.
 
 Additional technical documentation:
 - [`docs/nx-visual-assets.md`](docs/nx-visual-assets.md) — Kenney Input Prompts (CC0), traced hollow controller outlines, and trophy assets.

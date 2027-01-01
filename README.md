@@ -21,7 +21,7 @@ DuckStation-NX brings DuckStation's PlayStation 1 compatibility and accuracy int
   - Dynamic **Home** showcase that updates artwork, game details, region, playtime, and Resume preview as you browse.
   - Subtle, animated PlayStation-symbol ambient background (can be reduced or turned off in Settings).
 - **Three Built-In Themes**
-  - **DuckStation Dark** (OLED-friendly), **DuckStation Light** (soft light grey), and **PlayStation 30th Anniversary**.
+  - **DuckStation Dark** (deep dark slate), **DuckStation Light** (soft light grey), and **PlayStation 30th Anniversary**.
 - **Complete Controller & Touchscreen Support**
   - Every menu, setting, slider, and dialog works with a controller alone — touchscreen is always optional.
   - Smooth capacitive touch support with tap, drag/swipe scrolling, long-press options, and captured slider dragging that won't accidentally scroll menus or select items underneath.
@@ -47,7 +47,7 @@ DuckStation-NX brings DuckStation's PlayStation 1 compatibility and accuracy int
 
 ### Fresh Installation
 1. Make sure your Switch is running up-to-date Atmosphère CFW.
-2. Extract `DuckStation-NX-v0.71.0.zip` to the root of your SD card so the executable is placed at:
+2. Extract the latest release archive to the root of your SD card so the executable is placed at:
    ```text
    sdmc:/switch/duckstation-nx/duckstation.nro
    ```
@@ -61,7 +61,7 @@ Close DuckStation-NX completely, then overwrite `sdmc:/switch/duckstation-nx/duc
 ### Migrating from a Previous `/switch/duckstation/` Installation
 DuckStation-NX installs to `sdmc:/switch/duckstation-nx/` so it does **not** overwrite a previous `/switch/duckstation/` installation. To migrate safely without losing data:
 1. **Back up** your existing `sdmc:/switch/duckstation/` folder (and any separate DuckStation data folder you use) to your PC first.
-2. Extract `DuckStation-NX-v0.71.0.zip` to the SD card root so the new build is at `sdmc:/switch/duckstation-nx/duckstation.nro`.
+2. Extract the latest release archive to the SD card root so the new build is at `sdmc:/switch/duckstation-nx/duckstation.nro`.
 3. Copy your existing user data (`bios/`, `memcards/`, `savestates/`, `covers/`, `cheats/`, `settings.ini`, and achievement caches if stored inside your old folder) into the matching location used by your new install — or point **Settings → System → BIOS** / **Settings → Save Manager** / **Settings → Manage Games** directly to your existing folders.
 4. Launch the new build in full-RAM mode and verify your games, saves, memory cards, and settings load correctly before removing the old installation (you can also keep both side by side).
 5. If you created old HOME forwarders pointing to `/switch/duckstation/duckstation.nro`, recreate them from **Library → Options (X) → HOME Forwarder** so they launch the updated build.
@@ -88,23 +88,12 @@ DuckStation-NX installs to `sdmc:/switch/duckstation-nx/` so it does **not** ove
 
 ## Recommended Stock-Clock Settings
 
-- **Internal Resolution:** `1x (Native)` or `2x` is recommended for most games at stock Switch clocks. Higher scales (`3x`–`5x`) improve sharpness on lighter titles, but speed varies by game and demanding 3D titles may slow down without lowering resolution.
+- **Internal Resolution:** `1x (Native)` through `5x (1080p)` run smoothly across most games at stock Switch clocks; lower it per-game via **Quick Menu → Quick Settings** if a particularly demanding title slows down.
 - **Aspect Ratio:** `Auto` / `4:3` for original proportions, or `16:9` paired with **Widescreen Enhancement** for compatible 3D games.
 - **Texture Filtering:** `Nearest-Neighbor` (crisp retro pixels) or `Bilinear` (softer textures).
 - **PGXP Geometry Correction:** Try `On` for 3D games to reduce polygon wobble; turn `Off` per-game if minor visual glitches occur.
 - **Save State on Exit:** `On` (lets you jump back in via **Resume** on the Home screen).
 - **Performance Overlay:** `FPS & Speed` while checking how a specific game runs.
-
----
-
-## Known Limitations
-
-- **Full-RAM mode required:** Launching from Album/applet mode is unsupported and can crash or fail to load games.
-- **Stock-clock performance varies by title:** Higher internal resolutions (`3x`–`5x`), heavy post-processing shaders, or demanding 3D scenes may drop below full speed on stock Switch clocks. Lower Internal Resolution per-game via the Quick Menu if slowdown occurs.
-- **Single horizontal Joy-Con:** Provides one analog stick (no right analog stick) for PS1 games that rely on dual-stick controls.
-- **RetroAchievements Hardcore mode:** Intentionally blocks cheats and save-state loading while active.
-- **Online features are optional:** RetroAchievements sync and SteamGridDB artwork search require Wi-Fi (and your own SteamGridDB API key for artwork search).
-- **Physical single Joy-Con & touch testing:** Automated test runs emulate a Pro Controller; community feedback on edge-case Joy-Con pairings and multitap setups is welcome.
 
 ---
 
