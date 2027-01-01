@@ -295,6 +295,54 @@ static int TestControllerIndicators()
   return c;
 }
 
+static int TestHomeShowcaseAndPerfOverlay()
+{
+  using namespace NXDashboardNavigation;
+  int c = 0;
+
+  HomeShowcaseState hs;
+  // Initial assignment snaps cleanly with zero flash.
+  if (!hs.Update("/games/crash.chd", 0.016f, false)) return -1;
+  if (hs.active_path != "/games/crash.chd" || !hs.prev_path.empty() || hs.BlendAlpha() != 1.0f) return -2;
+  if (hs.ReadyForAsyncBackdrop()) return -3;
+  c += 3;
+
+  // Debounces async save-state screenshot read until focus settles >= kAsyncLoadDelay.
+  hs.Update("/games/crash.chd", 0.05f, false);
+  if (hs.ReadyForAsyncBackdrop()) return -4;
+  hs.Update("/games/crash.chd", 0.05f, false);
+  if (hs.ReadyForAsyncBackdrop()) return -5;
+  hs.Update("/games/crash.chd", 0.05f, false);
+  if (!hs.ReadyForAsyncBackdrop()) return -6;
+  c += 3;
+
+  // Switching discs starts smooth cross-fade and resets async settle timer.
+  if (!hs.Update("/games/pink.chd", 0.016f, false)) return -7;
+  if (hs.prev_path != "/games/crash.chd" || hs.active_path != "/games/pink.chd") return -8;
+  if (hs.BlendAlpha() != 0.0f || hs.ReadyForAsyncBackdrop()) return -9;
+  for (int i = 0; i < 6; i++)
+    hs.Update("/games/pink.chd", 0.04f, false);
+  if (hs.BlendAlpha() < 0.99f || !hs.ReadyForAsyncBackdrop()) return -10;
+  c += 4;
+
+  // Reduced animations snaps immediately.
+  if (!hs.Update("/games/donald.chd", 0.016f, true)) return -11;
+  if (!hs.prev_path.empty() || hs.BlendAlpha() != 1.0f || !hs.ReadyForAsyncBackdrop()) return -12;
+  hs.Reset();
+  if (!hs.active_path.empty() || hs.ReadyForAsyncBackdrop()) return -13;
+  c += 3;
+
+  // Perf overlay preset classification matches Display/Show* combinations cleanly.
+  if (ClassifyPerfOverlay(false, false, false, false, false) != PerfOverlayPreset::Off) return -14;
+  if (ClassifyPerfOverlay(true, false, false, false, false) != PerfOverlayPreset::FpsOnly) return -15;
+  if (ClassifyPerfOverlay(true, true, false, false, false) != PerfOverlayPreset::FpsAndSpeed) return -16;
+  if (ClassifyPerfOverlay(true, true, true, true, true) != PerfOverlayPreset::FullStats) return -17;
+  if (ClassifyPerfOverlay(false, true, false, false, false) != PerfOverlayPreset::Custom) return -18;
+  c += 5;
+
+  return c;
+}
+
 static int TestStartupScreen()
 {
   using namespace NXStartupScreen;
@@ -666,6 +714,14 @@ int main()
     return 24;
   }
   checks += ctrl_checks;
+
+  const int showcase_checks = TestHomeShowcaseAndPerfOverlay();
+  if (showcase_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: TestHomeShowcaseAndPerfOverlay error %d\n", showcase_checks);
+    return 25;
+  }
+  checks += showcase_checks;
 
   const int startup_checks = TestStartupScreen();
   if (startup_checks < 0)

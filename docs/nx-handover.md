@@ -1,12 +1,39 @@
-# DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
+# DuckStation-NX Handover — Settings Accessibility, Audio Controls & Dynamic Home Showcase
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `dc2421d7d6b1b73f7989a089599ce627c3c0f5c52ba499c919c1ff7862efec15`
-  - **Build Size:** `27,025,429` bytes
+  - **Build SHA-256:** `93ae31766ced1e3c23f0b9c59462ceb1b4bd06644bc8aba4473f899f8389479a`
+  - **Build Size:** `27,029,525` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
+
+## Settings Accessibility, Independent Audio Controls & Dynamic Home Showcase (from `4ed838d`)
+1. **Beginner-Friendly Settings Organization (`src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui.cpp`):**
+   - **Quick Settings (10 items):** Internal Resolution, Aspect Ratio, Widescreen Enhancement, Texture Filtering, PGXP Geometry Correction, Performance Overlay (anchored preset dropdown mapping cleanly onto `Display/Show*` without overwriting existing configs), Connect Controllers, Fast Boot, Save State on Exit, Theme.
+   - **11-Category Sidebar (`kCatTop=90, kCatStep=49, kCatH=41`):** Quick Settings, Graphics & Perf, Controllers, Manage Games (updated `OpenLibrarySetup()` index `3`), Save Manager, Audio (dedicated category), System, Achievements, Mods & Cheats, Personalization, Advanced.
+   - Beginner-friendly descriptions noting stock Switch recommendations, visual gains, GPU/performance costs, compatibility caveats, and defaults (e.g., PGXP reducing PS1 3D geometry wobbling). Preserved all original settings and user configs untouched (`Internal Resolution: 5x (1080p)`, `Aspect Ratio: 16:9`).
+   - Added clear `Global` / `Per-Game` pill badges in Settings headers and explicit `Interface & Dashboard Audio (Global)` vs `Emulated Game Audio (Per-Game Override)` headings.
+   - Fixed 6 FA5 icons missing from `range_fa` in `src/util/imgui_manager.cpp` (`ICON_FA_EXPAND` -> `ICON_FA_RULER_HORIZONTAL`, `ICON_FA_CUBE` -> `ICON_FA_MAGIC`, `ICON_FA_COMPRESS` -> `ICON_FA_HDD`, `ICON_FA_HISTORY` -> `ICON_FA_COPY`, `ICON_FA_SHAPES` -> `ICON_FA_PALETTE`, `ICON_FA_PLAY_CIRCLE` -> `ICON_FA_PLAY`), replaced em-dash with ASCII `-` in Quick Settings heading, and trimmed long summaries to eliminate clipping.
+   - **Per-Game -> Global Context Leak Fix (`ClearGameSettingsContext`):** Discovered on hardware that visiting `Full Audio Settings...` from Quick Menu and exiting the game leaked `s_game_settings_interface` into Dashboard Settings (showing `Use Global Setting` on `Save Manager`). Fixed by adding `ClearGameSettingsContext()` (flushing pending saves/reloads before resetting `s_game_settings_entry` and `s_game_settings_interface`), calling it on `ReturnToPreviousWindow()` from Settings and in `SwitchToLanding()`, adding a defensive guard in `DrawDashboardSettings()`, and targeting `GetEditingSettingsInterface(false)` for inline Game Volume in `PauseSubMenu::Audio`.
+
+2. **Independent Music & Interface Sound Volume Controls (`src/core/fullscreen_ui.cpp`):**
+   - Independent `0–100%` sliders and mute toggles for Dashboard Background Music (`NXAudio/MusicVolume`, `NXAudio/MusicEnabled`) and Navigation/UI Sounds (`NXAudio/SfxVolume`, `NXAudio/SfxEnabled`), persisted globally and strictly separate from Emulated Game Audio (`Audio/OutputVolume`, `Audio/OutputMuted`), with live `Sfx::Confirm` audio preview.
+   - Integrated into both Main Settings (`Audio`) and the existing approved In-Game Quick Menu (`L3 + R3`) via one tidy `Audio & Volume` row above `More Tools...` opening `PauseSubMenu::Audio` (zero layout redesign/overflow).
+
+3. **Dynamic Home Game Showcase (`src/core/nx_dashboard_navigation.h`, `src/core/fullscreen_ui_switch.inl`):**
+   - Added pure `HomeShowcaseState` (`kTransitionDuration=0.22f`, `kAsyncLoadDelay=0.14f`, smoothstep `BlendAlpha()`, `ReadyForAsyncBackdrop()`, `Reset()`).
+   - Top Home showcase updates live whenever highlighting any game in `Recently Played` or `Favorites` (controller or touchscreen) with smooth cross-faded disc art, metadata, region, playtime, Resume state, and debounced save-state screenshot backdrop. `Play`, `Resume`, and `Options` always operate on the showcased game (including when moving `UP` into Hero actions).
+
+4. **Verification (Host & Switch OLED):**
+   - **Host tests (`C:\devkitPro\msys2\usr\bin\bash.exe`):** `test-nx-dashboard.sh` **PASS 242 checks** (+18 `TestHomeShowcaseAndPerfOverlay`), `test-nx-artwork.sh` **PASS**, `test-nx-audio.sh` **PASS**.
+   - **Hardware verified on Switch OLED (`93ae3176...`):**
+     - Dynamic Home showcase across `Recently Played`, `Favorites`, Hero `UP`, `Crash Bash` live save-state backdrop, and `Batman & Robin` / `Pink Panther` cross-themes.
+     - Settings 11-category sidebar, `Quick Settings`, `Graphics & Perf`, `Save Manager` (incl. `Save State Options`), `Audio`, and `Personalization`: zero `?` glyphs, zero clipped summaries, user configs untouched.
+     - In-game Quick Menu (`Donald Duck - Quack Attack` SLES-03095): primary menu fits with `Audio & Volume  UI 65%`; `PauseSubMenu::Audio` verified live D-pad slider updates (`50%->60%->50%`, `65%->75%->65%`, `ICON_FA_VOLUME_MUTE` crisp); `Full Audio Settings...` shows `Per-Game` badge; clean exit without saving leaves resume state untouched.
+     - Per-Game -> Global leak regression verified fixed on `Save Manager` (zero `Use Global Setting` buttons; Global values `No Memory Card`, `shared_card_2.mcd`, `On/On/On` intact).
+     - All 3 themes (`DuckStation Dark`, `DuckStation Light`, `PlayStation 30th Anniversary`) verified on Settings and Home; restored `DuckStation Dark` and cleared input.
+     - **Manual checks remaining:** Physical capacitive touchscreen tap/drag on `PauseSubMenu::Audio` sliders & Home showcase tiles; live speaker/headphone perceptual balance check of `Music Volume` / `Nav Sound Volume` vs game audio.
 
 ## Root Causes & Fixes (from `71460ae`)
 1. **Touchscreen Gesture Recognition (`src/util/switch_touch_gesture.h`, `src/util/switch_input_source.{h,cpp}`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui_artwork.inl`):**

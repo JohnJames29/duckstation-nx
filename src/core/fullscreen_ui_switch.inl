@@ -52,7 +52,7 @@ bool s_post_game_reset = false;
 int s_home_hero_idx = 0, s_home_recent_idx = 0, s_home_fav_idx = 0;
 int s_lib_toolbar_idx = 0, s_lib_grid_idx = 0;
 int s_settings_category = 0;
-std::array<float, 10> s_settings_scroll{};
+std::array<float, 11> s_settings_scroll{};
 bool s_settings_caches_ready = false, s_was_in_settings_content = false, s_reset_settings_nav = false;
 int s_trophy_toolbar_idx = 0, s_trophy_row_idx = 0, s_trophy_detail_idx = 0;
 float s_top_pill_x = -1.0f, s_cat_pill_y = -1.0f;
@@ -81,9 +81,11 @@ struct DiscContextState
 };
 DiscContextState s_ctx;
 
+NXDashboardNavigation::HomeShowcaseState s_home_showcase;
 std::unordered_map<std::string, std::string> s_disc_art_paths;
-std::string s_featured_path, s_featured_serial;
-std::unique_ptr<GPUTexture> s_featured_texture;
+std::string s_featured_path, s_featured_serial, s_prev_featured_path;
+std::unique_ptr<GPUTexture> s_featured_texture, s_prev_featured_texture;
+float s_featured_tex_fade = 1.0f;
 std::future<std::optional<ExtendedSaveStateInfo>> s_featured_read;
 std::unordered_map<std::string, bool> s_resume_available;
 
@@ -307,7 +309,7 @@ void DashboardPageTo(DashboardPage page)
 void OpenLibrarySetup()
 {
   DashboardPageTo(DashboardPage::Settings);
-  s_settings_category = 5; // Manage Games
+  s_settings_category = 3; // Manage Games
 }
 
 void ManageCollections(const GameList::Entry* entry);
@@ -1236,7 +1238,7 @@ bool CanResume(const GameList::Entry& entry)
   return it->second;
 }
 
-void DrawRegionBadge(ImDrawList* dl, float x, float y, const char* text, float* out_width = nullptr)
+void DrawRegionBadge(ImDrawList* dl, float x, float y, const char* text, float* out_width = nullptr, float alpha = 1.0f)
 {
   ImFont* const font = g_medium_font ? g_medium_font : g_large_font;
   const float fsize = LayoutScale(14.5f);
@@ -1246,24 +1248,24 @@ void DrawRegionBadge(ImDrawList* dl, float x, float y, const char* text, float* 
   const float bh = LayoutScale(24.0f);
   const ImVec2 a = SnapPoint(x, y);
   const ImVec2 b(std::floor(a.x + bw + 0.5f), std::floor(a.y + bh + 0.5f));
-  dl->AddRectFilled(a, b, Ink(UIPrimaryDarkColor), LayoutScale(6));
-  dl->AddRect(a, b, Ink(UIPrimaryLineColor), LayoutScale(6));
+  dl->AddRectFilled(a, b, Ink(ImGuiFullscreen::ModAlpha(UIPrimaryDarkColor, alpha)), LayoutScale(6));
+  dl->AddRect(a, b, Ink(ImGuiFullscreen::ModAlpha(UIPrimaryLineColor, alpha)), LayoutScale(6));
   dl->AddText(font, fsize, ImVec2(std::floor(a.x + pad_x + 0.5f), std::floor(a.y + (bh - ts.y) * 0.5f + 0.5f)),
-              Ink(UIPrimaryTextColor), text);
+              Ink(ImGuiFullscreen::ModAlpha(UIPrimaryTextColor, alpha)), text);
   if (out_width)
     *out_width = (b.x - a.x) / LayoutScale(1.0f);
 }
 
-void DrawGameStatusRow(float x, float y, const GameList::Entry& entry)
+void DrawGameStatusRow(float x, float y, const GameList::Entry& entry, float alpha = 1.0f)
 {
   auto* dl = ImGui::GetWindowDrawList();
   const auto seconds = std::max<std::time_t>(0, entry.total_played_time);
   const std::string time_str = fmt::format(ICON_FA_CLOCK "  {:02}:{:02}:{:02}",
                                            seconds / 3600, seconds / 60 % 60, seconds % 60);
-  Label(x, y + 2, 82, 16.5f, ICON_FA_COMPACT_DISC "  PS1", UIPrimaryTextColor);
+  Label(x, y + 2, 82, 16.5f, ICON_FA_COMPACT_DISC "  PS1", ImGuiFullscreen::ModAlpha(UIPrimaryTextColor, alpha));
   float rw = 0.0f;
-  DrawRegionBadge(dl, x + 84.0f, y, Settings::GetDiscRegionName(entry.region), &rw);
-  Label(x + 102.0f + rw, y + 2, 180, 16.5f, time_str.c_str(), UIDisabledColor);
+  DrawRegionBadge(dl, x + 84.0f, y, Settings::GetDiscRegionName(entry.region), &rw, alpha);
+  Label(x + 102.0f + rw, y + 2, 180, 16.5f, time_str.c_str(), ImGuiFullscreen::ModAlpha(UIDisabledColor, alpha));
 }
 
 float DiscLaunchAngle(const std::string& path)
@@ -1282,20 +1284,29 @@ float DiscLaunchScale(const std::string& path)
   return 1.0f + 0.14f * std::sin(u * 1.5707963f);
 }
 
-void DrawFeaturedBackdrop(const GameList::Entry& entry)
+void DrawFeaturedBackdrop(const GameList::Entry& entry, const GameList::Entry* prev_entry, float blend)
 {
   if (s_featured_read.valid() && s_featured_read.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
   {
     const auto info = s_featured_read.get();
     if (info && entry.path == s_featured_path && info->serial == s_featured_serial && !info->screenshot_data.empty())
+    {
       s_featured_texture = g_gpu_device->FetchTexture(info->screenshot_width, info->screenshot_height, 1, 1, 1,
         GPUTexture::Type::Texture, GPUTexture::Format::RGBA8, info->screenshot_data.data(), sizeof(u32) * info->screenshot_width);
+      s_featured_tex_fade = s_reduce_animations ? 1.0f : 0.0f;
+    }
   }
-  if (entry.path != s_featured_path && !s_featured_read.valid())
+  if (entry.path != s_featured_path && s_home_showcase.ReadyForAsyncBackdrop() && !s_featured_read.valid())
   {
+    if (s_featured_texture)
+    {
+      s_prev_featured_texture = std::move(s_featured_texture);
+      s_prev_featured_path = s_featured_path;
+    }
     s_featured_texture.reset();
     s_featured_path = entry.path;
     s_featured_serial = entry.serial;
+    s_featured_tex_fade = 1.0f;
     if (!entry.serial.empty() && FileSystem::FileExists(System::GetGameSaveStateFileName(entry.serial, -1).c_str()))
     {
       s_featured_read = std::async(std::launch::async, [path = System::GetGameSaveStateFileName(entry.serial, -1)] {
@@ -1303,30 +1314,62 @@ void DrawFeaturedBackdrop(const GameList::Entry& entry)
       });
     }
   }
-  GPUTexture* image = (s_featured_path == entry.path) ? s_featured_texture.get() : nullptr;
-  if (!image)
-  {
-    image = GetGameListCover(&entry);
-    if (!image || s_cover_image_map[entry.path].empty())
+  if (s_featured_tex_fade < 1.0f)
+    s_featured_tex_fade = s_reduce_animations ? 1.0f : std::min(1.0f, s_featured_tex_fade + ImGui::GetIO().DeltaTime / 0.18f);
+
+  const auto draw_backdrop_tex = [&](GPUTexture* img, float alpha_mult) {
+    if (!img || alpha_mult <= 0.01f || img->GetWidth() == 0 || img->GetHeight() == 0)
       return;
-  }
-  const ImVec2 a = Point(680, 84), b = Point(1224, 306);
-  const float ratio = ((b.x - a.x) / (b.y - a.y)) * image->GetHeight() / image->GetWidth();
-  const ImVec2 uv_span(std::min(1.0f, ratio), std::min(1.0f, 1.0f / ratio));
-  const ImVec2 uv0(0.5f - uv_span.x * 0.5f, 0.5f - uv_span.y * 0.5f);
-  const ImVec2 uv1(0.5f + uv_span.x * 0.5f, 0.5f + uv_span.y * 0.5f);
-  auto* dl = ImGui::GetWindowDrawList();
-  const int v0_idx = dl->VtxBuffer.Size;
-  dl->AddImageRounded(image, a, b, uv0, uv1, IM_COL32(255, 255, 255, 200), LayoutScale(20.0f), ImDrawFlags_RoundCornersRight);
-  const int v1_idx = dl->VtxBuffer.Size;
-  const float span_x = std::max(1.0f, b.x - a.x);
-  for (int vi = v0_idx; vi < v1_idx; vi++)
+    const ImVec2 a = Point(680, 84), b = Point(1224, 306);
+    const float ratio = ((b.x - a.x) / (b.y - a.y)) * img->GetHeight() / img->GetWidth();
+    const ImVec2 uv_span(std::min(1.0f, ratio), std::min(1.0f, 1.0f / ratio));
+    const ImVec2 uv0(0.5f - uv_span.x * 0.5f, 0.5f - uv_span.y * 0.5f);
+    const ImVec2 uv1(0.5f + uv_span.x * 0.5f, 0.5f + uv_span.y * 0.5f);
+    auto* dl = ImGui::GetWindowDrawList();
+    const int v0_idx = dl->VtxBuffer.Size;
+    dl->AddImageRounded(img, a, b, uv0, uv1, IM_COL32(255, 255, 255, 200), LayoutScale(20.0f), ImDrawFlags_RoundCornersRight);
+    const int v1_idx = dl->VtxBuffer.Size;
+    const float span_x = std::max(1.0f, b.x - a.x);
+    const float max_a = (s_theme == NXTheme::Dark ? 195.0f : 175.0f) * std::clamp(alpha_mult, 0.0f, 1.0f);
+    for (int vi = v0_idx; vi < v1_idx; vi++)
+    {
+      ImDrawVert& v = dl->VtxBuffer[vi];
+      const float t = std::clamp((v.pos.x - a.x) / (span_x * 0.72f), 0.0f, 1.0f);
+      const float ease = t * t * (3.0f - 2.0f * t);
+      const u32 alpha = static_cast<u32>(ease * max_a);
+      v.col = (v.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+    }
+  };
+
+  auto resolve_cover = [](const GameList::Entry* e) -> GPUTexture* {
+    if (!e) return nullptr;
+    GPUTexture* cov = GetGameListCover(e);
+    if (!cov) return nullptr;
+    const auto it = s_cover_image_map.find(e->path);
+    return (it != s_cover_image_map.end() && !it->second.empty()) ? cov : nullptr;
+  };
+
+  if (prev_entry && blend < 1.0f)
   {
-    ImDrawVert& v = dl->VtxBuffer[vi];
-    const float t = std::clamp((v.pos.x - a.x) / (span_x * 0.72f), 0.0f, 1.0f);
-    const float ease = t * t * (3.0f - 2.0f * t);
-    const u32 alpha = static_cast<u32>(ease * (s_theme == NXTheme::Dark ? 195.0f : 175.0f));
-    v.col = (v.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+    GPUTexture* prev_img = (s_prev_featured_path == prev_entry->path && s_prev_featured_texture)
+                             ? s_prev_featured_texture.get()
+                             : ((s_featured_path == prev_entry->path && s_featured_texture)
+                                  ? s_featured_texture.get()
+                                  : resolve_cover(prev_entry));
+    draw_backdrop_tex(prev_img, 1.0f - blend);
+  }
+
+  GPUTexture* cur_cover = resolve_cover(&entry);
+  GPUTexture* cur_shot = (s_featured_path == entry.path) ? s_featured_texture.get() : nullptr;
+  if (cur_shot)
+  {
+    if (s_featured_tex_fade < 1.0f && cur_cover)
+      draw_backdrop_tex(cur_cover, blend * (1.0f - s_featured_tex_fade));
+    draw_backdrop_tex(cur_shot, blend * s_featured_tex_fade);
+  }
+  else
+  {
+    draw_backdrop_tex(cur_cover, blend);
   }
 }
 
@@ -1638,56 +1681,103 @@ void DrawDashboardHome()
 {
   const bool dark = s_theme == NXTheme::Dark;
   const bool has_recent = !s_recent.empty();
-  const bool can_resume = has_recent && CanResume(*s_recent.front());
-  if (has_recent)
+  const bool has_fav = !s_starred.empty();
+
+  // Handle directional navigation first so the showcase updates immediately on the same frame.
+  if (s_focus_zone == FocusZone::HomeRecent)
+  {
+    if (!has_recent) EnterZone(has_fav ? FocusZone::HomeFavorites : FocusZone::HomeHero);
+    else if (NavLeft() && s_home_recent_idx > 0) { s_home_recent_idx--; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
+    else if (NavRight() && s_home_recent_idx + 1 < static_cast<int>(s_recent.size())) { s_home_recent_idx++; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
+    else if (NavUp()) EnterZone(FocusZone::HomeHero);
+    else if (NavDown() && has_fav) EnterZone(FocusZone::HomeFavorites, true);
+  }
+  else if (s_focus_zone == FocusZone::HomeFavorites)
+  {
+    if (!has_fav) EnterZone(has_recent ? FocusZone::HomeRecent : FocusZone::HomeHero, true);
+    else if (NavLeft() && s_home_fav_idx > 0) { s_home_fav_idx--; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
+    else if (NavRight() && s_home_fav_idx + 1 < static_cast<int>(s_starred.size())) { s_home_fav_idx++; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
+    else if (NavUp()) EnterZone(has_recent ? FocusZone::HomeRecent : FocusZone::HomeHero, true);
+  }
+
+  auto find_home_entry = [](const std::string& path) -> const GameList::Entry* {
+    if (path.empty()) return nullptr;
+    for (const auto* item : s_recent)
+      if (item->path == path) return item;
+    for (const auto* item : s_starred)
+      if (item->path == path) return item;
+    return nullptr;
+  };
+
+  const GameList::Entry* showcased = nullptr;
+  if (s_focus_zone == FocusZone::HomeRecent && has_recent)
+  {
+    s_home_recent_idx = std::clamp(s_home_recent_idx, 0, static_cast<int>(s_recent.size()) - 1);
+    showcased = s_recent[s_home_recent_idx];
+  }
+  else if (s_focus_zone == FocusZone::HomeFavorites && has_fav)
+  {
+    s_home_fav_idx = std::clamp(s_home_fav_idx, 0, static_cast<int>(s_starred.size()) - 1);
+    showcased = s_starred[s_home_fav_idx];
+  }
+  else
+  {
+    showcased = find_home_entry(s_home_showcase.active_path);
+    if (!showcased)
+      showcased = has_recent ? s_recent.front() : (has_fav ? s_starred.front() : nullptr);
+  }
+
+  if (showcased)
+    s_selected_path = showcased->path;
+
+  const bool has_showcase = (showcased != nullptr);
+  const bool can_resume = has_showcase && CanResume(*showcased);
+  if (has_showcase)
     s_home_hero_idx = std::clamp(s_home_hero_idx, can_resume ? 0 : 1, 2);
   else
     s_home_hero_idx = std::clamp(s_home_hero_idx, 0, 1);
 
   if (s_focus_zone == FocusZone::HomeHero)
   {
-    const int min_idx = (has_recent && !can_resume) ? 1 : 0;
-    const int max_idx = has_recent ? 2 : 1;
+    const int min_idx = (has_showcase && !can_resume) ? 1 : 0;
+    const int max_idx = has_showcase ? 2 : 1;
     if (NavLeft() && s_home_hero_idx > min_idx) { s_home_hero_idx--; s_apply_zone_focus = true; }
     else if (NavRight() && s_home_hero_idx < max_idx) { s_home_hero_idx++; s_apply_zone_focus = true; }
     else if (NavDown())
     {
-      if (!s_recent.empty()) EnterZone(FocusZone::HomeRecent, true);
-      else if (!s_starred.empty()) EnterZone(FocusZone::HomeFavorites, true);
+      if (has_recent) EnterZone(FocusZone::HomeRecent, true);
+      else if (has_fav) EnterZone(FocusZone::HomeFavorites, true);
     }
   }
-  else if (s_focus_zone == FocusZone::HomeRecent)
-  {
-    if (s_recent.empty()) EnterZone(FocusZone::HomeHero);
-    else if (NavLeft() && s_home_recent_idx > 0) { s_home_recent_idx--; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
-    else if (NavRight() && s_home_recent_idx + 1 < static_cast<int>(s_recent.size())) { s_home_recent_idx++; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
-    else if (NavUp()) EnterZone(FocusZone::HomeHero);
-    else if (NavDown() && !s_starred.empty()) EnterZone(FocusZone::HomeFavorites, true);
-  }
-  else if (s_focus_zone == FocusZone::HomeFavorites)
-  {
-    if (s_starred.empty()) EnterZone(!s_recent.empty() ? FocusZone::HomeRecent : FocusZone::HomeHero, true);
-    else if (NavLeft() && s_home_fav_idx > 0) { s_home_fav_idx--; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
-    else if (NavRight() && s_home_fav_idx + 1 < static_cast<int>(s_starred.size())) { s_home_fav_idx++; s_scroll_to_zone_item = true; s_apply_zone_focus = true; }
-    else if (NavUp()) EnterZone(!s_recent.empty() ? FocusZone::HomeRecent : FocusZone::HomeHero, true);
-  }
+
+  s_home_showcase.Update(has_showcase ? showcased->path : std::string(), ImGui::GetIO().DeltaTime, s_reduce_animations);
+  const float blend = s_home_showcase.BlendAlpha();
+  const GameList::Entry* prev_entry = (blend < 1.0f) ? find_home_entry(s_home_showcase.prev_path) : nullptr;
+  const float info_alpha = (prev_entry && blend < 1.0f) ? (0.25f + 0.75f * blend) : 1.0f;
 
   Panel(56, 84, 1168, 222, 20.0f, true);
-  if (has_recent)
+  if (has_showcase)
   {
-    const auto& e = *s_recent.front();
-    DrawFeaturedBackdrop(e);
+    const auto& e = *showcased;
+    DrawFeaturedBackdrop(e, prev_entry, blend);
     const ImVec2 hcenter = Point(180, 195);
     const float hr = 84.0f * DiscLaunchScale(e.path);
+    if (prev_entry && blend < 1.0f)
+    {
+      const ImU32 out_tint = IM_COL32(255, 255, 255, static_cast<int>((1.0f - blend) * 255.0f));
+      NXUIAssets::DrawTexturedDisc(ImGui::GetWindowDrawList(), GetDiscTexture(prev_entry), hcenter, LayoutScale(84.0f),
+                                   0.0f, out_tint, false, dark, Ink(UITextHighlightColor), false);
+    }
+    const ImU32 in_tint = IM_COL32(255, 255, 255, static_cast<int>(blend * 255.0f));
     NXUIAssets::DrawTexturedDisc(ImGui::GetWindowDrawList(), GetDiscTexture(&e), hcenter, LayoutScale(hr),
-                                 DiscLaunchAngle(e.path), IM_COL32_WHITE,
+                                 DiscLaunchAngle(e.path), in_tint,
                                  s_focus_zone == FocusZone::HomeHero, dark, Ink(UITextHighlightColor),
                                  InList(s_favorites, e.path));
 
     const std::string ct = CleanDisplayTitle(e.title);
-    Label(298, 108, 740, 33, ct.c_str(), UIPrimaryTextColor);
-    Label(298, 149, 740, 17, Metadata(e).c_str(), UIDisabledColor);
-    DrawGameStatusRow(298, 182, e);
+    Label(298, 108, 740, 33, ct.c_str(), ImGuiFullscreen::ModAlpha(UIPrimaryTextColor, info_alpha));
+    Label(298, 149, 740, 17, Metadata(e).c_str(), ImGuiFullscreen::ModAlpha(UIDisabledColor, info_alpha));
+    DrawGameStatusRow(298, 182, e, info_alpha);
 
     if (Control("hero_resume", ICON_FA_PLAY "   Resume", 298, 224, 162, 44, can_resume, can_resume, true, 17.0f, 10.0f,
                 s_apply_zone_focus && s_focus_zone == FocusZone::HomeHero && s_home_hero_idx == 0))
@@ -1967,9 +2057,86 @@ void DrawNXQuickSettingsPage()
 {
   SettingsInterface* bsi = GetEditingSettingsInterface(false);
   ImGuiFullscreen::BeginMenuButtons();
-  ImGuiFullscreen::MenuHeading("Quick Setup");
-  if (ImGuiFullscreen::MenuButtonWithValue(ICON_FA_PAINT_BRUSH "  Theme",
-        "Switch between Dark (OLED), Light Grey, and 30th Anniversary.",
+  ImGuiFullscreen::MenuHeading("Quick Setup - Essential Switch Options");
+
+  static constexpr const char* const res_options[] = {
+    "Automatic", "1x (Native)", "2x", "3x (720p)", "4x", "5x (1080p)", "6x", "7x", "8x", "9x"};
+  DrawIntListSetting(bsi, ICON_FA_SEARCH_PLUS "  Internal Resolution",
+                     "Sharpens 3D graphics. Recommended: 1x-2x at stock Switch clocks. Higher scales cost GPU speed. (Default: 1x)",
+                     "GPU", "ResolutionScale", 1, res_options, std::size(res_options), false, 0);
+
+  DrawEnumSetting(bsi, ICON_FA_TV "  Aspect Ratio",
+                  "Screen shape for games. Auto/4:3 preserves original proportions; 16:9 fills widescreen displays. (Default: Auto)",
+                  "Display", "AspectRatio", Settings::DEFAULT_DISPLAY_ASPECT_RATIO,
+                  &Settings::ParseDisplayAspectRatio, &Settings::GetDisplayAspectRatioName,
+                  &Settings::GetDisplayAspectRatioDisplayName, DisplayAspectRatio::Count);
+
+  DrawToggleSetting(bsi, ICON_FA_RULER_HORIZONTAL "  Widescreen Enhancement",
+                    "Expands 3D camera view to match 16:9 screens. May cause minor HUD stretching or pop-in in some games. (Default: Off)",
+                    "GPU", "WidescreenHack", false);
+
+  DrawEnumSetting(bsi, ICON_FA_IMAGE "  Texture Filtering",
+                  "Smooths blocky PS1 textures. Bilinear softens pixels; Nearest stays crisp. (Default: Nearest)",
+                  "GPU", "TextureFilter", Settings::DEFAULT_GPU_TEXTURE_FILTER,
+                  &Settings::ParseTextureFilterName, &Settings::GetTextureFilterName,
+                  &Settings::GetTextureFilterDisplayName, GPUTextureFilter::Count);
+
+  DrawToggleSetting(bsi, ICON_FA_MAGIC "  PGXP Geometry Correction",
+                    "Reduces the original PS1's 3D geometry wobbling. Visual upgrade; rare glitches. (Default: Off)",
+                    "GPU", "PGXPEnable", false);
+
+  {
+    const bool s_fps = bsi->GetBoolValue("Display", "ShowFPS", false);
+    const bool s_spd = bsi->GetBoolValue("Display", "ShowSpeed", false);
+    const bool s_res = bsi->GetBoolValue("Display", "ShowResolution", false);
+    const bool s_cpu = bsi->GetBoolValue("Display", "ShowCPU", false);
+    const bool s_gpu = bsi->GetBoolValue("Display", "ShowGPU", false);
+    const auto preset = NXDashboardNavigation::ClassifyPerfOverlay(s_fps, s_spd, s_res, s_cpu, s_gpu);
+    static constexpr const char* const perf_names[] = {
+      "Off", "FPS Only", "FPS & Speed (Recommended)", "Full Stats", "Custom"};
+    if (ImGuiFullscreen::MenuButtonWithValue(
+          ICON_FA_TACHOMETER_ALT "  Performance Overlay",
+          "Show live frame rate and emulation speed in the top corner to check stock-clock performance. (Default: Off)",
+          perf_names[static_cast<int>(preset)]))
+    {
+      const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+      ImGuiFullscreen::ChoiceDialogOptions choices;
+      for (int i = 0; i < 4; i++)
+        choices.emplace_back(perf_names[i], i == static_cast<int>(preset));
+      OpenAnchoredChoiceDialog("Performance Overlay", anchor, false, std::move(choices), [](s32 i, const std::string&, bool) {
+        CloseChoiceDialog();
+        if (i < 0 || i > 3) return;
+        auto lock = Host::GetSettingsLock();
+        SettingsInterface* si = Host::Internal::GetBaseSettingsLayer();
+        si->SetBoolValue("Display", "ShowFPS", i >= 1);
+        si->SetBoolValue("Display", "ShowSpeed", i >= 2);
+        si->SetBoolValue("Display", "ShowResolution", i == 3);
+        si->SetBoolValue("Display", "ShowCPU", i == 3);
+        si->SetBoolValue("Display", "ShowGPU", i == 3);
+        SetSettingsChanged(si);
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+      });
+    }
+  }
+
+  if (ImGuiFullscreen::MenuButton(ICON_FA_GAMEPAD "  Connect Controllers",
+                                  "Open the Nintendo Switch Change Grip / Order screen to pair or reorder controllers."))
+  {
+    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+    Host::RunOnCPUThread([]() { SwitchInputSource::ConnectControllers(true); });
+  }
+
+  DrawToggleSetting(bsi, ICON_FA_BOLT "  Fast Boot",
+                    "Skips the classic PS1 BIOS startup intro when launching games. Safe to enable. (Default: Off)",
+                    "BIOS", "PatchFastBoot", Settings::DEFAULT_FAST_BOOT_VALUE);
+
+  DrawToggleSetting(bsi, ICON_FA_SAVE "  Save State on Exit",
+                    "Recommended: automatically saves your spot on exit so you can Resume directly from Home. (Default: On)",
+                    "Main", "SaveStateOnExit", true);
+
+  if (ImGuiFullscreen::MenuButtonWithValue(
+        ICON_FA_PAINT_BRUSH "  Theme",
+        "Switch interface style between DuckStation Dark (OLED), Light Grey, and PlayStation 30th Anniversary. (Default: Dark)",
         s_theme_names[static_cast<int>(s_theme)]))
   {
     const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
@@ -1986,28 +2153,6 @@ void DrawNXQuickSettingsPage()
       SetSettingsChanged(nullptr);
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
     });
-  }
-  static constexpr const char* const res_options[] = {
-    "Automatic", "1x (Native)", "2x", "3x (720p)", "4x", "5x (1080p)", "6x", "7x", "8x", "9x"};
-  DrawIntListSetting(bsi, ICON_FA_SEARCH_PLUS "  Internal Resolution Scale",
-                     "Higher scales sharpen 3D geometry. 1x-2x keeps stock Switch clocks smooth.",
-                     "GPU", "ResolutionScale", 1, res_options, std::size(res_options), false, 0);
-  DrawEnumSetting(bsi, ICON_FA_TV "  Aspect Ratio", "Display proportions for PlayStation games.",
-                  "Display", "AspectRatio", Settings::DEFAULT_DISPLAY_ASPECT_RATIO,
-                  &Settings::ParseDisplayAspectRatio, &Settings::GetDisplayAspectRatioName,
-                  &Settings::GetDisplayAspectRatioDisplayName, DisplayAspectRatio::Count);
-  DrawToggleSetting(bsi, ICON_FA_BOLT "  Fast Boot", "Skip the PS1 BIOS intro when launching games.",
-                    "BIOS", "PatchFastBoot", Settings::DEFAULT_FAST_BOOT_VALUE);
-  DrawToggleSetting(bsi, ICON_FA_SAVE "  Save State on Exit", "Automatically create a resume state when closing a game.",
-                    "Main", "SaveStateOnExit", true);
-  if (DrawToggleSetting(bsi, ICON_FA_HEADPHONES "  Dashboard Music", "Play 'Glass Horizon' ambient music on menus.",
-                        "NXAudio", "MusicEnabled", true))
-    ApplyNXAudioSettings(bsi);
-  if (DrawToggleSetting(bsi, ICON_FA_MAGIC "  Reduce Animations", "Minimize fades, spinning, and floating symbols.",
-                        "Main", "NXReduceAnimations", false))
-  {
-    s_reduce_animations = bsi->GetBoolValue("Main", "NXReduceAnimations", false);
-    ImGuiFullscreen::SetReduceAnimations(s_reduce_animations);
   }
   ImGuiFullscreen::EndMenuButtons();
 }
@@ -2080,21 +2225,25 @@ void DrawDashboardSettings(bool achievements)
     return;
   }
 
+  if (s_game_settings_interface || s_game_settings_entry)
+    ClearGameSettingsContext();
+
   static constexpr struct {
     const char* name;
     const char* icon;
     const char* subtitle;
   } categories[] = {
-    {"Quick Settings", ICON_FA_BOLT, "Frequently used emulator options for quick setup."},
-    {"Graphics & Perf", ICON_FA_IMAGE, "Resolution, aspect ratio, PGXP, enhancements, and shaders."},
-    {"Controllers", ICON_FA_GAMEPAD, "Pairing, mappings, profiles, vibration, and hotkeys."},
-    {"Mods & Cheats", ICON_FA_WRENCH, "Cheat codes, imports, serial matching, and warnings."},
-    {"Save Manager", ICON_FA_SD_CARD, "Memory cards, save slots, imports, exports, and backups."},
-    {"Manage Games", ICON_FA_FOLDER_OPEN, "Library folders, scanning, artwork, and HOME forwarders."},
-    {"Achievements", ICON_FA_TROPHY, "RetroAchievements account, offline sets, and compatibility."},
-    {"Personalization", ICON_FA_PALETTE, "Themes, animations, dashboard music, and navigation sounds."},
-    {"System", ICON_FA_TV, "Console region, BIOS, audio backend, startup, and about."},
-    {"Advanced", ICON_FA_SLIDERS_H, "Specialist core options, logging, debug, and texture packs."},
+    {"Quick Settings",  ICON_FA_BOLT,        "Essential beginner-friendly options recommended for Switch."},
+    {"Graphics & Perf", ICON_FA_IMAGE,       "Resolution, rendering, PGXP, shaders, and frame pacing."},
+    {"Controllers",     ICON_FA_GAMEPAD,     "Pairing, player slots, button mappings, rumble, and hotkeys."},
+    {"Manage Games",    ICON_FA_FOLDER_OPEN, "Library folders, scanning, artwork, and HOME forwarders."},
+    {"Save Manager",    ICON_FA_SD_CARD,     "Save states, memory cards, backups, imports, and exports."},
+    {"Audio",           ICON_FA_VOLUME_UP,   "Independent dashboard music, UI sounds, and game audio."},
+    {"System",          ICON_FA_TV,          "BIOS files, console region, startup behavior, and storage."},
+    {"Achievements",    ICON_FA_TROPHY,      "RetroAchievements account, local trophies, and Hardcore mode."},
+    {"Mods & Cheats",   ICON_FA_WRENCH,      "Cheat codes, patches, serial matching, and compatibility."},
+    {"Personalization", ICON_FA_PALETTE,     "Themes, ambient background, animations, and interface display."},
+    {"Advanced",        ICON_FA_SLIDERS_H,   "Specialist emulation, timing, speed, and debug settings."},
   };
 
   if (!s_settings_caches_ready) {
@@ -2138,9 +2287,9 @@ void DrawDashboardSettings(bool achievements)
 
   auto* dl = ImGui::GetWindowDrawList();
   const bool anniversary = s_theme == NXTheme::Anniversary;
-  constexpr float kCatTop = 92.0f;
-  constexpr float kCatStep = 53.8f;
-  constexpr float kCatH = 44.0f;
+  constexpr float kCatTop = 90.0f;
+  constexpr float kCatStep = 49.0f;
+  constexpr float kCatH = 41.0f;
   const float cat_target_y = kCatTop + s_settings_category * kCatStep;
   if (s_cat_pill_y < 0.0f || s_reduce_animations)
     s_cat_pill_y = cat_target_y;
@@ -2174,8 +2323,8 @@ void DrawDashboardSettings(bool achievements)
     const ImVec4 tcol = (active && !anniversary && (s_focus_zone == FocusZone::SettingsCats || s_theme != NXTheme::Light))
       ? ImVec4(1, 1, 1, 1)
       : (active ? UIPrimaryTextColor : (focused ? UIBackgroundTextColor : UIDisabledColor));
-    Label(74, y + 12, 28, 17.5f, categories[i].icon, tcol);
-    Label(108, y + 12, 178, 17.5f, categories[i].name, tcol);
+    Label(74, y + 11, 28, 17.0f, categories[i].icon, tcol);
+    Label(108, y + 11, 178, 17.0f, categories[i].name, tcol);
     if (clicked && !AnyOverlayActive()) {
       SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
       SetSettingsCategory(i);
@@ -2187,8 +2336,15 @@ void DrawDashboardSettings(bool achievements)
   Panel(322, 80, 912, 562, 18.0f, true);
   const auto& cat = categories[s_settings_category];
   Label(350, 96, 36, 26, cat.icon, UIPrimaryTextColor);
-  Label(390, 92, 760, 25, cat.name, UIPrimaryTextColor);
-  Label(390, 121, 800, 15.5f, cat.subtitle, UIDisabledColor);
+  Label(390, 92, 690, 25, cat.name, UIPrimaryTextColor);
+  Label(390, 121, 740, 15.5f, cat.subtitle, UIDisabledColor);
+  {
+    const ImVec2 ga = Point(1088, 96), gb = Point(1210, 124);
+    dl->AddRectFilled(ga, gb, Ink(UIPrimaryDarkColor), LayoutScale(14));
+    dl->AddRect(ga, gb, Ink(UIPrimaryLineColor), LayoutScale(14));
+    CenteredLabelScreen(dl, (ga.x + gb.x) * 0.5f, ga.y + LayoutScale(6.0f), gb.x - ga.x, 12.5f,
+                        ICON_FA_GLOBE "  Global", UIDisabledColor, 1);
+  }
   dl->AddLine(Point(344, 150), Point(1212, 150), Ink(UIPrimaryLineColor));
 
   static int s_prev_settings_category = -1;
@@ -2235,32 +2391,37 @@ void DrawDashboardSettings(bool achievements)
       case 1:
         ImGui::PushID("gfx_display"); DrawDisplaySettingsPage(); ImGui::PopID();
         ImGui::PushID("gfx_pp"); DrawPostProcessingSettingsPage(); ImGui::PopID();
+        ImGui::PushID("gfx_pace"); DrawNXFramePacingSection(); ImGui::PopID();
         break;
       case 2:
         ImGui::PushID("ctrl"); DrawControllerSettingsPage(); ImGui::PopID();
         ImGui::PushID("hotkeys"); DrawHotkeySettingsPage(); ImGui::PopID();
         break;
       case 3:
-        ImGui::PushID("nx_cheats"); DrawNXModsAndCheatsPage(); ImGui::PopID();
+        ImGui::PushID("gamelist"); DrawGameListSettingsContent(); ImGui::PopID();
         break;
       case 4:
         ImGui::PushID("cards"); DrawMemoryCardSettingsPage(); ImGui::PopID();
+        ImGui::PushID("nx_savestate"); DrawNXSaveStateSettingsSection(); ImGui::PopID();
         break;
       case 5:
-        ImGui::PushID("gamelist"); DrawGameListSettingsContent(); ImGui::PopID();
+        ImGui::PushID("nx_ui_audio"); DrawNXInterfaceAudioSection(); ImGui::PopID();
+        ImGui::PushID("audio"); DrawAudioSettingsPage(); ImGui::PopID();
         break;
       case 6:
-        ImGui::PushID("cheevos"); DrawAchievementsSettingsPage(); ImGui::PopID();
-        break;
-      case 7:
-        ImGui::PushID("sys_iface"); DrawInterfaceSettingsPage(); ImGui::PopID();
-        break;
-      case 8:
         ImGui::PushID("sys_console"); DrawConsoleSettingsPage(); ImGui::PopID();
         ImGui::PushID("sys_bios"); DrawBIOSSettingsPage(); ImGui::PopID();
-        ImGui::PushID("sys_emu"); DrawEmulationSettingsPage(); ImGui::PopID();
-        ImGui::PushID("audio"); DrawAudioSettingsPage(); ImGui::PopID();
         ImGuiFullscreen::BeginMenuButtons();
+        ImGuiFullscreen::MenuHeading("Startup & Application");
+        DrawToggleSetting(Host::Internal::GetBaseSettingsLayer(), ICON_FA_PAUSE "  Pause On Start",
+                          "Start games paused until you resume from the Quick Menu. (Default: Off)",
+                          "Main", "StartPaused", false);
+        DrawToggleSetting(Host::Internal::GetBaseSettingsLayer(), ICON_FA_POWER_OFF "  Confirm Power Off",
+                          "Ask for confirmation before closing a running game. (Default: On)",
+                          "Main", "ConfirmPowerOff", true);
+        DrawToggleSetting(Host::Internal::GetBaseSettingsLayer(), ICON_FA_COGS "  Apply Per-Game Settings",
+                          "Use per-game overrides when configured, keeping your global defaults untouched. (Default: On)",
+                          "Main", "ApplyGameSettings", true);
         ImGuiFullscreen::MenuHeading("DuckStation-NX");
         if (ImGuiFullscreen::MenuButton(ICON_FA_INFO_CIRCLE "  About DuckStation", "Version, build info, and attribution."))
           OpenAboutWindow();
@@ -2268,7 +2429,17 @@ void DrawDashboardSettings(bool achievements)
           OpenDashboardOptions();
         ImGuiFullscreen::EndMenuButtons();
         break;
+      case 7:
+        ImGui::PushID("cheevos"); DrawAchievementsSettingsPage(); ImGui::PopID();
+        break;
+      case 8:
+        ImGui::PushID("nx_cheats"); DrawNXModsAndCheatsPage(); ImGui::PopID();
+        break;
       case 9:
+        ImGui::PushID("sys_personalize"); DrawNXPersonalizationPage(); ImGui::PopID();
+        break;
+      case 10:
+        ImGui::PushID("sys_emu"); DrawEmulationSettingsPage(); ImGui::PopID();
         ImGui::PushID("adv"); DrawAdvancedSettingsPage(); ImGui::PopID();
         break;
     }
@@ -2308,9 +2479,13 @@ static bool RestoreDashboardPage()
 
 static void ResetDashboardMedia()
 {
+  s_home_showcase.Reset();
   s_featured_path.clear();
   s_featured_serial.clear();
+  s_prev_featured_path.clear();
   s_featured_texture.reset();
+  s_prev_featured_texture.reset();
+  s_featured_tex_fade = 1.0f;
   s_resume_available.clear();
   s_disc_art_paths.clear();
   s_index_dirty = true;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <span>
+#include <string>
 
 namespace NXDashboardNavigation {
 
@@ -196,6 +197,79 @@ inline int SettingsTarget(std::span<const ImGuiID> tiles, bool& focus_sidebar)
     ImGui::NavMoveRequestCancel();
   }
   return -1;
+}
+
+// Tracks dynamic Home game showcase cross-fades and debounces async save-state screenshot reads.
+struct HomeShowcaseState
+{
+  static constexpr float kTransitionDuration = 0.22f;
+  static constexpr float kAsyncLoadDelay = 0.14f;
+
+  std::string active_path;
+  std::string prev_path;
+  float transition = 1.0f;
+  float settle_timer = 0.0f;
+
+  bool Update(const std::string& target_path, float dt, bool reduce_animations)
+  {
+    const float clamped_dt = std::clamp(dt, 0.0f, 0.05f);
+    if (target_path != active_path)
+    {
+      if (active_path.empty() || reduce_animations)
+      {
+        prev_path.clear();
+        active_path = target_path;
+        transition = 1.0f;
+        settle_timer = reduce_animations ? kAsyncLoadDelay : 0.0f;
+      }
+      else
+      {
+        prev_path = active_path;
+        active_path = target_path;
+        transition = 0.0f;
+        settle_timer = 0.0f;
+      }
+      return true;
+    }
+    if (transition < 1.0f)
+      transition = std::min(1.0f, transition + clamped_dt / kTransitionDuration);
+    if (settle_timer < kAsyncLoadDelay)
+      settle_timer = std::min(kAsyncLoadDelay, settle_timer + clamped_dt);
+    return false;
+  }
+
+  float BlendAlpha() const { return PromptFadeState::SmoothStep(transition); }
+  bool ReadyForAsyncBackdrop() const { return !active_path.empty() && settle_timer >= kAsyncLoadDelay; }
+
+  void Reset()
+  {
+    active_path.clear();
+    prev_path.clear();
+    transition = 1.0f;
+    settle_timer = 0.0f;
+  }
+};
+
+enum class PerfOverlayPreset : std::uint8_t
+{
+  Off = 0,
+  FpsOnly,
+  FpsAndSpeed,
+  FullStats,
+  Custom,
+};
+
+inline PerfOverlayPreset ClassifyPerfOverlay(bool fps, bool speed, bool res, bool cpu, bool gpu)
+{
+  if (!fps && !speed && !res && !cpu && !gpu)
+    return PerfOverlayPreset::Off;
+  if (fps && !speed && !res && !cpu && !gpu)
+    return PerfOverlayPreset::FpsOnly;
+  if (fps && speed && !res && !cpu && !gpu)
+    return PerfOverlayPreset::FpsAndSpeed;
+  if (fps && speed && res && cpu && gpu)
+    return PerfOverlayPreset::FullStats;
+  return PerfOverlayPreset::Custom;
 }
 
 } // namespace NXDashboardNavigation

@@ -244,6 +244,7 @@ enum class PauseSubMenu
   Achievements,
 #ifdef __SWITCH__
   More,
+  Audio,
 #endif
 };
 
@@ -363,6 +364,7 @@ static void DoToggleAnalogMode();
 
 static constexpr double INPUT_BINDING_TIMEOUT_SECONDS = 5.0;
 
+static void ClearGameSettingsContext();
 static void SwitchToSettings();
 static void SwitchToGameSettings();
 static void SwitchToGameSettings(const GameList::Entry* entry);
@@ -700,6 +702,184 @@ static SwitchUIAudio::Config LoadNXAudioSettings()
   cfg.sfx_volume = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("NXAudio", "SfxVolume", 65), 0, 100));
   cfg.achievement_sfx_enabled = Host::GetBaseBoolSettingValue("NXAudio", "AchievementSfxEnabled", true);
   return cfg;
+}
+static void DrawNXInterfaceAudioSection()
+{
+  SettingsInterface* base = Host::Internal::GetBaseSettingsLayer();
+  if (!base)
+    return;
+
+  ImGuiFullscreen::BeginMenuButtons();
+  ImGuiFullscreen::MenuHeading("Interface & Dashboard Audio (Global)");
+  if (DrawToggleSetting(base, ICON_FA_HEADPHONES "  Dashboard Background Music",
+                        "Play the original ambient soundtrack ('Glass Horizon') on menus. Separate from game audio. (Default: On)",
+                        "NXAudio", "MusicEnabled", true))
+    ApplyNXAudioSettings(base);
+  {
+    const bool m_on = base->GetBoolValue("NXAudio", "MusicEnabled", true);
+    s32 mv = std::clamp(base->GetIntValue("NXAudio", "MusicVolume", 50), 0, 100);
+    const char* m_summary = (!m_on || mv == 0)
+      ? "Muted. Adjust 0-100% dashboard music volume independently of game audio. (Default: 50%)"
+      : "Adjust 0-100% dashboard background music volume independently of game audio. (Default: 50%)";
+    if (RangeButton(ICON_FA_VOLUME_DOWN "  Dashboard Music Volume", m_summary, &mv, 0, 100, 5, "%d%%"))
+    {
+      base->SetIntValue("NXAudio", "MusicVolume", mv);
+      SetSettingsChanged(base);
+      ApplyNXAudioSettings(base);
+    }
+  }
+  if (DrawToggleSetting(base, ICON_FA_VOLUME_UP "  Navigation & UI Sounds",
+                        "Play subtle sounds when moving, confirming, toggling, and opening menus. Separate from game audio. (Default: On)",
+                        "NXAudio", "SfxEnabled", true))
+  {
+    ApplyNXAudioSettings(base);
+    SwitchUIAudio::PlaySfx(base->GetBoolValue("NXAudio", "SfxEnabled", true) ? SwitchUIAudio::Sfx::ToggleOn
+                                                                             : SwitchUIAudio::Sfx::ToggleOff);
+  }
+  {
+    const bool s_on = base->GetBoolValue("NXAudio", "SfxEnabled", true);
+    s32 sv = std::clamp(base->GetIntValue("NXAudio", "SfxVolume", 65), 0, 100);
+    const char* s_summary = (!s_on || sv == 0)
+      ? "Muted. Adjust 0-100% navigation effect volume independently of game audio. (Default: 65%)"
+      : "Adjust 0-100% navigation & UI sound effect volume independently of game audio. (Default: 65%)";
+    if (RangeButton(ICON_FA_VOLUME_UP "  Navigation Sound Volume", s_summary, &sv, 0, 100, 5, "%d%%"))
+    {
+      base->SetIntValue("NXAudio", "SfxVolume", sv);
+      SetSettingsChanged(base);
+      ApplyNXAudioSettings(base);
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+    }
+  }
+  if (DrawToggleSetting(base, ICON_FA_TROPHY "  Achievement Notification Sounds",
+                        "Play celebratory chimes when unlocking trophies and Platinum mastery. (Default: On)",
+                        "NXAudio", "AchievementSfxEnabled", true))
+  {
+    ApplyNXAudioSettings(base);
+    if (base->GetBoolValue("NXAudio", "AchievementSfxEnabled", true))
+      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Trophy);
+  }
+  ImGuiFullscreen::EndMenuButtons();
+}
+static void DrawNXFramePacingSection()
+{
+  SettingsInterface* bsi = GetEditingSettingsInterface();
+  ImGuiFullscreen::BeginMenuButtons();
+  ImGuiFullscreen::MenuHeading("Frame Pacing & Sync");
+  DrawToggleSetting(bsi, ICON_FA_TV "  Vertical Sync (VSync)",
+                    "Prevents screen tearing by syncing frames to the display refresh. Recommended: On. (Default: Off)",
+                    "Display", "VSync", false);
+  DrawToggleSetting(bsi, ICON_FA_LIGHTBULB "  Sync To Host Refresh Rate",
+                    "Matches console timing closely to 60Hz when VSync is on. Helps smooth scrolling. (Default: Off)",
+                    "Main", "SyncToHostRefreshRate", false);
+  DrawToggleSetting(bsi, ICON_FA_TACHOMETER_ALT "  Optimal Frame Pacing",
+                    "Smooths frame delivery on variable refresh displays. Usually keep Off on original Switch. (Default: Off)",
+                    "Display", "OptimalFramePacing", false);
+  const bool ofp = GetEffectiveBoolSetting(bsi, "Display", "OptimalFramePacing", false);
+  DrawToggleSetting(bsi, ICON_FA_STOPWATCH_20 "  Reduce Input Latency",
+                    "Delays frame start closer to display time for faster response. Only active with Optimal Frame Pacing. (Default: Off)",
+                    "Display", "PreFrameSleep", false, ofp);
+  DrawFloatRangeSetting(bsi, ICON_FA_BATTERY_FULL "  Frame Time Buffer",
+                        "Safety margin added when Reduce Input Latency is active. (Default: 1.0 ms)",
+                        "Display", "PreFrameSleepBuffer", Settings::DEFAULT_DISPLAY_PRE_FRAME_SLEEP_BUFFER,
+                        0.0f, 20.0f, "%.1f ms", 1.0f,
+                        ofp && GetEffectiveBoolSetting(bsi, "Display", "PreFrameSleep", false));
+  ImGuiFullscreen::EndMenuButtons();
+}
+static void DrawNXSaveStateSettingsSection()
+{
+  SettingsInterface* bsi = GetEditingSettingsInterface();
+  ImGuiFullscreen::BeginMenuButtons();
+  ImGuiFullscreen::MenuHeading("Save State Options");
+  DrawToggleSetting(bsi, ICON_FA_SAVE "  Save State on Exit",
+                    "Recommended: automatically saves your spot when exiting a game so Resume works on Home. (Default: On)",
+                    "Main", "SaveStateOnExit", true);
+  DrawToggleSetting(bsi, ICON_FA_HDD "  Compress Save States",
+                    "Shrinks save state files on the SD card with minimal delay. Recommended: On. (Default: On)",
+                    "Main", "CompressSaveStates", Settings::DEFAULT_SAVE_STATE_COMPRESSION);
+  DrawToggleSetting(bsi, ICON_FA_COPY "  Create Save State Backups",
+                    "Keeps a backup copy (.bak) whenever overwriting an existing save state slot. (Default: Off)",
+                    "Main", "CreateSaveStateBackups", Settings::DEFAULT_SAVE_STATE_BACKUPS);
+  ImGuiFullscreen::EndMenuButtons();
+}
+static void DrawNXPersonalizationPage()
+{
+  SettingsInterface* bsi = GetEditingSettingsInterface(false);
+  ImGuiFullscreen::BeginMenuButtons();
+  ImGuiFullscreen::MenuHeading("Appearance & Themes");
+  if (MenuButtonWithValue(ICON_FA_PAINT_BRUSH "  Theme",
+                          "Choose DuckStation Dark (OLED), Light Grey, or PlayStation 30th Anniversary. (Default: Dark)",
+                          s_theme_names[static_cast<int>(s_theme)]))
+  {
+    const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    ImGuiFullscreen::ChoiceDialogOptions choices;
+    for (int i = 0; i < 3; i++)
+      choices.emplace_back(s_theme_names[i], i == static_cast<int>(s_theme));
+    OpenAnchoredChoiceDialog("Theme", anchor, false, std::move(choices), [](s32 i, const std::string&, bool) {
+      CloseChoiceDialog();
+      if (i < 0 || i > 2) return;
+      s_theme = static_cast<NXTheme>(i);
+      s_theme_fade = 0.0f;
+      Host::SetBaseIntSettingValue("Main", "NXTheme", i);
+      ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark, s_theme == NXTheme::Anniversary);
+      SetSettingsChanged(nullptr);
+    });
+  }
+  if (DrawToggleSetting(bsi, ICON_FA_MAGIC "  Reduce Interface Animations",
+                        "Minimize transitions, cross-fades, and floating motion. (Default: Off)",
+                        "Main", "NXReduceAnimations", false))
+  {
+    s_reduce_animations = bsi->GetBoolValue("Main", "NXReduceAnimations", false);
+    ImGuiFullscreen::SetReduceAnimations(s_reduce_animations);
+  }
+  if (DrawToggleSetting(bsi, ICON_FA_PALETTE "  Decorative Background Symbols",
+                        "Slowly drift faint PlayStation symbols behind menus. (Default: On)",
+                        "Main", "NXAmbientBackground", true))
+    s_animate_symbols = bsi->GetBoolValue("Main", "NXAmbientBackground", true);
+  DrawToggleSetting(bsi, ICON_FA_PLAY "  Startup Animation",
+                    "Show the DuckStation-NX boot presentation when opening the launcher. (Default: On)",
+                    "Main", "NXStartupPresentation", true);
+  if (DrawToggleSetting(bsi, ICON_FA_SYNC "  Swap Confirm & Back Buttons",
+                        "Swap A/B menu confirmation and cancel buttons. (Default: Off)",
+                        "Main", "FullscreenGUISwapConfirmCancel", DEFAULT_SWAP_CONFIRM_CANCEL))
+  {
+    ImGuiManager::SetSwapConfirmCancel(
+      bsi->GetBoolValue("Main", "FullscreenGUISwapConfirmCancel", DEFAULT_SWAP_CONFIRM_CANCEL));
+  }
+  MenuHeading("On-Screen Display");
+  DrawIntSpinBoxSetting(bsi, ICON_FA_SEARCH "  OSD Scale",
+                        "Size of on-screen messages and performance stats. (Default: 100%)",
+                        "Display", "OSDScale", 100, 25, 500, 1, "%d%%");
+  DrawToggleSetting(bsi, ICON_FA_LIST "  Show OSD Messages",
+                    "Show notifications for save states, cheats, and screenshots. (Default: On)",
+                    "Display", "ShowOSDMessages", true);
+  DrawToggleSetting(bsi, ICON_FA_RULER "  Show FPS",
+                    "Show live frames per second in the top-right corner during gameplay. (Default: Off)",
+                    "Display", "ShowFPS", false);
+  DrawToggleSetting(bsi, ICON_FA_CLOCK "  Show Speed",
+                    "Show emulation speed percentage (100% = full speed). (Default: Off)",
+                    "Display", "ShowSpeed", false);
+  DrawToggleSetting(bsi, ICON_FA_RULER_VERTICAL "  Show Resolution",
+                    "Show current internal rendering resolution. (Default: Off)",
+                    "Display", "ShowResolution", false);
+  DrawToggleSetting(bsi, ICON_FA_BATTERY_HALF "  Show CPU Usage",
+                    "Show emulator CPU thread usage. (Default: Off)",
+                    "Display", "ShowCPU", false);
+  DrawToggleSetting(bsi, ICON_FA_SPINNER "  Show GPU Usage",
+                    "Show Switch GPU usage during gameplay. (Default: Off)",
+                    "Display", "ShowGPU", false);
+  DrawToggleSetting(bsi, ICON_FA_BARS "  Show GPU Statistics",
+                    "Show detailed PS1 GPU draw statistics. (Default: Off)",
+                    "Display", "ShowGPUStatistics", false);
+  DrawToggleSetting(bsi, ICON_FA_STOPWATCH "  Show Latency Statistics",
+                    "Show input and audio latency readouts. (Default: Off)",
+                    "Display", "ShowLatencyStatistics", false);
+  DrawToggleSetting(bsi, ICON_FA_RULER_HORIZONTAL "  Show Frame Times",
+                    "Show a live frame-time graph in the top-left corner. (Default: Off)",
+                    "Display", "ShowFrameTimes", false);
+  DrawToggleSetting(bsi, ICON_FA_GAMEPAD "  Show Controller Input",
+                    "Show live button presses in the bottom-left corner. (Default: Off)",
+                    "Display", "ShowInputs", false);
+  ImGuiFullscreen::EndMenuButtons();
 }
 }
 #endif
@@ -1049,8 +1229,26 @@ void FullscreenUI::InvalidateCoverCache()
   Host::RunOnCPUThread([]() { s_cover_image_map.clear(); });
 }
 
+void FullscreenUI::ClearGameSettingsContext()
+{
+  if (s_game_settings_changed.load(std::memory_order_relaxed))
+  {
+    if (s_game_settings_interface)
+    {
+      s_game_settings_interface->Save();
+      if (System::IsValid())
+        Host::RunOnCPUThread([]() { System::ReloadGameSettings(false); });
+    }
+    s_game_settings_changed.store(false, std::memory_order_release);
+  }
+  s_game_settings_entry.reset();
+  s_game_settings_interface.reset();
+}
+
 void FullscreenUI::ReturnToPreviousWindow()
 {
+  if (s_current_main_window == MainWindowType::Settings)
+    ClearGameSettingsContext();
 #ifdef __SWITCH__
   if (!System::IsValid() && RestoreDashboardPage())
     return;
@@ -1450,6 +1648,7 @@ void FullscreenUI::DoToggleFullscreen()
 
 void FullscreenUI::SwitchToLanding()
 {
+  ClearGameSettingsContext();
   s_current_main_window = MainWindowType::Landing;
   QueueResetFocus();
 }
@@ -3445,6 +3644,16 @@ void FullscreenUI::DrawSettingsWindow()
   fdl->AddText(g_large_font, LayoutScale(26.0f), px(352, 92), ink(UIPrimaryTextColor), cats[cur_idx].icon);
   fdl->AddText(g_large_font, LayoutScale(25.0f), px(394, 88), ink(UIPrimaryTextColor), cats[cur_idx].name);
   fdl->AddText(g_medium_font, LayoutScale(15.5f), px(394, 118), ink(UIDisabledColor), cats[cur_idx].sub);
+  {
+    const char* scope_txt = game_settings ? ICON_FA_INFO_CIRCLE "  Per-Game" : ICON_FA_GLOBE "  Global";
+    const ImVec2 sa = pt(1090, 92), sb = pt(1222, 120);
+    fdl->AddRectFilled(sa, sb, ink(game_settings ? UISecondaryWeakColor : UIPrimaryDarkColor), LayoutScale(14));
+    fdl->AddRect(sa, sb, ink(game_settings ? UISecondaryStrongColor : UIPrimaryLineColor), LayoutScale(14));
+    const ImVec2 ssz = g_medium_font->CalcTextSizeA(LayoutScale(13.0f), FLT_MAX, 0.0f, scope_txt);
+    fdl->AddText(g_medium_font, LayoutScale(13.0f),
+                 ImVec2(std::floor((sa.x + sb.x - ssz.x) * 0.5f + 0.5f), std::floor((sa.y + sb.y - ssz.y) * 0.5f + 0.5f)),
+                 ink(game_settings ? UIPrimaryTextColor : UIDisabledColor), scope_txt);
+  }
   fdl->AddLine(pt(348, 146), pt(1222, 146), ink(UIPrimaryLineColor));
 
   if (IsFocusResetQueued())
@@ -3495,7 +3704,12 @@ void FullscreenUI::DrawSettingsWindow()
       case SettingsPage::Console:        DrawConsoleSettingsPage(); break;
       case SettingsPage::Display:        DrawDisplaySettingsPage(); break;
       case SettingsPage::PostProcessing: DrawPostProcessingSettingsPage(); break;
-      case SettingsPage::Audio:          DrawAudioSettingsPage(); break;
+      case SettingsPage::Audio:
+#ifdef __SWITCH__
+        ImGui::PushID("ig_nx_audio"); DrawNXInterfaceAudioSection(); ImGui::PopID();
+#endif
+        DrawAudioSettingsPage();
+        break;
       case SettingsPage::MemoryCards:    DrawMemoryCardSettingsPage(); break;
       case SettingsPage::Controller:     DrawControllerSettingsPage(); break;
       case SettingsPage::Hotkey:         DrawHotkeySettingsPage(); break;
@@ -5262,11 +5476,12 @@ void FullscreenUI::DrawDisplaySettingsPage()
 
   DrawIntListSetting(
     bsi, FSUI_CSTR("Internal Resolution"),
-    FSUI_CSTR("Scales internal VRAM resolution by the specified multiplier. Some games require 1x VRAM resolution."),
+    FSUI_CSTR("Sharpens 3D geometry. Recommended: 1x-2x on stock Switch; higher costs GPU. (Default: 1x)"),
     "GPU", "ResolutionScale", 1, resolution_scales.data(), resolution_scales.size(), true, 0, is_hardware);
 
   DrawEnumSetting(
-    bsi, FSUI_CSTR("Texture Filtering"), FSUI_CSTR("Smooths out the blockiness of magnified textures on 3D objects."),
+    bsi, FSUI_CSTR("Texture Filtering"),
+    FSUI_CSTR("Smooths blocky PS1 textures on 3D objects. Bilinear softens pixels with minor GPU cost. (Default: Nearest)"),
     "GPU", "TextureFilter", Settings::DEFAULT_GPU_TEXTURE_FILTER, &Settings::ParseTextureFilterName,
     &Settings::GetTextureFilterName, &Settings::GetTextureFilterDisplayName, GPUTextureFilter::Count, is_hardware);
 
@@ -5278,7 +5493,7 @@ void FullscreenUI::DrawDisplaySettingsPage()
                   is_hardware);
 
   DrawToggleSetting(bsi, FSUI_CSTR("True Color Rendering"),
-                    FSUI_CSTR("Disables dithering and uses the full 8 bits per channel of color information."), "GPU",
+                    FSUI_CSTR("Removes PS1 color banding/dithering for smoother 24-bit gradients. Minimal performance cost. (Default: On)"), "GPU",
                     "TrueColor", true, is_hardware);
 
   DrawToggleSetting(
@@ -5287,13 +5502,12 @@ void FullscreenUI::DrawDisplaySettingsPage()
     "Debanding", false, is_hardware && bsi->GetBoolValue("GPU", "TrueColor", false));
 
   DrawToggleSetting(bsi, FSUI_CSTR("Widescreen Hack"),
-                    FSUI_CSTR("Increases the field of view from 4:3 to the chosen display aspect ratio in 3D games."),
+                    FSUI_CSTR("Expands the 3D field of view from 4:3 to your screen ratio. May stretch HUDs or clip edges in some games. (Default: Off)"),
                     "GPU", "WidescreenHack", false, is_hardware);
 
   DrawToggleSetting(
     bsi, FSUI_CSTR("PGXP Geometry Correction"),
-    FSUI_CSTR("Reduces \"wobbly\" polygons by attempting to preserve the fractional component through memory "
-              "transfers."),
+    FSUI_CSTR("Reduces the original PlayStation's characteristic 3D geometry wobbling and shaky edges. Minor cost; rare game glitches. (Default: Off)"),
     "GPU", "PGXPEnable", false);
 
   MenuHeading(FSUI_CSTR("Screen Display"));
@@ -5817,19 +6031,21 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
 void FullscreenUI::DrawAudioSettingsPage()
 {
   SettingsInterface* bsi = GetEditingSettingsInterface();
+  const bool game_settings = IsEditingGameSettings(bsi);
 
   BeginMenuButtons();
 
-  MenuHeading(FSUI_CSTR("Audio Control"));
+  MenuHeading(game_settings ? FSUI_CSTR("Emulated Game Audio (Per-Game Override)")
+                            : FSUI_CSTR("Emulated Game Audio (Global)"));
 
-  DrawIntRangeSetting(bsi, FSUI_CSTR("Output Volume"),
-                      FSUI_CSTR("Controls the volume of the audio played on the host."), "Audio", "OutputVolume", 100,
+  DrawIntRangeSetting(bsi, FSUI_CSTR("Game Output Volume"),
+                      FSUI_CSTR("Controls emulated PS1 game audio volume. Separate from dashboard music and UI sounds. (Default: 100%)"), "Audio", "OutputVolume", 100,
                       0, 100, "%d%%");
   DrawIntRangeSetting(bsi, FSUI_CSTR("Fast Forward Volume"),
-                      FSUI_CSTR("Controls the volume of the audio played on the host when fast forwarding."), "Audio",
+                      FSUI_CSTR("Controls game audio volume while fast forwarding. (Default: 100%)"), "Audio",
                       "FastForwardVolume", 100, 0, 100, "%d%%");
-  DrawToggleSetting(bsi, FSUI_CSTR("Mute All Sound"),
-                    FSUI_CSTR("Prevents the emulator from producing any audible sound."), "Audio", "OutputMuted",
+  DrawToggleSetting(bsi, FSUI_CSTR("Mute Game Sound"),
+                    FSUI_CSTR("Mutes emulated PS1 game audio without affecting dashboard sounds. (Default: Off)"), "Audio", "OutputMuted",
                     false);
   DrawToggleSetting(bsi, FSUI_CSTR("Mute CD Audio"),
                     FSUI_CSTR("Forcibly mutes both CD-DA and XA audio from the CD-ROM. Can be used to "
@@ -6398,13 +6614,13 @@ void FullscreenUI::DrawPauseMenu()
     const bool just_focused = ResetFocusHere() || q_just_closed;
     auto* wdl = ImGui::GetWindowDrawList();
     const float item_w = LayoutScale(348);
-    const float item_h = LayoutScale(37);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(3)));
+    const float item_h = LayoutScale(35);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(2)));
     ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
     float q_active_y = -1.0f;
     struct QDraw { ImVec2 p; const char* icon; const char* label; const char* badge; bool enabled; bool focused; };
     std::vector<QDraw> qdraws;
-    qdraws.reserve(12);
+    qdraws.reserve(14);
 
     auto qbtn = [&](const char* icon, const char* label, const char* badge = nullptr, bool enabled = true, bool default_focus = false) -> bool {
       ImGui::BeginDisabled(!enabled);
@@ -6571,6 +6787,16 @@ void FullscreenUI::DrawPauseMenu()
           else
             OpenPauseSubMenu(PauseSubMenu::Achievements);
         }
+        const bool ui_muted = !Host::GetBaseBoolSettingValue("NXAudio", "MusicEnabled", true) &&
+                              !Host::GetBaseBoolSettingValue("NXAudio", "SfxEnabled", true);
+        const TinyString ui_audio_badge = ui_muted
+          ? TinyString("Muted")
+          : TinyString::from_format("UI {}%", std::clamp(Host::GetBaseIntSettingValue("NXAudio", "SfxVolume", 65), 0, 100));
+        if (qbtn(ICON_FA_VOLUME_UP, "Audio & Volume", ui_audio_badge.c_str()))
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+          OpenPauseSubMenu(PauseSubMenu::Audio);
+        }
         if (qbtn(ICON_FA_COMPACT_DISC, "More Tools...", nullptr, has_game))
         {
           SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
@@ -6648,6 +6874,175 @@ void FullscreenUI::DrawPauseMenu()
           DoShutdown(true);
         if (qbtn(ICON_FA_POWER_OFF, "Exit Without Saving"))
           DoShutdown(false);
+      }
+      break;
+
+      case PauseSubMenu::Audio:
+      {
+        SettingsInterface* base = Host::Internal::GetBaseSettingsLayer();
+        if (qbtn(ICON_FA_UNDO, "Back to Quick Menu", nullptr, true, true) || (!q_blocked && WantsToCloseMenu()))
+          OpenPauseSubMenu(PauseSubMenu::None);
+
+        auto qheading = [&](const char* txt) {
+          const ImVec2 p = ImGui::GetCursorScreenPos();
+          ImGui::Dummy(ImVec2(item_w, LayoutScale(20)));
+          wdl->AddText(g_medium_font, LayoutScale(13.0f),
+                       ImVec2(std::floor(p.x + LayoutScale(12) + 0.5f), std::floor(p.y + LayoutScale(4) + 0.5f)),
+                       ink(UIDisabledColor), txt);
+        };
+
+        auto qslider = [&](const char* icon, const char* label, s32* val, bool muted, auto&& on_change, auto&& on_toggle_mute) {
+          ImGui::PushID(label);
+          const ImVec2 p = ImGui::GetCursorScreenPos();
+          const float sh = LayoutScale(44.0f);
+          ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+          ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
+          ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
+          const bool pressed = ImGui::Button("##qsl", ImVec2(item_w, sh));
+          if (pressed)
+            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+          const bool focused = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
+          ImGui::PopStyleColor(3);
+          ImGui::PopID();
+
+          const ImVec2 track_a(p.x + LayoutScale(14), p.y + LayoutScale(31));
+          const ImVec2 track_b(p.x + item_w - LayoutScale(14), p.y + LayoutScale(37));
+          const float tw = std::max(1.0f, track_b.x - track_a.x);
+          bool changed = false;
+
+          if (!q_blocked && focused)
+          {
+            if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) ||
+                ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
+            {
+              const s32 nv = std::max(0, *val - 5);
+              if (nv != *val) { *val = nv; changed = true; }
+            }
+            else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) ||
+                     ImGui::IsKeyPressed(ImGuiKey_RightArrow))
+            {
+              const s32 nv = std::min(100, *val + 5);
+              if (nv != *val) { *val = nv; changed = true; }
+            }
+          }
+          // Touch drag / tap along the slider bar
+          if (!q_blocked && ImGui::IsMouseDown(0))
+          {
+            const ImVec2 mp = ImGui::GetIO().MousePos;
+            if (mp.x >= p.x && mp.x <= p.x + item_w && mp.y >= p.y + LayoutScale(20) && mp.y <= p.y + sh + LayoutScale(4))
+            {
+              const float u = std::clamp((mp.x - track_a.x) / tw, 0.0f, 1.0f);
+              const s32 nv = static_cast<s32>(std::lround(u * 20.0f)) * 5;
+              if (nv != *val) { *val = nv; changed = true; }
+            }
+          }
+          if (changed)
+            on_change(*val);
+          else if (pressed && !q_blocked)
+            on_toggle_mute();
+
+          if (focused)
+            wdl->AddRectFilled(p, p + ImVec2(item_w, sh), ink(UIPrimaryLightColor), LayoutScale(8));
+          const ImVec4 tc = focused ? UIPrimaryTextColor : UIBackgroundTextColor;
+          const TinyString vt = muted ? TinyString("Muted") : TinyString::from_format("{}%", *val);
+          const ImVec2 vs = g_medium_font->CalcTextSizeA(LayoutScale(13.5f), FLT_MAX, 0.0f, vt.c_str());
+          wdl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(p.x + LayoutScale(14), p.y + LayoutScale(7)), ink(tc), icon);
+          wdl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(p.x + LayoutScale(40), p.y + LayoutScale(7)), ink(tc), label);
+          wdl->AddText(g_medium_font, LayoutScale(13.5f), ImVec2(p.x + item_w - vs.x - LayoutScale(14), p.y + LayoutScale(7)),
+                       ink(muted ? UIDisabledColor : tc), vt.c_str());
+          wdl->AddRectFilled(track_a, track_b, ink(UIPrimaryDarkColor), LayoutScale(3));
+          const float frac = muted ? 0.0f : std::clamp(*val / 100.0f, 0.0f, 1.0f);
+          if (frac > 0.0f)
+            wdl->AddRectFilled(track_a, ImVec2(track_a.x + tw * frac, track_b.y),
+                               ink(UISecondaryStrongColor), LayoutScale(3));
+          const float kx = track_a.x + tw * frac;
+          wdl->AddCircleFilled(ImVec2(kx, (track_a.y + track_b.y) * 0.5f), LayoutScale(5.5f),
+                               ink(muted ? UIDisabledColor : ImVec4(1, 1, 1, 1)), 12);
+        };
+
+        if (base)
+        {
+          qheading("INTERFACE AUDIO (GLOBAL)");
+          bool m_on = base->GetBoolValue("NXAudio", "MusicEnabled", true);
+          s32 m_vol = std::clamp(base->GetIntValue("NXAudio", "MusicVolume", 50), 0, 100);
+          if (qbtn(ICON_FA_HEADPHONES, "Dashboard Music", m_on ? "On" : "Muted"))
+          {
+            m_on = !m_on;
+            base->SetBoolValue("NXAudio", "MusicEnabled", m_on);
+            SetSettingsChanged(base);
+            ApplyNXAudioSettings(base);
+          }
+          qslider(ICON_FA_VOLUME_DOWN, "Music Volume", &m_vol, !m_on || m_vol == 0,
+                  [&](s32 v) {
+                    base->SetIntValue("NXAudio", "MusicVolume", v);
+                    if (v > 0 && !m_on) { m_on = true; base->SetBoolValue("NXAudio", "MusicEnabled", true); }
+                    SetSettingsChanged(base);
+                    ApplyNXAudioSettings(base);
+                  },
+                  [&]() {
+                    m_on = !m_on;
+                    base->SetBoolValue("NXAudio", "MusicEnabled", m_on);
+                    SetSettingsChanged(base);
+                    ApplyNXAudioSettings(base);
+                  });
+
+          bool s_on = base->GetBoolValue("NXAudio", "SfxEnabled", true);
+          s32 s_vol = std::clamp(base->GetIntValue("NXAudio", "SfxVolume", 65), 0, 100);
+          if (qbtn(ICON_FA_VOLUME_UP, "Navigation Sounds", s_on ? "On" : "Muted"))
+          {
+            s_on = !s_on;
+            base->SetBoolValue("NXAudio", "SfxEnabled", s_on);
+            SetSettingsChanged(base);
+            ApplyNXAudioSettings(base);
+            SwitchUIAudio::PlaySfx(s_on ? SwitchUIAudio::Sfx::ToggleOn : SwitchUIAudio::Sfx::ToggleOff);
+          }
+          qslider(ICON_FA_VOLUME_UP, "Nav Sound Volume", &s_vol, !s_on || s_vol == 0,
+                  [&](s32 v) {
+                    base->SetIntValue("NXAudio", "SfxVolume", v);
+                    if (v > 0 && !s_on) { s_on = true; base->SetBoolValue("NXAudio", "SfxEnabled", true); }
+                    SetSettingsChanged(base);
+                    ApplyNXAudioSettings(base);
+                    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+                  },
+                  [&]() {
+                    s_on = !s_on;
+                    base->SetBoolValue("NXAudio", "SfxEnabled", s_on);
+                    SetSettingsChanged(base);
+                    ApplyNXAudioSettings(base);
+                    if (s_on) SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+                  });
+        }
+
+        qdiv();
+        qheading("EMULATED GAME AUDIO");
+        SettingsInterface* gsi = GetEditingSettingsInterface(false);
+        if (gsi)
+        {
+          bool g_muted = GetEffectiveBoolSetting(gsi, "Audio", "OutputMuted", false);
+          s32 g_vol = std::clamp(GetEffectiveIntSetting(gsi, "Audio", "OutputVolume", 100), 0, 100);
+          qslider(ICON_FA_VOLUME_UP, "Game Volume", &g_vol, g_muted || g_vol == 0,
+                  [&](s32 v) {
+                    gsi->SetIntValue("Audio", "OutputVolume", v);
+                    if (v > 0 && g_muted) { g_muted = false; gsi->SetBoolValue("Audio", "OutputMuted", false); }
+                    SetSettingsChanged(gsi);
+                  },
+                  [&]() {
+                    g_muted = !g_muted;
+                    gsi->SetBoolValue("Audio", "OutputMuted", g_muted);
+                    SetSettingsChanged(gsi);
+                  });
+          if (qbtn(ICON_FA_VOLUME_MUTE, "Mute Game Audio", g_muted ? "Muted" : "Off"))
+          {
+            g_muted = !g_muted;
+            gsi->SetBoolValue("Audio", "OutputMuted", g_muted);
+            SetSettingsChanged(gsi);
+          }
+        }
+        if (qbtn(ICON_FA_SLIDERS_H, "Full Audio Settings...", nullptr, has_game))
+        {
+          SwitchToGameSettings();
+          s_settings_page = SettingsPage::Audio;
+        }
       }
       break;
 
