@@ -192,28 +192,46 @@ struct StickNav {
     return active;
   }
 };
-// On singles, short Start is latched for 120 ms on release; a long hold is
-// consumed exclusively by the menu. Full pads retain immediate Start.
+// Dedicated Quick Menu shortcut per physical controller style.
+enum class QuickMenuShortcutKind : uint8_t {
+  FullL3R3,
+  SingleLeftMinusL3,
+  SingleRightPlusR3,
+};
+constexpr QuickMenuShortcutKind QuickMenuShortcutForStyle(uint32_t style)
+{
+  if (!IsSingleHorizontalJoyConStyle(style))
+    return QuickMenuShortcutKind::FullL3R3;
+  return (style & StyleJoyLeft) ? QuickMenuShortcutKind::SingleLeftMinusL3
+                                : QuickMenuShortcutKind::SingleRightPlusR3;
+}
+// Dedicated immediate Quick Menu chords (no long-press delay):
+// - Left single Joy-Con: Minus + L3 (normalized Plus | Minus)
+// - Right single Joy-Con: Plus + R3 (normalized Plus | Minus)
+// - Single-half JoyDual (Layout::Full, single_joycon=true): Minus + LS or Plus + RS
+// - Full controllers (Pro, paired Joy-Con, Handheld): L3 + R3 (LS | RS)
 struct MenuGesture {
-  bool held=false, fired=false;
-  double began=0, start_until=0;
-  void Reset() { held=false; fired=false; began=0; start_until=0; }
-  bool Update(Layout layout, Sample& sample, double now) {
-    if (layout==Layout::Full) {
-      const bool chord=(sample.buttons&(LS|RS))==(LS|RS);
-      if (chord) sample.buttons &= ~(LS|RS);
-      const bool open=chord&&!held;
-      held=chord;
-      return open;
+  bool held=false;
+  void Reset() { held=false; }
+  bool Update(Layout layout, Sample& sample, double /*now*/ = 0.0, bool single_joycon = false) {
+    bool chord=false;
+    uint64_t mask=0;
+    if (layout!=Layout::Full) {
+      mask=Plus|Minus;
+      chord=(sample.buttons&mask)==mask;
+    } else if (single_joycon) {
+      const bool left_chord=(sample.buttons&(Minus|LS))==(Minus|LS);
+      const bool right_chord=(sample.buttons&(Plus|RS))==(Plus|RS);
+      if (left_chord) mask|=Minus|LS;
+      if (right_chord) mask|=Plus|RS;
+      chord=left_chord||right_chord;
+    } else {
+      mask=LS|RS;
+      chord=(sample.buttons&mask)==mask;
     }
-    const bool start=(sample.buttons&Plus)!=0;
-    sample.buttons &= ~Plus;
-    if (start&&!held) { began=now; fired=false; start_until=0; }
-    bool open=false;
-    if (start&&!fired&&now-began>=0.65) { fired=true; open=true; start_until=0; }
-    if (!start&&held&&!fired) start_until=now+0.12;
-    if (!start&&now<start_until) sample.buttons|=Plus;
-    held=start;
+    if (chord) sample.buttons &= ~mask;
+    const bool open=chord&&!held;
+    held=chord;
     return open;
   }
 };

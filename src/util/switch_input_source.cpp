@@ -60,6 +60,10 @@ bool SwitchInputSource::IsPlayer1SingleJoyCon()
 {
   return SwitchInputPolicy::IsSingleHorizontalJoyConStyle(PhysicalStyle(0));
 }
+SwitchInputPolicy::QuickMenuShortcutKind SwitchInputSource::Player1QuickMenuShortcut()
+{
+  return SwitchInputPolicy::QuickMenuShortcutForStyle(PhysicalStyle(0));
+}
 SwitchInputSource::ControllerIndicator SwitchInputSource::GetControllerIndicator(u32 player)
 {
   if (player >= NUM_CONTROLLERS)
@@ -628,10 +632,16 @@ void SwitchInputSource::UpdateState(u32 player)
   {
     ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
   }
-  if(data.menu.Update(data.layout,sample,Common::Timer::GetCurrentValue()/static_cast<double>(Common::Timer::ConvertSecondsToValue(1.0)))) {
-    ResetAll();
-    FullscreenUI::OpenPauseMenu();
-    return;
+  if (System::IsValid()) {
+    if (data.menu.Update(data.layout, sample,
+                         Common::Timer::GetCurrentValue()/static_cast<double>(Common::Timer::ConvertSecondsToValue(1.0)),
+                         data.is_single_joycon)) {
+      ResetAll();
+      FullscreenUI::OpenPauseMenu();
+      return;
+    }
+  } else {
+    data.menu.Reset();
   }
   for(u32 axis=0;axis<4;axis++) {
     const float value=std::clamp(sample.axes[axis],-1.f,1.f);

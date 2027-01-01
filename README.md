@@ -1,224 +1,142 @@
-# DuckStation - PlayStation 1, aka. PSX Emulator
-[Features](#features) | [Downloading and Running](#downloading-and-running) | [Building](#building) | [Disclaimers](#disclaimers)
+# DuckStation-NX (`v0.71.0`)
 
-**Latest Builds for Windows 10/11 (x64/ARM64), Linux (AppImage/Flatpak), and macOS (11.0+ Universal):** https://github.com/stenzek/duckstation/releases/tag/latest
+A modern, PlayStation-inspired **PlayStation 1 (PSX) emulator for Nintendo Switch**, built on [DuckStation](https://github.com/stenzek/duckstation) and the [`duckstation-switch`](https://github.com/SumavisionQ5/duckstation-switch) `deko3d` port.
 
-**Game Compatibility List:** https://docs.google.com/spreadsheets/d/e/2PACX-1vRE0jjiK_aldpICoy5kVQlpk2f81Vo6P4p9vfg4d7YoTOoDlH4PQHoXjTD2F7SdN8SSBLoEAItaIqQo/pubhtml
+Designed specifically for handheld (720p) and docked (1080p) console play, DuckStation-NX combines DuckStation's full emulation accuracy, compatibility, and stock-clock performance with a ground-up Switch-native interface, complete controller & touchscreen parity, single horizontal Joy-Con support, procedural ambient audio, artwork management, cheats, achievements, and HOME menu forwarders.
 
-**Discord Server:** https://www.duckstation.org/discord.html
+<p align="center">
+  <img src="docs/screenshots/home.jpg" alt="DuckStation-NX Home Screen" width="49%" />
+  <img src="docs/screenshots/library.jpg" alt="DuckStation-NX Disc Library" width="49%" />
+</p>
 
-DuckStation is an simulator/emulator of the Sony PlayStation(TM) console, focusing on playability, speed, and long-term maintainability. The goal is to be as accurate as possible while maintaining performance suitable for low-end devices. "Hack" options are discouraged, the default configuration should support all playable games with only some of the enhancements having compatibility issues.
+> **Important:** A PlayStation 1 BIOS image is required to play games. No BIOS files, games, or copyrighted assets are included. Dump your BIOS and discs from your own hardware.
 
-A "BIOS" ROM image is required to to start the emulator and to play games. You can use an image from any hardware version or region, although mismatching game regions and BIOS regions may have compatibility issues. A ROM image is not provided with the emulator for legal reasons, you should dump this from your own console using Caetla or other means.
+---
 
 ## Features
 
-DuckStation features a fully-featured frontend built using Qt, as well as a fullscreen/TV UI based on Dear ImGui.
+- **Console-Native Disc Interface**
+  - Floating horizontal top navigation pill (**Home**, **Library**, **Recents**, **Achievements**, **Settings**) controlled by `L`/`R` (`SL`/`SR` on single Joy-Con) or direct touch.
+  - Circular PS1 disc Library with textured disc art, transparent center spindle hole, smooth launch spin animation, search, sorting, filtering, favorites, and contextual options beside the selected disc.
+  - Dynamic **Home** game showcase that cross-fades artwork, metadata, playtime, region, and save-state backdrops as you browse.
+  - Calm, subtle multidirectional PlayStation-symbol ambient background (configurable or disableable).
+- **Three Redesigned Themes**
+  - **DuckStation Dark** (OLED-friendly), **DuckStation Light** (refined light grey), and **PlayStation 30th Anniversary**.
+- **Full Controller & Touchscreen Parity**
+  - Every menu, submenu, dialog, slider, and setting is 100% usable with a controller alone — touchscreen is never required.
+  - Native capacitive touch support with tap/drag/long-press gesture recognition, momentum scrolling, and captured drag sliders that never accidentally scroll or click items underneath.
+  - Dedicated **single horizontal Joy-Con** support (Left & Right, including single-half paired Joy-Con): `SL`/`SR` UI navigation, dynamic Kenney `SL`/`SR` button prompts, and dedicated Quick Menu chords (`Minus + L3` / `Plus + R3`).
+  - Traced hollow outline controller indicators with live Joy-Con colors and Switch-style player LEDs in the bottom-left corner, plus official CC0 **Kenney Input Prompts** in the bottom-right corner.
+- **Beginner-Friendly Settings & In-Game Quick Menu**
+  - **Quick Settings** available from both the main Dashboard (Global) and the in-game Quick Menu (Per-Game overrides clearly separated from Global and restart-required options).
+  - Compact rounded inline sliders shared across Settings, Per-Game overrides, Quick Menu Audio, and Artwork Image Adjustment.
+  - Original procedural background music (*"Glass Horizon"*) and navigation SFX with independent volume and mute sliders in Settings and the Quick Menu, completely separate from emulated game audio.
+- **Achievements, Cheats, Artwork & HOME Forwarders**
+  - RetroAchievements + local offline trophies with PlayStation-inspired Platinum, Gold, Silver, Bronze, and 100% completion icons, account isolation, and Hardcore mode enforcement.
+  - Built-in **Mods & Cheats** manager supporting GameShark/Action Replay `.cht` files and game-specific serial detection.
+  - Local artwork importing + **SteamGridDB** search (using your own API key) and an interactive **Adjust Image** crop/zoom/pan tool (512×512 covers and 256×256 HOME icons).
+  - Per-game Nintendo Switch **HOME Forwarder** creation and management.
+- **Full DuckStation PS1 Core**
+  - AArch64 recompiler, `deko3d` hardware renderer, software renderer, PGXP geometry correction, widescreen hack, upscaling, texture filtering, memory cards, save states, Fast Boot, multitap (up to 8 players), `.bin/.cue`, `.chd`, `.pbp`, `.m3u`, `.iso`, `.img`, `.mds/.mdf`, and `.ppf` patches.
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/stenzek/duckstation/md-images/main-qt.png" alt="Main Window Screenshot" />
-  <img src="https://raw.githubusercontent.com/stenzek/duckstation/md-images/bigduck.png" alt="Fullscreen UI Screenshot" />
-</p>
+---
 
-Other features include:
+## Installation & Upgrading
 
- - CPU Recompiler/JIT (x86-64, armv7/AArch32, AArch64, RISC-V/RV64).
- - Hardware (D3D11, D3D12, OpenGL, Vulkan, Metal) and software rendering.
- - Upscaling, texture filtering, and true colour (24-bit) in hardware renderers.
- - PGXP for geometry precision, texture correction, and depth buffer emulation.
- - Adaptive downsampling filter.
- - Post processing shader chains (GLSL and experimental Reshade FX).
- - "Fast boot" for skipping BIOS splash/intro.
- - Save state support.
- - Windows, Linux, macOS support.
- - Supports bin/cue images, raw bin/img files, MAME CHD, single-track ECM, MDS/MDF, and unencrypted PBP formats.
- - Direct booting of homebrew executables.
- - Direct loading of Portable Sound Format (psf) files.
- - Digital and analog controllers for input (rumble is forwarded to host).
- - Namco GunCon lightgun support (simulated with mouse).
- - NeGcon support.
- - Qt and "Big Picture" UI.
- - Automatic updates with preview and latest channels.
- - Automatic content scanning - game titles/hashes are provided by redump.org.
- - Optional automatic switching of memory cards for each game.
- - Supports loading cheats from existing lists.
- - Memory card editor and save importer.
- - Emulated CPU overclocking.
- - Integrated and remote debugging.
- - Multitap controllers (up to 8 devices).
- - RetroAchievements.
- - Automatic loading/applying of PPF patches.
+### Fresh Installation
+1. Ensure your Switch is running current Atmosphère CFW.
+2. Extract the release zip to the root of your SD card so the executable lands at:
+   ```text
+   sdmc:/switch/duckstation-nx/duckstation.nro
+   ```
+3. Place a valid PS1 BIOS image (for example `SCPH1001.BIN`, `SCPH5501.BIN`, or `SCPH7502.BIN`) in your DuckStation BIOS folder (configured under **Settings → System → BIOS**).
+4. Launch **DuckStation-NX** in **full-RAM application mode** (title takeover — hold `R` while launching a game, or use a HOME forwarder). Applet mode does not provide enough memory for stable PS1 emulation.
+5. Open **Settings → Manage Games** to add your PS1 ROM folder and scan your library.
 
-## System Requirements
- - A CPU faster than a potato. But it needs to be x86_64, AArch32/armv7, AArch64/ARMv8, or RISC-V/RV64.
- - For the hardware renderers, a GPU capable of OpenGL 3.1/OpenGL ES 3.1/Direct3D 11 Feature Level 10.0 (or Vulkan 1.0) and above. So, basically anything made in the last 10 years or so.
- - SDL, XInput or DInput compatible game controller (e.g. XB360/XBOne/XBSeries). DualShock 3 users on Windows will need to install the official DualShock 3 drivers included as part of PlayStation Now.
+### Upgrading
+Replace `sdmc:/switch/duckstation-nx/duckstation.nro` with the new version (close the emulator first). Your existing saves, memory cards, save states, settings, custom artwork, BIOS configuration, and achievements are preserved automatically.
 
-## Downloading and running
-Binaries of DuckStation for Windows x64/ARM64, Linux x86_64 (in AppImage/Flatpak formats), and macOS Universal Binaries are available via GitHub Releases and are automatically built with every commit/push. Binaries or packages distributed through other sources may be out of date and are not supported by the developer, please speak to them for support, not us.
+---
 
-### Windows
+## Controls
 
-DuckStation **requires** Windows 10/11, specifically version 1809 or newer. If you are still using Windows 7/8/8.1, DuckStation **will not run** on your operating system. Running these operating systems in 2023 should be considered a security risk, and I would recommend updating to something which receives vendor support.
-If you must use an older operating system, [v0.1-5624](https://github.com/stenzek/duckstation/releases/tag/v0.1-5624) is the last version which will run. But do not expect to recieve any assistance, these builds are no longer supported.
+| Action | Pro Controller / Paired Joy-Con / Handheld | Single Left Joy-Con (Horizontal) | Single Right Joy-Con (Horizontal) |
+| --- | --- | --- | --- |
+| Navigate menus / Library | D-Pad or Left Stick | Stick | Stick |
+| Switch tabs / categories / Zoom | `L` / `R` | `SL` / `SR` | `SL` / `SR` |
+| Confirm / Select | `A` | Bottom face button (`D-Pad Down`) | `X` |
+| Back / Close | `B` | Right face button (`D-Pad Left`) | `A` |
+| Contextual Options / Toggle | `X` | Top face button (`D-Pad Right`) | `Y` |
+| Search / Reset / Source | `Y` | Left face button (`D-Pad Up`) | `B` |
+| In-game **Quick Menu** | **`L3 + R3`** (both stick clicks) | **`Minus + L3`** | **`Plus + R3`** |
+| Gameplay `Start` / `Select` | `+` / `-` | `Minus` / `L3` | `Plus` / `R3` |
+| Gameplay `L1/R1` · `L2/R2` | `L/R` · `ZL/ZR` | `SL/SR` · `L/ZL` | `SL/SR` · `R/ZR` |
 
-To download:
- - Go to https://github.com/stenzek/duckstation/releases/tag/latest, and download the Windows x64 build. This is a zip archive containing the prebuilt binary.
- - Alternatively, direct download link: https://github.com/stenzek/duckstation/releases/download/latest/duckstation-windows-x64-release.zip
- - Extract the archive **to a subdirectory**. The archive has no root subdirectory, so extracting to the current directory will drop a bunch of files in your download directory if you do not extract to a subdirectory.
+> **Touchscreen gestures:** Tap to select/activate, drag/swipe to scroll without accidental selection, long-press a game disc to open Contextual Options, and tap or drag any slider handle/track without scrolling the surrounding menu.
 
-Once downloaded and extracted, you can launch the emulator with `duckstation-qt-x64-ReleaseLTCG.exe`. Follow the Setup Wizard to get started.
+---
 
-**If you get an error about `vcruntime140_1.dll` being missing, you will need to update your Visual C++ runtime.** You can do that from this page: https://support.microsoft.com/en-au/help/2977003/the-latest-supported-visual-c-downloads. Specifically, you want the x64 runtime, which can be downloaded from https://aka.ms/vs/17/release/vc_redist.x64.exe.
+## Recommended Stock-Clock Settings
 
-### Linux
+- **Internal Resolution:** `1x (Native)` or `2x` for locked full speed at stock clocks; higher scales (3x–5x) work on lighter 2D/3D titles at higher GPU cost.
+- **Aspect Ratio:** `Auto` / `4:3` for original proportions, or `16:9` paired with **Widescreen Enhancement** for 3D games.
+- **Texture Filtering:** `Nearest-Neighbor` (crisp) or `Bilinear` (smooth).
+- **PGXP Geometry Correction:** `On` for most 3D games to reduce PS1 polygon wobbling; disable per-game if minor glitches appear.
+- **Save State on Exit:** `On` (enables instant **Resume** from the Home showcase).
+- **Performance Overlay:** `FPS & Speed` while tuning per-game overrides.
 
-The only supported version of DuckStation for Linux are the AppImage and Flatpak in the releases page. If you installed DuckStation from another source or distribution (e.g. EmuDeck), you should contact the packager for support, we have no control over it.
+---
 
-#### AppImage
+## Troubleshooting
 
-The AppImages require a distribution equivalent to Ubuntu 22.04 or newer to run.
+- **Crashes or black screen on launch:** Make sure DuckStation-NX is launched in **full-RAM mode** (title takeover), not Album/applet mode.
+- **Game will not boot:** Verify your BIOS file is present and valid under **Settings → System → BIOS**, and that multi-disc `.cue`/`.m3u` files reference exact filenames.
+- **Slowdown in 3D games:** Lower **Internal Resolution** to `1x`–`2x` per-game via the Quick Menu (**Quick Settings**), or turn off **PGXP** / heavy post-processing shaders.
+- **Single Joy-Con not splitting:** Use **Connect Controllers** (in Quick Settings or Quick Menu) to pair the individual Left or Right Joy-Con horizontally.
+- **SteamGridDB search disabled:** Add your own API key under **Manage Artwork → API Key** (stored locally on your SD card, never bundled or transmitted elsewhere).
 
- - Go to https://github.com/stenzek/duckstation/releases/tag/latest, and download `duckstation-x64.AppImage`.
- - Run `chmod a+x` on the downloaded AppImage -- following this step, the AppImage can be run like a typical executable.
+---
 
-#### Flatpak
+## Building from Source
 
- - Go to https://github.com/stenzek/duckstation/releases/tag/latest, and download `duckstation-x64.flatpak`.
- - Run `flatpak install ./duckstation-x64.flatpak`.
+### Prerequisites
+- [devkitPro](https://devkitpro.org/) with `switch-dev` (`devkitA64`, `libnx`, `deko3d`, `switch-tools`, `switch-libwebp`, `switch-freetype`, `switch-curl`, etc.), `cmake`, and `ninja`.
 
-or, if you have FlatHub set up:
- - Run `flatpak install org.duckstation.DuckStation`.
-
-Use `flatpak run org.duckstation.DuckStation` to start, or select `DuckStation` in the launcher of your desktop environment. Follow the Setup Wizard to get started.
- 
-### macOS
-
-Universal MacOS builds are provided for both x64 and ARM64 (Apple Silicon).
-
-MacOS Big Sir (11.0) is required, as this is also the minimum requirement for Qt.
-
-To download:
- - Go to https://github.com/stenzek/duckstation/releases/tag/latest, and download `duckstation-mac-release.zip`.
- - Extract the zip by double-clicking it.
- - Open DuckStation.app, optionally moving it to your desired location first.
- - Depending on GateKeeper configuration, you may need to right click -> Open the first time you run it, as code signing certificates are out of the question for a project which brings in zero revenue.
- 
-### Android
-
-You will need a device with armv7 (32-bit ARM), AArch64 (64-bit ARM), or x86_64 (64-bit x86). 64-bit is preferred, the requirements are higher for 32-bit, you'll probably want at least a 1.5GHz CPU.
-
-Download from Google Play: https://play.google.com/store/apps/details?id=com.github.stenzek.duckstation
-APK and Beta Downloads: https://www.duckstation.org/android/
-
-**No support is provided for the Android app**, it is free and your expectations should be in line with that. Please **do not** email me about issues about it, or ask for help, you will be ignored.
-
-To use:
-1. Install and run the app for the first time.
-2. Follow the setup wizard.
-
-If you have an external controller, you will need to map the buttons and sticks in settings.
-
-### LibCrypt protection and SBI files
-
-A number of PAL region games use LibCrypt protection, requiring additional CD subchannel information to run properly. libcrypt not functioning usually manifests as hanging or crashing, but can sometimes affect gameplay too, depending on how the game implemented it.
-
-For these games, make sure that the CD image and its corresponding SBI (.sbi) file have the same name and are placed in the same directory. DuckStation will automatically load the SBI file when it is found next to the CD image.
-
-For example, if your disc image was named `Spyro3.cue`, you would place the SBI file in the same directory, and name it `Spyro3.sbi`.
-
-CHD images with built-in subchannel information are also supported.
-
-## Building
-
-### Windows
-Requirements:
- - Visual Studio 2022
-
-
-1. Clone the respository: `git clone https://github.com/stenzek/duckstation.git`.
-2. Download the dependencies pack from https://github.com/stenzek/duckstation-ext-qt-minimal/releases/download/latest/deps-x64.7z, and extract it to `dep\msvc`.
-3. Open the Visual Studio solution `duckstation.sln` in the root, or "Open Folder" for cmake build.
-4. Build solution.
-5. Binaries are located in `bin/x64`.
-6. Run `duckstation-qt-x64-Release.exe` or whichever config you used.
-
-### Linux
-
-#### Required Dependencies
-
-Fedora package names:
+### Build Switch NRO
+```bash
+export DEVKITPRO=/opt/devkitpro
+"$DEVKITPRO/portlibs/switch/bin/aarch64-none-elf-cmake" \
+  -S . -B build-switch-ninja -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_NOGUI_FRONTEND=ON \
+  -DBUILD_QT_FRONTEND=OFF \
+  -DENABLE_OPENGL=OFF \
+  -DENABLE_VULKAN=OFF \
+  -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build build-switch-ninja --parallel 6
 ```
-alsa-lib-devel brotli-devel clang cmake dbus-devel egl-wayland-devel fontconfig-devel gcc-c++ libcurl-devel libdecor-devel libevdev-devel libICE-devel libinput-devel libSM-devel libX11-devel libXau-devel libxcb-devel libXcomposite-devel libXcursor-devel libXext-devel libXfixes-devel libXft-devel libXi-devel libxkbcommon-devel libxkbcommon-x11-devel libXpresent-devel libXrandr-devel libXrender-devel lld llvm make mesa-libEGL-devel mesa-libGL-devel ninja-build openssl-devel patch pcre2-devel perl-Digest-SHA pipewire-devel pulseaudio-libs-devel systemd-devel wayland-devel xcb-util-cursor-devel xcb-util-devel xcb-util-errors-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-xrm-devel zlib-devel
+Output: `build-switch-ninja/duckstation.nro` (with all RomFS assets under `data/resources/nx/` embedded automatically).
+
+### Host Unit Tests
+```bash
+./scripts/test-nx-dashboard.sh
+./scripts/test-nx-artwork.sh
+./scripts/test-nx-audio.sh
+./scripts/test-nx-cards.sh
+./scripts/test-nx-achievements.sh
 ```
 
-#### Building
+---
 
-1. Clone the repository: `git clone https://github.com/stenzek/duckstation.git`, `cd duckstation`.
-2. Build dependencies. You can save these outside of the tree if you like. This will take a while. `scripts/linux/build-dependencies-linux.sh deps`.
-3. Run CMake to configure the build system. Assuming a build subdirectory of `build-release`, run `cmake -B build-release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_EXE_LINKER_FLAGS_INIT="-fuse-ld=lld" -DCMAKE_MODULE_LINKER_FLAGS_INIT="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS_INIT="-fuse-ld=lld" -DCMAKE_PREFIX_PATH="$PWD/deps" -G Ninja`.
-4. Compile the source code. For the example above, run `ninja -C build`
-5. Run the binary, located in the build directory under `./build-release/bin/duckstation-qt`.
+## Credits & Licensing
 
-### macOS
+- **Author (DuckStation-NX):** JohnJames29
+- **Upstream Emulator:** [DuckStation](https://github.com/stenzek/duckstation) by **stenzek** and contributors (`GPL-3.0-or-later` / see `LICENSE` and `CONTRIBUTORS.md`).
+- **Switch `deko3d` Port Base:** [SumavisionQ5/duckstation-switch](https://github.com/SumavisionQ5/duckstation-switch) (`b4474dfcb37b92f1db5581c2947ace5541816813`).
+- **Button Prompt Icons:** [Kenney Input Prompts (v1.5A)](https://kenney.nl/assets/input-prompts) — **CC0 1.0 Universal** (see `data/resources/nx/prompts/KENNEY_LICENSE.txt`).
+- **Dashboard Music & SFX:** Original pure-C++ procedural DSP synthesis (*"Glass Horizon"*) — see [`docs/nx-audio-assets.md`](docs/nx-audio-assets.md).
+- **Controller Outlines & Trophy Renders:** Original assets for DuckStation-NX — see [`docs/nx-visual-assets.md`](docs/nx-visual-assets.md).
+- **Third-Party Libraries:** Dear ImGui, rcheevos, libchdr, cubeb, SoundTouch, fmt, SimpleINI, RapidJSON, RapidYAML, xxHash, and others listed in `data/resources/thirdparty.html` and `dep/`.
 
-Requirements:
- - CMake
- - Xcode
-
-
-1. Clone the repository: `git clone https://github.com/stenzek/duckstation.git`.
-2. Build the dependencies. This will take a while. `scripts/build-dependencies-mac.sh deps`.
-2. Run CMake to configure the build system: `cmake -Bbuild-release -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -DCMAKE_PREFIX_PATH="$PWD/deps"`. 
-4. Compile the source code: `cmake --build build-release --parallel`.
-5. Run the binary, located in the build directory under `bin/DuckStation.app`.
-
-## User Directories
-The "User Directory" is where you should place your BIOS images, where settings are saved to, and memory cards/save states are saved by default.
-An optional [SDL game controller database file](#sdl-game-controller-database) can be also placed here.
-
-This is located in the following places depending on the platform you're using:
-
-- Windows: My Documents\DuckStation
-- Linux: `$XDG_DATA_HOME/duckstation`, or `~/.local/share/duckstation`.
-- macOS: `~/Library/Application Support/DuckStation`.
-
-So, if you were using Linux, you would place your BIOS images in `~/.local/share/duckstation/bios`. This directory will be created upon running DuckStation
-for the first time.
-
-If you wish to use a "portable" build, where the user directory is the same as where the executable is located, create an empty file named `portable.txt`
-in the same directory as the DuckStation executable.
-
-## Bindings for Qt frontend
-Your keyboard or game controller can be used to simulate a variety of PlayStation controllers. Controller input is supported through DInput, XInput, and SDL backends and can be changed through `Settings -> General Settings`.
-
-To bind your input device, go to `Settings -> Controllers`. Each of the buttons/axes for the simulated controller will be listed, alongside the corresponding key/button on your device that it is currently bound to. To rebind, click the box next to the button/axis name, and press the key or button on your input device that you wish to bind to. When binding rumble, simply press any button on the controller you wish to send rumble to.
-
-## SDL Game Controller Database
-DuckStation releases ship with a database of game controller mappings for the SDL controller backend, courtesy of https://github.com/gabomdq/SDL_GameControllerDB. The included `gamecontrollerdb.txt` file can be found in the `database` subdirectory of the DuckStation program directory.
-
-If you are experiencing issues binding your controller with the SDL controller backend, you may need to add a custom mapping to the database file. Make a copy of `gamecontrollerdb.txt` and place it in your [user directory](#user-directories) (or directly in the program directory, if running in portable mode) and then follow the instructions in the [SDL_GameControllerDB repository](https://github.com/gabomdq/SDL_GameControllerDB) for creating a new mapping. Add this mapping to the new copy of `gamecontrollerdb.txt` and your controller should then be recognized properly.
-
-## Default bindings
-Controller 1:
- - **Left Stick:** W/A/S/D
- - **Right Stick:** T/F/G/H
- - **D-Pad:** Up/Left/Down/Right
- - **Triangle/Square/Circle/Cross:** I/J/L/K
- - **L1/R1:** Q/E
- - **L2/R2:** 1/3
- - **L3/R3:** 2/4
- - **Start:** Enter
- - **Select:** Backspace
-
-Hotkeys:
- - **Escape:** Open Pause Menu
- - **F11:** Toggle Fullscreen
- - **Tab:** Temporarily Disable Speed Limiter
- - **Space:** Pause/Resume Emulation
-
-## Disclaimers
-
-Icon by icons8: https://icons8.com/icon/74847/platforms.undefined.short-title
-
-"PlayStation" and "PSX" are registered trademarks of Sony Interactive Entertainment Europe Limited. This project is not affiliated in any way with Sony Interactive Entertainment.
+DuckStation-NX is distributed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [`LICENSE`](LICENSE) for full terms.

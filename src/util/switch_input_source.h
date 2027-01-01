@@ -66,6 +66,7 @@ public:
 
   static u32 PhysicalStyle(u32 player);
   static bool IsPlayer1SingleJoyCon();
+  static SwitchInputPolicy::QuickMenuShortcutKind Player1QuickMenuShortcut();
   static ControllerIndicator GetControllerIndicator(u32 player);
   static bool ConsumeTouchTap(float* out_x, float* out_y);
   static bool ConsumeTouchLongPress(float* out_x, float* out_y);

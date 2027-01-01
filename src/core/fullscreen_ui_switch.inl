@@ -2055,44 +2055,49 @@ void OpenSettingsResetDialog()
     });
 }
 
-void DrawNXQuickSettingsPage()
+void DrawNXQuickSettingsPageImpl(bool in_game)
 {
-  SettingsInterface* bsi = GetEditingSettingsInterface(false);
+  SettingsInterface* base = Host::Internal::GetBaseSettingsLayer();
+  SettingsInterface* gfx_si = in_game ? GetEditingSettingsInterface(true) : base;
   ImGuiFullscreen::BeginMenuButtons();
-  ImGuiFullscreen::MenuHeading("Quick Setup - Essential Switch Options");
+  ImGuiFullscreen::MenuHeading(in_game ? "Visual & Performance (Per-Game Override)"
+                                       : "Quick Setup - Essential Switch Options");
 
   static constexpr const char* const res_options[] = {
     "Automatic", "1x (Native)", "2x", "3x (720p)", "4x", "5x (1080p)", "6x", "7x", "8x", "9x"};
-  DrawIntListSetting(bsi, ICON_FA_SEARCH_PLUS "  Internal Resolution",
+  DrawIntListSetting(gfx_si, ICON_FA_SEARCH_PLUS "  Internal Resolution",
                      "Sharpens 3D graphics. Recommended: 1x-2x at stock Switch clocks. Higher scales cost GPU speed. (Default: 1x)",
                      "GPU", "ResolutionScale", 1, res_options, std::size(res_options), false, 0);
 
-  DrawEnumSetting(bsi, ICON_FA_TV "  Aspect Ratio",
+  DrawEnumSetting(gfx_si, ICON_FA_TV "  Aspect Ratio",
                   "Screen shape for games. Auto/4:3 preserves original proportions; 16:9 fills widescreen displays. (Default: Auto)",
                   "Display", "AspectRatio", Settings::DEFAULT_DISPLAY_ASPECT_RATIO,
                   &Settings::ParseDisplayAspectRatio, &Settings::GetDisplayAspectRatioName,
                   &Settings::GetDisplayAspectRatioDisplayName, DisplayAspectRatio::Count);
 
-  DrawToggleSetting(bsi, ICON_FA_RULER_HORIZONTAL "  Widescreen Enhancement",
+  DrawToggleSetting(gfx_si, ICON_FA_RULER_HORIZONTAL "  Widescreen Enhancement",
                     "Expands 3D camera view to match 16:9 screens. May cause minor HUD stretching or pop-in in some games. (Default: Off)",
                     "GPU", "WidescreenHack", false);
 
-  DrawEnumSetting(bsi, ICON_FA_IMAGE "  Texture Filtering",
+  DrawEnumSetting(gfx_si, ICON_FA_IMAGE "  Texture Filtering",
                   "Smooths blocky PS1 textures. Bilinear softens pixels; Nearest stays crisp. (Default: Nearest)",
                   "GPU", "TextureFilter", Settings::DEFAULT_GPU_TEXTURE_FILTER,
                   &Settings::ParseTextureFilterName, &Settings::GetTextureFilterName,
                   &Settings::GetTextureFilterDisplayName, GPUTextureFilter::Count);
 
-  DrawToggleSetting(bsi, ICON_FA_MAGIC "  PGXP Geometry Correction",
+  DrawToggleSetting(gfx_si, ICON_FA_MAGIC "  PGXP Geometry Correction",
                     "Reduces the original PS1's 3D geometry wobbling. Visual upgrade; rare glitches. (Default: Off)",
                     "GPU", "PGXPEnable", false);
 
+  if (in_game)
+    ImGuiFullscreen::MenuHeading("Display & Interface (Global)");
+
   {
-    const bool s_fps = bsi->GetBoolValue("Display", "ShowFPS", false);
-    const bool s_spd = bsi->GetBoolValue("Display", "ShowSpeed", false);
-    const bool s_res = bsi->GetBoolValue("Display", "ShowResolution", false);
-    const bool s_cpu = bsi->GetBoolValue("Display", "ShowCPU", false);
-    const bool s_gpu = bsi->GetBoolValue("Display", "ShowGPU", false);
+    const bool s_fps = base->GetBoolValue("Display", "ShowFPS", false);
+    const bool s_spd = base->GetBoolValue("Display", "ShowSpeed", false);
+    const bool s_res = base->GetBoolValue("Display", "ShowResolution", false);
+    const bool s_cpu = base->GetBoolValue("Display", "ShowCPU", false);
+    const bool s_gpu = base->GetBoolValue("Display", "ShowGPU", false);
     const auto preset = NXDashboardNavigation::ClassifyPerfOverlay(s_fps, s_spd, s_res, s_cpu, s_gpu);
     static constexpr const char* const perf_names[] = {
       "Off", "FPS Only", "FPS & Speed (Recommended)", "Full Stats", "Custom"};
@@ -2121,6 +2126,31 @@ void DrawNXQuickSettingsPage()
     }
   }
 
+  if (in_game)
+  {
+    if (ImGuiFullscreen::MenuButtonWithValue(
+          ICON_FA_PAINT_BRUSH "  Theme",
+          "Global setting - switch style between DuckStation Dark (OLED), Light Grey, and 30th Anniversary. (Default: Dark)",
+          s_theme_names[static_cast<int>(s_theme)]))
+    {
+      const ImRect anchor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+      ImGuiFullscreen::ChoiceDialogOptions choices;
+      for (int i = 0; i < 3; i++)
+        choices.emplace_back(s_theme_names[i], i == static_cast<int>(s_theme));
+      OpenAnchoredChoiceDialog("Theme", anchor, false, std::move(choices), [](s32 i, const std::string&, bool) {
+        CloseChoiceDialog();
+        if (i < 0 || i > 2) return;
+        s_theme = static_cast<NXTheme>(i);
+        s_theme_fade = 0.0f;
+        Host::SetBaseIntSettingValue("Main", "NXTheme", i);
+        ImGuiFullscreen::SetTheme(s_theme != NXTheme::Dark, s_theme == NXTheme::Anniversary);
+        SetSettingsChanged(nullptr);
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Confirm);
+      });
+    }
+    ImGuiFullscreen::MenuHeading("Controllers & Startup (Global)");
+  }
+
   if (ImGuiFullscreen::MenuButton(ICON_FA_GAMEPAD "  Connect Controllers",
                                   "Open the Nintendo Switch Change Grip / Order screen to pair or reorder controllers."))
   {
@@ -2128,15 +2158,17 @@ void DrawNXQuickSettingsPage()
     Host::RunOnCPUThread([]() { SwitchInputSource::ConnectControllers(true); });
   }
 
-  DrawToggleSetting(bsi, ICON_FA_BOLT "  Fast Boot",
-                    "Skips the classic PS1 BIOS startup intro when launching games. Safe to enable. (Default: Off)",
+  DrawToggleSetting(base, ICON_FA_BOLT "  Fast Boot",
+                    in_game ? "Global setting - requires game restart to take effect. Skips the PS1 BIOS intro. (Default: Off)"
+                            : "Skips the classic PS1 BIOS startup intro when launching games. Safe to enable. (Default: Off)",
                     "BIOS", "PatchFastBoot", Settings::DEFAULT_FAST_BOOT_VALUE);
 
-  DrawToggleSetting(bsi, ICON_FA_SAVE "  Save State on Exit",
-                    "Recommended: automatically saves your spot on exit so you can Resume directly from Home. (Default: On)",
+  DrawToggleSetting(base, ICON_FA_SAVE "  Save State on Exit",
+                    in_game ? "Global setting - applies when exiting this game so you can Resume from Home. (Default: On)"
+                            : "Recommended: automatically saves your spot on exit so you can Resume directly from Home. (Default: On)",
                     "Main", "SaveStateOnExit", true);
 
-  if (ImGuiFullscreen::MenuButtonWithValue(
+  if (!in_game && ImGuiFullscreen::MenuButtonWithValue(
         ICON_FA_PAINT_BRUSH "  Theme",
         "Switch interface style between DuckStation Dark (OLED), Light Grey, and PlayStation 30th Anniversary. (Default: Dark)",
         s_theme_names[static_cast<int>(s_theme)]))
@@ -2384,7 +2416,7 @@ void DrawDashboardSettings(bool achievements)
     auto lock = Host::GetSettingsLock();
     switch (s_settings_category) {
       case 0:
-        ImGui::PushID("nx_quick"); DrawNXQuickSettingsPage(); ImGui::PopID();
+        ImGui::PushID("nx_quick"); DrawNXQuickSettingsPageImpl(false); ImGui::PopID();
         break;
       case 1:
         ImGui::PushID("gfx_display"); DrawDisplaySettingsPage(); ImGui::PopID();
@@ -2470,6 +2502,11 @@ void RenderSwitchOverlayFooter(const char* raw)
 static void DrawSwitchQuickFooter(ImDrawList* dl, std::span<const NXUIAssets::PromptItem> items)
 {
   DrawSwitchQuickFooterImpl(dl, items);
+}
+
+static void DrawNXQuickSettingsPage(bool in_game)
+{
+  DrawNXQuickSettingsPageImpl(in_game);
 }
 
 static bool RestoreDashboardPage()

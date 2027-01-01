@@ -252,6 +252,9 @@ enum class PauseSubMenu
 enum class SettingsPage
 {
   Summary,
+#ifdef __SWITCH__
+  QuickSettings,
+#endif
   Interface,
   Console,
   Emulation,
@@ -684,6 +687,7 @@ static float DrawSwitchButtonHint(ImDrawList* dl, float x, float y, const char* 
 static void DrawSwitchActivePill(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float rounding, bool focused);
 static void RenderSwitchOverlayFooter(const char* footer_text);
 static void DrawSwitchQuickFooter(ImDrawList* dl, std::span<const NXUIAssets::PromptItem> items);
+static void DrawNXQuickSettingsPage(bool in_game);
 static void ApplyNXAudioSettings(SettingsInterface* si)
 {
   SwitchUIAudio::Config cfg;
@@ -3567,6 +3571,7 @@ void FullscreenUI::DrawSettingsWindow()
     {SettingsPage::Advanced,       "Advanced",        ICON_FA_WRENCH,     "Specialist options and diagnostics."},
   };
   static constexpr CatItem kGameCats[] = {
+    {SettingsPage::QuickSettings,  "Quick Settings",  ICON_FA_BOLT,       "Essential Switch graphics, controls, and startup options."},
     {SettingsPage::Summary,        "Summary",         ICON_FA_INFO_CIRCLE,"Game details and active override summary."},
     {SettingsPage::Display,        "Graphics & Perf", ICON_FA_IMAGE,      "Per-game resolution, PGXP, and enhancements."},
     {SettingsPage::Controller,     "Controllers",     ICON_FA_GAMEPAD,    "Per-game controller type and mappings."},
@@ -3673,8 +3678,8 @@ void FullscreenUI::DrawSettingsWindow()
     dl->AddRectFilled(ra, rb, ink(UIPrimaryColor), LayoutScale(18));
     dl->AddRect(ra, rb, ink(UIPrimaryLineColor), LayoutScale(18));
 
-    const float step = game_settings ? 58.0f : 45.2f;
-    const float ch = game_settings ? 48.0f : 38.0f;
+    const float step = game_settings ? 52.0f : 45.2f;
+    const float ch = game_settings ? 44.0f : 38.0f;
     const float top = 86.0f;
     const float target_y = top + cur_idx * step;
     if (s_ig_cat_pill_y < 0.0f || s_reduce_animations) s_ig_cat_pill_y = target_y;
@@ -3772,6 +3777,7 @@ void FullscreenUI::DrawSettingsWindow()
 
     switch (s_settings_page)
     {
+      case SettingsPage::QuickSettings:  DrawNXQuickSettingsPage(game_settings); break;
       case SettingsPage::Summary:        DrawSummarySettingsPage(); break;
       case SettingsPage::Interface:      DrawInterfaceSettingsPage(); break;
       case SettingsPage::BIOS:           DrawBIOSSettingsPage(); break;
@@ -4825,16 +4831,23 @@ void FullscreenUI::DrawControllerSettingsPage()
         } CloseChoiceDialog();
       });
   }
-  if(edit_layout!=Layout::Full) {
+  if (edit_layout == Layout::Left) {
     ActiveButton(SwitchInputPolicy::PresetName(preset),false,false);
     ActiveButton(preset==SwitchInputPolicy::Preset::TimeBusters?
       "SL/SR = L2/R2; corner shoulders = L1/R1. One stick cannot control both characters at once.":
-      "SL/SR = L1/R1; L/ZL or R/ZR = L2/R2. Face buttons match physical positions.",false,false);
+      "SL/SR = L1/R1; L/ZL = L2/R2. Face buttons match physical positions.",false,false);
     ActiveButton("The sideways stick drives the left analog stick and D-pad. Right analog stick is unavailable.",false,false);
-    ActiveButton("Stick click = Select. Tap +/- for Start; hold 0.65 seconds for the quick menu.",false,false);
+    ActiveButton("L3 = Select, Minus = Start. Press Minus + L3 for Quick Menu.",false,false);
+  } else if (edit_layout == Layout::Right) {
+    ActiveButton(SwitchInputPolicy::PresetName(preset),false,false);
+    ActiveButton(preset==SwitchInputPolicy::Preset::TimeBusters?
+      "SL/SR = L2/R2; corner shoulders = L1/R1. One stick cannot control both characters at once.":
+      "SL/SR = L1/R1; R/ZR = L2/R2. Face buttons match physical positions.",false,false);
+    ActiveButton("The sideways stick drives the left analog stick and D-pad. Right analog stick is unavailable.",false,false);
+    ActiveButton("R3 = Select, Plus = Start. Press Plus + R3 for Quick Menu.",false,false);
   }
   else
-    ActiveButton("Physical face positions match PlayStation. Press both stick clicks for the quick menu.",false,false);
+    ActiveButton("Face positions match PS1. Press L3 + R3 for Quick Menu.",false,false);
   const auto* info=Controller::GetControllerInfo(ControllerType::AnalogController);
   if(MenuButton("Reset this layout to automatic defaults", "Only this player's selected layout is reset. Other settings are kept.")) {
     for(const auto& binding:info->bindings)
@@ -4858,7 +4871,7 @@ void FullscreenUI::DrawControllerSettingsPage()
     "LStick","RStick","-RightX","+RightX","-RightY","+RightY"};
   static constexpr const char* labels[]={"Bottom face","Right face","Left face","Top face",
     "L / SL","R / SR","ZL / upper corner shoulder","ZR / lower corner shoulder",
-    "Start (+/- short press)","Select (Minus / single stick click)",
+    "Start (+/-)","Select (Minus / single stick click)",
     "D-pad / single stick up","D-pad / single stick right","D-pad / single stick down","D-pad / single stick left",
     "Left stick left","Left stick right","Left stick up","Left stick down",
     "Left stick click (full controller)","Right stick click (full controller)",
@@ -6725,6 +6738,33 @@ void FullscreenUI::DrawPauseMenu()
     const std::string serial_txt = serial.empty() ? "PS1" : fmt::format("PS1  |  {}", serial);
     dl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(std::floor(tx + 0.5f), std::floor(tr_y + LayoutScale(32.0f) + 0.5f)),
                 ink(UIDisabledColor), serial_txt.c_str());
+
+    // Controller-specific Kenney Quick Menu shortcut pill (L3+R3 / Minus+L3 / Plus+R3)
+    const auto sc_kind = NXUIAssets::GetActiveQuickMenuShortcut();
+    const auto [sc_a, sc_b] = NXUIAssets::QuickMenuShortcutIcons(sc_kind);
+    const float sc_ic = LayoutScale(20.0f);
+    const float sc_fs = LayoutScale(13.0f);
+    const char* sc_txt = "Menu";
+    const float plus_w = g_medium_font->CalcTextSizeA(sc_fs, FLT_MAX, 0.0f, "+").x;
+    const float txt_w = g_medium_font->CalcTextSizeA(sc_fs, FLT_MAX, 0.0f, sc_txt).x;
+    const float sc_gap = LayoutScale(4.0f);
+    const float sc_tot = sc_ic * 2.0f + plus_w + txt_w + sc_gap * 4.0f + LayoutScale(16.0f);
+    const ImVec2 sc_max(card_b.x - LayoutScale(16.0f), card_b.y - LayoutScale(16.0f));
+    const ImVec2 sc_min(sc_max.x - sc_tot, sc_max.y - LayoutScale(28.0f));
+    dl->AddRectFilled(sc_min, sc_max, ink(UIPrimaryDarkColor), LayoutScale(14.0f));
+    dl->AddRect(sc_min, sc_max, ink(UIPrimaryLineColor), LayoutScale(14.0f));
+    const float sc_cy = (sc_min.y + sc_max.y) * 0.5f;
+    float sc_x = sc_min.x + LayoutScale(8.0f);
+    const ImU32 sc_tint = ink(UIBackgroundTextColor);
+    if (GPUTexture* ta = NXUIAssets::GetPromptTexture(sc_a, false))
+      dl->AddImage(ta, ImVec2(sc_x, sc_cy - sc_ic * 0.5f), ImVec2(sc_x + sc_ic, sc_cy + sc_ic * 0.5f), {0,0}, {1,1}, sc_tint);
+    sc_x += sc_ic + sc_gap;
+    dl->AddText(g_medium_font, sc_fs, ImVec2(sc_x, sc_cy - sc_fs * 0.52f), ink(UIDisabledColor), "+");
+    sc_x += plus_w + sc_gap;
+    if (GPUTexture* tb = NXUIAssets::GetPromptTexture(sc_b, false))
+      dl->AddImage(tb, ImVec2(sc_x, sc_cy - sc_ic * 0.5f), ImVec2(sc_x + sc_ic, sc_cy + sc_ic * 0.5f), {0,0}, {1,1}, sc_tint);
+    sc_x += sc_ic + sc_gap * 1.5f;
+    dl->AddText(g_medium_font, sc_fs, ImVec2(sc_x, sc_cy - sc_fs * 0.52f), sc_tint, sc_txt);
   }
 
   // Left Quick Menu list inside floating frosted dock (locked when any modal/dialog is active)
@@ -6735,7 +6775,7 @@ void FullscreenUI::DrawPauseMenu()
     const bool just_focused = ResetFocusHere() || q_just_closed;
     auto* wdl = ImGui::GetWindowDrawList();
     const float item_w = LayoutScale(348);
-    const float item_h = LayoutScale(35);
+    const float item_h = LayoutScale(33);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, LayoutScale(2)));
     ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
     float q_active_y = -1.0f;
@@ -6799,9 +6839,9 @@ void FullscreenUI::DrawPauseMenu()
 
     auto qdiv = [&]() {
       const ImVec2 p = ImGui::GetCursorScreenPos();
-      ImGui::Dummy(ImVec2(item_w, LayoutScale(8)));
-      wdl->AddLine(ImVec2(p.x + LayoutScale(12), p.y + LayoutScale(4)),
-                   ImVec2(p.x + item_w - LayoutScale(12), p.y + LayoutScale(4)), ink(UIBackgroundLineColor));
+      ImGui::Dummy(ImVec2(item_w, LayoutScale(6)));
+      wdl->AddLine(ImVec2(p.x + LayoutScale(12), p.y + LayoutScale(3)),
+                   ImVec2(p.x + item_w - LayoutScale(12), p.y + LayoutScale(3)), ink(UIBackgroundLineColor));
     };
 
     switch (s_current_pause_submenu)
@@ -6873,6 +6913,12 @@ void FullscreenUI::DrawPauseMenu()
           });
         }
         qdiv();
+        if (qbtn(ICON_FA_BOLT, "Quick Settings", nullptr, has_game))
+        {
+          SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);
+          SwitchToGameSettings();
+          s_settings_page = SettingsPage::QuickSettings;
+        }
         if (qbtn(ICON_FA_GAMEPAD, "Connect Controllers"))
         {
           SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Open);

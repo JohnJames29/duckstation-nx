@@ -86,32 +86,54 @@ void transitions()
   CHECK(!gate.Accept({})); CHECK(!gate.Accept({B,{}}));
   CHECK(!gate.Accept({})); CHECK(!gate.Accept({})); CHECK(gate.Accept({A,{}}));
   gate.Reset(); CHECK(!gate.Accept({A,{}})); // held confirmation after resume cannot leak
+  // Quick Menu shortcut classification per physical controller style.
+  CHECK(QuickMenuShortcutForStyle(0)==QuickMenuShortcutKind::FullL3R3);
+  CHECK(QuickMenuShortcutForStyle(StyleFullKey)==QuickMenuShortcutKind::FullL3R3);
+  CHECK(QuickMenuShortcutForStyle(StyleHandheld)==QuickMenuShortcutKind::FullL3R3);
+  CHECK(QuickMenuShortcutForStyle(StyleJoyDual)==QuickMenuShortcutKind::FullL3R3);
+  CHECK(QuickMenuShortcutForStyle(StyleGc)==QuickMenuShortcutKind::FullL3R3);
+  CHECK(QuickMenuShortcutForStyle(StyleJoyLeft)==QuickMenuShortcutKind::SingleLeftMinusL3);
+  CHECK(QuickMenuShortcutForStyle(StyleJoyRight)==QuickMenuShortcutKind::SingleRightPlusR3);
+  CHECK(QuickMenuShortcutForStyle(StyleJoyDual|StyleJoyLeft)==QuickMenuShortcutKind::FullL3R3);
+
+  // Left (Minus + L3 -> normalized Plus | Minus) and Right (Plus + R3 -> normalized Plus | Minus)
+  // trigger immediately with zero hold delay and strip the chord bits so gameplay Start/Select never fire.
   for(auto layout:{Layout::Left,Layout::Right}) {
     MenuGesture menu;
-    Sample start{Plus|B,{}};
-    CHECK(!menu.Update(layout,start,1.0)); CHECK(start.buttons==B);
+    Sample start_only{Plus|B,{}};
+    CHECK(!menu.Update(layout,start_only,1.0,true)); CHECK(start_only.buttons==(Plus|B));
+    Sample select_only{Minus|A,{}};
+    CHECK(!menu.Update(layout,select_only,2.0,true)); CHECK(select_only.buttons==(Minus|A));
+    Sample held_start{Plus,{}};
+    CHECK(!menu.Update(layout,held_start,10.0,true)); CHECK(held_start.buttons==Plus);
+    Sample chord{Plus|Minus|X,{}};
+    CHECK(menu.Update(layout,chord,10.01,true)); CHECK(chord.buttons==X);
+    Sample chord_hold{Plus|Minus,{}};
+    CHECK(!menu.Update(layout,chord_hold,10.1,true)); CHECK(chord_hold.buttons==0);
     Sample release{};
-    CHECK(!menu.Update(layout,release,1.1)); CHECK(release.buttons==Plus);
-    release={}; CHECK(!menu.Update(layout,release,1.2)); CHECK(release.buttons==Plus);
-    release={}; CHECK(!menu.Update(layout,release,1.23)); CHECK(release.buttons==0);
-    // A fast input polling loop cannot erase Start before a 30/50/60 Hz game reads it.
-    for (unsigned frame=0;frame<5;frame++) {
-      menu.Reset(); start={Plus,{}}; CHECK(!menu.Update(layout,start,10));
-      release={}; CHECK(!menu.Update(layout,release,10.01));
-      release={}; CHECK(!menu.Update(layout,release,10.01+frame/60.0)); CHECK(release.buttons==Plus);
-    }
+    CHECK(!menu.Update(layout,release,10.2,true)); CHECK(release.buttons==0);
+    // Physical raw button test through Normalize():
+    const uint64_t raw_chord = (layout==Layout::Left) ? (Minus|LS) : (Plus|RS);
+    Sample norm_chord = Normalize(layout, raw_chord|((layout==Layout::Left)?Left:A), {});
+    CHECK(menu.Update(layout, norm_chord, 11.0, true));
+    CHECK(norm_chord.buttons==B);
     menu.Reset();
-    start={Plus,{}}; CHECK(!menu.Update(layout,start,2.0));
-    start={Plus|A,{}}; CHECK(!menu.Update(layout,start,2.64)); CHECK(start.buttons==A);
-    start={Plus,{}}; CHECK(menu.Update(layout,start,2.66)); CHECK(start.buttons==0);
-    start={Plus,{}}; CHECK(!menu.Update(layout,start,4.0));
-    release={}; CHECK(!menu.Update(layout,release,4.1)); CHECK(release.buttons==0);
-    menu.Reset(); release={}; CHECK(!menu.Update(layout,release,5.0)); CHECK(!release.buttons);
+  }
+  // Single-half NpadJoyDual (Layout::Full, single_joycon=true): Minus+LS or Plus+RS.
+  {
+    MenuGesture menu;
+    Sample l_chord{Minus|LS|A,{}};
+    CHECK(menu.Update(Layout::Full,l_chord,0.0,true)); CHECK(l_chord.buttons==A);
+    Sample release{}; CHECK(!menu.Update(Layout::Full,release,0.1,true));
+    Sample r_chord{Plus|RS|B,{}};
+    CHECK(menu.Update(Layout::Full,r_chord,0.2,true)); CHECK(r_chord.buttons==B);
+    Sample both_sticks{LS|RS,{}};
+    CHECK(!menu.Update(Layout::Full,both_sticks,0.3,true)); CHECK(both_sticks.buttons==(LS|RS));
   }
   MenuGesture full;
-  Sample single{LS|Plus,{}}; CHECK(!full.Update(Layout::Full,single,0)); CHECK(single.buttons==(LS|Plus));
-  Sample chord{LS|RS|B,{}}; CHECK(full.Update(Layout::Full,chord,0)); CHECK(chord.buttons==B);
-  chord={LS|RS,{}}; CHECK(!full.Update(Layout::Full,chord,1));
+  Sample single{LS|Plus,{}}; CHECK(!full.Update(Layout::Full,single,0,false)); CHECK(single.buttons==(LS|Plus));
+  Sample chord{LS|RS|B,{}}; CHECK(full.Update(Layout::Full,chord,0,false)); CHECK(chord.buttons==B);
+  chord={LS|RS,{}}; CHECK(!full.Update(Layout::Full,chord,1,false));
 }
 void presets_and_ports()
 {

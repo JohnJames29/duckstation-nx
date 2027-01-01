@@ -1,15 +1,8 @@
-## Switch candidate 1
+# DuckStation-NX (Nintendo Switch)
 
-This working branch retains DuckStation's PS1 core and Switch/deko3d backend and adds native controller pairing, orientation-aware input, persistent per-player/layout preferences and shared-installation HOME shortcuts.
+See [`README.md`](README.md) for the full DuckStation-NX `v0.71.0` documentation, installation/upgrade guide, controls reference (including single horizontal Joy-Con `SL`/`SR` and Quick Menu shortcuts), recommended settings, troubleshooting, build instructions, credits, and licensing.
 
-The complete distribution places this repository in `duckstation/`, with `tools/` and `docs/` alongside it. From that distribution root:
-
-```bash
-bash tools/test-switch-policy.sh
-bash tools/build-switch.sh
-python tools/verify-candidate.py
-```
-
-Read `../docs/BUILD.md` for the pinned toolchain and offline source instructions, `../docs/INSTALL.md` for installation/forwarders, and `../docs/HARDWARE-TEST.md` for the pending hardware acceptance round. The source alone and a successful cross-build do not establish Switch gameplay compatibility.
-
-Upstream Switch base: SumavisionQ5/duckstation-switch `b4474dfcb37b92f1db5581c2947ace5541816813`. Adaptation notes and licenses are in `../docs/ATTRIBUTION.md` and each dependency directory. The emulator is DuckStation; no PS2 emulation code was introduced.
+Additional technical documentation:
+- [`docs/nx-visual-assets.md`](docs/nx-visual-assets.md) — Kenney Input Prompts (CC0), traced hollow controller outlines, and trophy assets.
+- [`docs/nx-audio-assets.md`](docs/nx-audio-assets.md) — *"Glass Horizon"* procedural ambient loop and UI SFX licensing.
+- [`docs/nx-handover.md`](docs/nx-handover.md) — Development history and verification log.

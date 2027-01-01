@@ -137,6 +137,15 @@ bool IsSingleJoyConPromptsActive()
 #endif
 }
 
+SwitchInputPolicy::QuickMenuShortcutKind GetActiveQuickMenuShortcut()
+{
+#ifdef __SWITCH__
+  return SwitchInputSource::Player1QuickMenuShortcut();
+#else
+  return SwitchInputPolicy::QuickMenuShortcutKind::FullL3R3;
+#endif
+}
+
 GPUTexture* GetPromptTexture(PromptIcon icon, bool outline)
 {
   if (!s_initialized)

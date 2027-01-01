@@ -396,6 +396,20 @@ static int TestSingleJoyConNavAndPrompts()
     c += 7;
   }
 
+  // Controller-specific Quick Menu shortcut icons & labels (L3+R3 / Minus+L3 / Plus+R3).
+  using NXUIAssets::QuickMenuShortcutIcons;
+  using NXUIAssets::QuickMenuShortcutLabel;
+  if (QuickMenuShortcutIcons(QuickMenuShortcutKind::FullL3R3) !=
+      std::pair<PromptIcon, PromptIcon>{PromptIcon::LStickPress, PromptIcon::RStickPress}) return -13;
+  if (QuickMenuShortcutIcons(QuickMenuShortcutKind::SingleLeftMinusL3) !=
+      std::pair<PromptIcon, PromptIcon>{PromptIcon::Minus, PromptIcon::LStickPress}) return -14;
+  if (QuickMenuShortcutIcons(QuickMenuShortcutKind::SingleRightPlusR3) !=
+      std::pair<PromptIcon, PromptIcon>{PromptIcon::Plus, PromptIcon::RStickPress}) return -15;
+  if (std::string_view(QuickMenuShortcutLabel(QuickMenuShortcutKind::FullL3R3)) != "L3 + R3") return -16;
+  if (std::string_view(QuickMenuShortcutLabel(QuickMenuShortcutKind::SingleLeftMinusL3)) != "Minus + L3") return -17;
+  if (std::string_view(QuickMenuShortcutLabel(QuickMenuShortcutKind::SingleRightPlusR3)) != "Plus + R3") return -18;
+  c += 6;
+
   return c;
 }
 

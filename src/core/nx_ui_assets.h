@@ -3,7 +3,9 @@
 
 #include "common/types.h"
 #include "imgui.h"
+#include "util/switch_input_policy.h"
 #include <span>
+#include <utility>
 
 class GPUTexture;
 
@@ -76,7 +78,34 @@ constexpr PromptIcon ResolvePromptIcon(PromptIcon icon, bool single_joycon)
   return icon;
 }
 
+constexpr std::pair<PromptIcon, PromptIcon> QuickMenuShortcutIcons(SwitchInputPolicy::QuickMenuShortcutKind kind)
+{
+  switch (kind)
+  {
+    case SwitchInputPolicy::QuickMenuShortcutKind::SingleLeftMinusL3:
+      return {PromptIcon::Minus, PromptIcon::LStickPress};
+    case SwitchInputPolicy::QuickMenuShortcutKind::SingleRightPlusR3:
+      return {PromptIcon::Plus, PromptIcon::RStickPress};
+    default:
+      return {PromptIcon::LStickPress, PromptIcon::RStickPress};
+  }
+}
+
+constexpr const char* QuickMenuShortcutLabel(SwitchInputPolicy::QuickMenuShortcutKind kind)
+{
+  switch (kind)
+  {
+    case SwitchInputPolicy::QuickMenuShortcutKind::SingleLeftMinusL3:
+      return "Minus + L3";
+    case SwitchInputPolicy::QuickMenuShortcutKind::SingleRightPlusR3:
+      return "Plus + R3";
+    default:
+      return "L3 + R3";
+  }
+}
+
 bool IsSingleJoyConPromptsActive();
+SwitchInputPolicy::QuickMenuShortcutKind GetActiveQuickMenuShortcut();
 GPUTexture* GetPromptTexture(PromptIcon icon, bool outline = false);
 GPUTexture* GetControllerLayerTexture(ControllerLayer layer, bool hi_dpi = false);
 GPUTexture* GetTrophyTexture(TrophyIcon icon);

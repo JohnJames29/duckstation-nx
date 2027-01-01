@@ -1,14 +1,39 @@
-# DuckStation-NX Handover — Single Horizontal Joy-Con SL/SR Navigation & Dynamic Kenney Prompts
+# DuckStation-NX Handover — v0.71.0 Public Release Preparation
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons), `62e42a4` (beginner-friendly Settings, UI audio controls, dynamic Home showcase & per-game leak fix), `d303543` (shared modern slider component & touch-capture overhaul)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons), `62e42a4` (beginner-friendly Settings, UI audio controls, dynamic Home showcase & per-game leak fix), `d303543` (shared modern slider component & touch-capture overhaul), `55a2a17` (single horizontal Joy-Con SL/SR navigation & dynamic Kenney SL/SR prompts), `edada77` (Sleep/Wake recovery & Switch OLED check of `55a2a17`)
 - **Production Install (UNTOUCHED, Hash-Verified):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
-- **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro` — `55a2a17`
-  - **Build SHA-256:** `6215a3d3a58600ddf81e5f2932b055d1840eb081ec8edcec034518077abb2db8`
+- **Dev Install (Deployed & Hash-Verified — `v0.71.0` Release Candidate):** `/switch/duckstation-nx/duckstation.nro`
+  - **Build SHA-256:** `4a6df0c9054191663ec59597a7652561ca4ba554c5c73e2cd7f88ee29a44a69d`
   - **Build Size:** `26,999,549` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
 
-## Single Horizontal Joy-Con SL/SR Navigation & Dynamic Kenney Prompts (from `d303543`)
+## v0.71.0 Final Improvements (from `edada77`)
+1. **Single Horizontal Joy-Con Quick Menu Shortcut (`src/util/switch_input_policy.h`, `src/util/switch_input_source.{h,cpp}`, `src/core/nx_ui_assets.{h,cpp}`, `src/core/fullscreen_ui.cpp`):**
+   - Replaced legacy 0.65s hold-Start gesture with dedicated immediate chords (stripped from gameplay inputs, gated on `System::IsValid()`):
+     - **Left Joy-Con:** `Minus + L3`
+     - **Right Joy-Con:** `Plus + R3`
+     - **Single-half `NpadJoyDual`:** `Minus + LS` or `Plus + RS`
+     - **Pro Controller / paired Joy-Con / Handheld:** preserved `L3 + R3`
+   - Added `QuickMenuShortcutKind`, `QuickMenuShortcutForStyle()`, `Player1QuickMenuShortcut()`, `GetActiveQuickMenuShortcut()`, `QuickMenuShortcutIcons()`, and `QuickMenuShortcutLabel()`.
+   - Rendered dynamic Kenney `[icon1] + [icon2] Menu` shortcut badge inside the Quick Menu game info card.
+   - Shortened Controllers Settings instruction lines so zero clipping occurs (`"Face positions match PS1. Press L3 + R3 for Quick Menu."`, `"L3 = Select, Minus = Start. Press Minus + L3 for Quick Menu."`, `"R3 = Select, Plus = Start. Press Plus + R3 for Quick Menu."`).
+
+2. **In-Game Quick Settings (`src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui.cpp`):**
+   - Reused `DrawNXQuickSettingsPageImpl(bool in_game)` across both Dashboard (`Global`) and in-game Quick Menu (`SettingsPage::QuickSettings` at index 0 of `kGameCats`).
+   - Clearly separated **Visual & Performance (Per-Game Override)** (Internal Resolution, Aspect Ratio, Widescreen Enhancement, Texture Filtering, PGXP), **Display & Interface (Global)** (Performance Overlay, Theme), and **Controllers & Startup (Global)** (Connect Controllers, Fast Boot with explicit game-restart notice, Save State on Exit).
+   - Preserved approved Quick Menu layout and `Audio & Volume` controls (`item_h = 33`, `divider = 6` fits all 14 rows cleanly with zero scroll/overflow).
+
+3. **Public Release Documentation & Audit:**
+   - Rewrote `README.md` (with 2 native Switch OLED screenshots: `docs/screenshots/home.jpg`, `docs/screenshots/library.jpg`), updated `README_Switch.md`, and updated `docs/nx-visual-assets.md` (29 Kenney CC0 PNGs, 16 traced hollow controller outline PNGs, 5 trophy PNGs).
+   - Verified zero tracked secrets, tokens, LAN IPs, BIOS files, ROMs, personal saves, or `.ini` files.
+   - All 11 host regression suites passed (`test-switch-policy.sh`: 3949 checks, `test-nx-dashboard.sh`: 317 checks, `test-nx-artwork.sh`, `test-nx-audio.sh`, `test-nx-cards.sh`, `test-nx-achievements.sh`).
+   - Hardware-verified on Switch OLED (`4a6df0c9...`): Home/Library/Global Quick Settings/Controllers (zero clipping)/Quick Menu (`L3 + R3`, 14 rows, `[L3] + [R3] Menu` pill, `Audio & Volume`)/in-game Quick Settings (all 10 settings, Per-Game vs Global headings, `Fast Boot` restart note).
+   - **Manual checks remaining before publishing:** physical single **Left** and **Right** Joy-Con horizontal mode (`SL`/`SR` nav, dynamic Kenney `SL`/`SR` prompts, `Minus + L3` / `Plus + R3` Quick Menu chords, gameplay non-interference); physical capacitive touchscreen gestures (tap/drag/long-press/slider drag capture); headphone/speaker balance check.
+
+---
+
+## Previous Handover: Single Horizontal Joy-Con SL/SR Navigation & Dynamic Kenney Prompts (from `d303543`)
 1. **Pure Policy (`src/util/switch_input_policy.h`):**
    - Added `StyleTag` constants matching libnx `HidNpadStyleTag` (checked with `static_assert`s in `switch_input_source.cpp`).
    - Added `IsSingleHorizontalJoyConStyle(uint32_t style)` (true strictly for `StyleJoyLeft` or `StyleJoyRight`, false for FullKey/Handheld/JoyDual/GC).
