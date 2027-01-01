@@ -19,6 +19,8 @@ enum class PromptIcon : u8
   Minus,
   L,
   R,
+  SL,
+  SR,
   ZL,
   ZR,
   DPad,
@@ -63,6 +65,18 @@ struct PromptItem
 void Initialize();
 void Shutdown();
 
+constexpr PromptIcon ResolvePromptIcon(PromptIcon icon, bool single_joycon)
+{
+  if (!single_joycon)
+    return icon;
+  if (icon == PromptIcon::L)
+    return PromptIcon::SL;
+  if (icon == PromptIcon::R)
+    return PromptIcon::SR;
+  return icon;
+}
+
+bool IsSingleJoyConPromptsActive();
 GPUTexture* GetPromptTexture(PromptIcon icon, bool outline = false);
 GPUTexture* GetControllerLayerTexture(ControllerLayer layer, bool hi_dpi = false);
 GPUTexture* GetTrophyTexture(TrophyIcon icon);

@@ -1,14 +1,48 @@
-# DuckStation-NX Handover — Shared Modern Slider & Touch-Capture Overhaul
+# DuckStation-NX Handover — Single Horizontal Joy-Con SL/SR Navigation & Dynamic Kenney Prompts
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons), `62e42a4` (beginner-friendly Settings, UI audio controls, dynamic Home showcase & per-game leak fix)
-- **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
-- **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `39c6fc87b2968fc93bdcb96bdb7db61fff7fe36b513388b8072f9fe52520ffdf`
-  - **Build Size:** `26,996,757` bytes
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons), `62e42a4` (beginner-friendly Settings, UI audio controls, dynamic Home showcase & per-game leak fix), `d303543` (shared modern slider component & touch-capture overhaul)
+- **Production Install (UNTOUCHED, Hash-Verified):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
+- **Dev Install (Currently Running on Switch OLED):** `/switch/duckstation-nx/duckstation.nro` — `d303543`, SHA-256 `39c6fc87b2968fc93bdcb96bdb7db61fff7fe36b513388b8072f9fe52520ffdf` (`26,996,757` bytes)
+- **New Local Build (NOT YET DEPLOYED — Pending Switch Reboot):** `build-switch-ninja/duckstation.nro`
+  - **Build SHA-256:** `6215a3d3a58600ddf81e5f2932b055d1840eb081ec8edcec034518077abb2db8`
+  - **Build Size:** `26,999,549` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
 
-## Shared Modern Slider Component & Touch-Capture Overhaul (from `62e42a4`)
+## Single Horizontal Joy-Con SL/SR Navigation & Dynamic Kenney Prompts (from `d303543`)
+1. **Pure Policy (`src/util/switch_input_policy.h`):**
+   - Added `StyleTag` constants matching libnx `HidNpadStyleTag` (checked with `static_assert`s in `switch_input_source.cpp`).
+   - Added `IsSingleHorizontalJoyConStyle(uint32_t style)` (true strictly for `StyleJoyLeft` or `StyleJoyRight`, false for FullKey/Handheld/JoyDual/GC).
+   - Added `UiShoulders(Layout layout, bool single_joycon, uint64_t raw_buttons, uint64_t normalized_buttons)` routing rail `SL`/`SR` (`LSL`/`LSR` on Left, `RSL`/`RSR` on Right, either rail pair on single-half `NpadJoyDual`) to UI `L`/`R` (`ImGuiKey_GamepadL1`/`GamepadR1`). Full controllers remain 100% unchanged; gameplay `Normalize()`, `PresetShoulder()`, and `MenuGesture` are untouched.
+
+2. **Native Input Routing (`src/util/switch_input_source.{h,cpp}`):**
+   - Added `SwitchInputSource::IsPlayer1SingleJoyCon()`, `ControllerData::is_single_joycon` (updated every `RefreshTopology()` pass from `indicator_style` so single-half `NpadJoyDual` reconnects update immediately), and edge-diffed `ControllerData::ui_shoulder_buttons` (cleared in `ReleaseState()`).
+   - In `UpdateState(0)`, drives `ImGuiManager::ProcessGenericInputEvent(L1/R1, ...)` from `UiShoulders()` and excludes `L | R` (alongside D-pad) from the generic ImGui forwarding in `InputManager::InvokeEvents` to prevent double-firing while preserving gameplay mappings.
+
+3. **Official Kenney CC0 SL/SR Prompts & UI Integration (`data/resources/nx/prompts/`, `src/core/nx_ui_assets.{h,cpp}`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui_artwork.inl`):**
+   - Added 4 official Kenney Input Prompts (CC0, `128x128` PNGs matching `switch_button_l.png` metrics, fetched from `Maaack/Kenney-Input-Prompts` `Nintendo Switch/Double/`): `switch_button_sl.png` (564B), `switch_button_sr.png` (654B), `switch_button_sl_outline.png` (623B), `switch_button_sr_outline.png` (700B); verified packed into `build-switch-ninja/romfs/resources/nx/prompts/`.
+   - Added `PromptIcon::SL`/`SR`, pure `ResolvePromptIcon(icon, single_joycon)`, and `IsSingleJoyConPromptsActive()`. Resolved automatically inside `GetPromptTexture()` so Top Nav Bar, Per-Game/In-Game Settings, Manage Artwork, Adjust Image, and overlay footers switch `L`/`R` <-> `SL`/`SR` dynamically.
+   - Updated `HashPromptItems()` to hash resolved icons so live controller mode swaps trigger the smooth dip-and-rise prompt transition.
+   - Updated `L/R` text labels in `fullscreen_ui_artwork.inl` (Zoom slider, SteamGridDB status messages, empty disc folder hint) to show `SL/SR` dynamically.
+
+4. **Verification Status:**
+   - **Host tests (ALL PASS):**
+     - `tools/test-switch-policy.sh`: **PASS 3982 checks** (added `single_joycon_ui_shoulders()` covering Left, Right, single-half `NpadJoyDual`, Full pads, and style tags).
+     - `scripts/test-nx-dashboard.sh`: **PASS 311 checks** (added `TestSingleJoyConNavAndPrompts()` covering `ResolvePromptIcon`, `StepTopTabLR` wrapping on Dashboard/Settings, and modal exclusivity blocking).
+     - `scripts/test-nx-artwork.sh`: **PASS**.
+     - `scripts/test-nx-audio.sh`: **PASS**.
+   - **Switch OLED Deployment / Verification (PAUSED — Pending Reboot):**
+     - `sys-autopilot` `status`, `screenshot`, and `hash_file` respond normally (dev `d303543` running on Dark Home; prod SHA-256 verified untouched).
+     - `sys-autopilot` input calls (`tap_buttons`, `clear_input`) return `input failed (rc=0x1c24ca)` (stale `hiddbg` virtual controller handle after ~3.8 days uptime). Did **not** overwrite `/switch/duckstation-nx/duckstation.nro` while DuckStation-NX is open and did **not** call `restart`.
+     - **After Switch reboot:** Close app (`HOME -> X -> A`), deploy `6215a3d3...` to `/switch/duckstation-nx/duckstation.nro`, verify Pro Controller `L`/`R` non-regression and modal lockout via `sys-autopilot`.
+     - **Manual physical single Joy-Con checklist** (`sys-autopilot` emulates a Pro Controller only):
+       - Pair single Left Joy-Con horizontally: verify Kenney `SL`/`SR` prompts appear, `SL`/`SR` switch Dashboard tabs, Per-Game Settings categories, Manage Artwork tabs/folders, and Adjust Image zoom; verify `SL`/`SR` do NOT switch tabs behind open modals; verify gameplay controls remain unchanged.
+       - Repeat with single Right Joy-Con horizontally.
+       - Verify live switch between single Joy-Con and Pro Controller/Handheld/paired Joy-Con updates prompts smoothly between `SL`/`SR` and `L`/`R`.
+
+---
+
+## Previous Handover: Shared Modern Slider & Touch-Capture Overhaul (from `62e42a4`)
 1. **Pure Slider Core & Touch Capture (`src/util/nx_slider.h`, `src/util/switch_touch_gesture.h`, `src/util/switch_input_source.{h,cpp}`):**
    - Added pure host-testable `NXSlider` (`ValueToNorm`, `PosToNorm`, `ComputeStep`, `NormToInt`, `NormToFloat`, accelerated `RepeatController`, mutex-guarded double-buffered `TouchCaptureRegistry`).
    - Added `SwitchTouchGesture::State::Captured`: touching any registered slider rect immediately claims the finger until lift with zero scrolling, zero synthetic tap clicks, and zero long-press events.

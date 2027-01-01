@@ -860,10 +860,12 @@ std::vector<OwnedPromptItem> s_cur_prompts;
 
 uint64_t HashPromptItems(std::span<const NXUIAssets::PromptItem> items)
 {
+  const bool single_jc = NXUIAssets::IsSingleJoyConPromptsActive();
   uint64_t h = 14695981039346656037ULL;
   for (const auto& it : items)
   {
-    h ^= static_cast<uint64_t>(it.icon) + 1ULL;
+    const auto resolved = NXUIAssets::ResolvePromptIcon(it.icon, single_jc);
+    h ^= static_cast<uint64_t>(resolved) + 1ULL;
     h *= 1099511628211ULL;
     if (it.label)
     {

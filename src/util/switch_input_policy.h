@@ -60,6 +60,33 @@ enum Button : uint64_t {
   Plus=1ULL<<10, Minus=1ULL<<11, Left=1ULL<<12, Up=1ULL<<13, Right=1ULL<<14, Down=1ULL<<15,
   LSL=1ULL<<24, LSR=1ULL<<25, RSL=1ULL<<26, RSR=1ULL<<27
 };
+// Values intentionally match libnx HidNpadStyleTag; checked by the native adapter.
+enum StyleTag : uint32_t {
+  StyleFullKey  = 1u << 0,
+  StyleHandheld = 1u << 1,
+  StyleJoyDual  = 1u << 2,
+  StyleJoyLeft  = 1u << 3,
+  StyleJoyRight = 1u << 4,
+  StyleGc       = 1u << 5,
+};
+constexpr bool IsSingleHorizontalJoyConStyle(uint32_t style)
+{
+  const bool single = (style & (StyleJoyLeft | StyleJoyRight)) != 0;
+  const bool full = (style & (StyleFullKey | StyleHandheld | StyleJoyDual | StyleGc)) != 0;
+  return single && !full;
+}
+// UI-only shoulder routing (ImGuiKey_GamepadL1/R1). Leaves gameplay mappings untouched.
+// Single horizontal Joy-Cons (Left, Right, or single-half JoyDual) map rail SL/SR -> L/R.
+constexpr uint64_t UiShoulders(Layout layout, bool single_joycon, uint64_t raw_buttons, uint64_t normalized_buttons)
+{
+  if (layout == Layout::Left)
+    return ((raw_buttons & LSL) ? uint64_t{L} : 0ULL) | ((raw_buttons & LSR) ? uint64_t{R} : 0ULL);
+  if (layout == Layout::Right)
+    return ((raw_buttons & RSL) ? uint64_t{L} : 0ULL) | ((raw_buttons & RSR) ? uint64_t{R} : 0ULL);
+  if (single_joycon)
+    return ((raw_buttons & (LSL | RSL)) ? uint64_t{L} : 0ULL) | ((raw_buttons & (LSR | RSR)) ? uint64_t{R} : 0ULL);
+  return normalized_buttons & (uint64_t{L} | uint64_t{R});
+}
 struct Sample { uint64_t buttons=0; std::array<float,4> axes{}; };
 // Time Busters requires L2+R2 with movement and jump. Put these on opposite
 // rail shoulders, keeping L1/R1 available on the two corner shoulders.

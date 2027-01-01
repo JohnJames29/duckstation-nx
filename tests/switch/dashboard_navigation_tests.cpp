@@ -3,6 +3,7 @@
 #include "core/nx_dashboard_navigation.h"
 #include "core/nx_lava_background.h"
 #include "core/nx_startup_screen.h"
+#include "core/nx_ui_assets.h"
 #include "util/nx_slider.h"
 #include "util/switch_touch_gesture.h"
 #include "util/switch_input_policy.h"
@@ -340,6 +341,60 @@ static int TestHomeShowcaseAndPerfOverlay()
   if (ClassifyPerfOverlay(true, true, true, true, true) != PerfOverlayPreset::FullStats) return -17;
   if (ClassifyPerfOverlay(false, true, false, false, false) != PerfOverlayPreset::Custom) return -18;
   c += 5;
+
+  return c;
+}
+
+static int TestSingleJoyConNavAndPrompts()
+{
+  using namespace SwitchInputPolicy;
+  using NXUIAssets::PromptIcon;
+  using NXUIAssets::ResolvePromptIcon;
+  using NXDashboardNavigation::StepTopTabLR;
+  int c = 0;
+
+  // Dynamic Kenney prompt icon resolution: only L/R remap when Player 1 is a single horizontal Joy-Con.
+  if (ResolvePromptIcon(PromptIcon::L, true) != PromptIcon::SL) return -1;
+  if (ResolvePromptIcon(PromptIcon::R, true) != PromptIcon::SR) return -2;
+  if (ResolvePromptIcon(PromptIcon::L, false) != PromptIcon::L) return -3;
+  if (ResolvePromptIcon(PromptIcon::R, false) != PromptIcon::R) return -4;
+  c += 4;
+
+  const PromptIcon unchanged[] = {PromptIcon::A, PromptIcon::B, PromptIcon::X, PromptIcon::Y,
+                                  PromptIcon::Plus, PromptIcon::Minus, PromptIcon::ZL, PromptIcon::ZR,
+                                  PromptIcon::DPad, PromptIcon::LStick, PromptIcon::RStick,
+                                  PromptIcon::LStickPress, PromptIcon::RStickPress, PromptIcon::SL, PromptIcon::SR};
+  for (PromptIcon ic : unchanged)
+  {
+    if (ResolvePromptIcon(ic, true) != ic || ResolvePromptIcon(ic, false) != ic)
+      return -5;
+    c++;
+  }
+
+  // Simulated Left, Right, and single-half JoyDual SL/SR driving StepTopTabLR (Dashboard & Settings)
+  // plus strict modal exclusivity.
+  const struct { Layout layout; bool single; uint64_t sl; uint64_t sr; } modes[] = {
+    {Layout::Left, true, LSL, LSR},
+    {Layout::Right, true, RSL, RSR},
+    {Layout::Full, true, LSL, LSR},
+    {Layout::Full, true, RSL, RSR},
+  };
+  for (const auto& m : modes)
+  {
+    const uint64_t prev_btn = UiShoulders(m.layout, m.single, m.sl, Normalize(m.layout, m.sl, {}).buttons);
+    const uint64_t next_btn = UiShoulders(m.layout, m.single, m.sr, Normalize(m.layout, m.sr, {}).buttons);
+    if (prev_btn != L || next_btn != R) return -6;
+    // Wrap 0 -> 4 on SL, 4 -> 0 on SR across 5 Dashboard tabs.
+    if (StepTopTabLR(0, 5, (prev_btn & L) != 0, (prev_btn & R) != 0, false) != 4) return -7;
+    if (StepTopTabLR(4, 5, (next_btn & L) != 0, (next_btn & R) != 0, false) != 0) return -8;
+    // Settings categories (11 categories).
+    if (StepTopTabLR(2, 11, (next_btn & L) != 0, (next_btn & R) != 0, false) != 3) return -9;
+    if (StepTopTabLR(2, 11, (prev_btn & L) != 0, (prev_btn & R) != 0, false) != 1) return -10;
+    // Blocked while modal/dialog is active.
+    if (StepTopTabLR(2, 5, (prev_btn & L) != 0, (prev_btn & R) != 0, true) != 2) return -11;
+    if (StepTopTabLR(2, 5, (next_btn & L) != 0, (next_btn & R) != 0, true) != 2) return -12;
+    c += 7;
+  }
 
   return c;
 }
@@ -795,6 +850,14 @@ int main()
     return 26;
   }
   checks += slider_checks;
+
+  const int single_jc_checks = TestSingleJoyConNavAndPrompts();
+  if (single_jc_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: TestSingleJoyConNavAndPrompts error %d\n", single_jc_checks);
+    return 27;
+  }
+  checks += single_jc_checks;
 
   const int startup_checks = TestStartupScreen();
   if (startup_checks < 0)

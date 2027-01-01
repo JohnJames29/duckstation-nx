@@ -65,6 +65,7 @@ public:
   };
 
   static u32 PhysicalStyle(u32 player);
+  static bool IsPlayer1SingleJoyCon();
   static ControllerIndicator GetControllerIndicator(u32 player);
   static bool ConsumeTouchTap(float* out_x, float* out_y);
   static bool ConsumeTouchLongPress(float* out_x, float* out_y);
@@ -95,10 +96,12 @@ private:
     HidNpadIdType id = HidNpadIdType_No1;
     std::array<float,4> axes{};
     SwitchInputPolicy::Layout layout = SwitchInputPolicy::Layout::Full;
+    bool is_single_joycon = false;
     SwitchInputPolicy::ReleaseBarrier barrier;
     SwitchInputPolicy::MenuGesture menu;
     SwitchInputPolicy::StickNav ui_stick_nav;
     u64 ui_dpad_buttons = 0;
+    u64 ui_shoulder_buttons = 0;
     Event style_event{};
     bool has_style_event = false;
   };

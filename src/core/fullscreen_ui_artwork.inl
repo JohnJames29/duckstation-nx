@@ -514,10 +514,12 @@ void FetchArtworkSGDBMedia(u32 game_id, bool heroes)
     s_art_modal.items = std::move(items);
     s_art_modal.right_idx = s_art_modal.items.empty() ? -1 : 0;
     s_art_modal.scroll_dirty = true;
+    const char* lr = NXUIAssets::IsSingleJoyConPromptsActive() ? "SL/SR" : "L/R";
     s_art_modal.sgdb_status = s_art_modal.items.empty()
-                                ? (heroes ? "No hero banners found. Press L/R to switch." : "No covers found. Press L/R to switch.")
-                                : fmt::format("Loaded {} {} option(s). L/R: Covers/Heroes.",
-                                              s_art_modal.items.size(), heroes ? "hero banner" : "cover");
+                                ? (heroes ? fmt::format("No hero banners found. Press {} to switch.", lr)
+                                          : fmt::format("No covers found. Press {} to switch.", lr))
+                                : fmt::format("Loaded {} {} option(s). {}: Covers/Heroes.",
+                                              s_art_modal.items.size(), heroes ? "hero banner" : "cover", lr);
     for (const auto& it : s_art_modal.items)
       DownloadSGDBThumb(it.id, it.thumb, it.url);
   };
@@ -865,7 +867,10 @@ void DrawNXArtworkModals()
           s_adjust_img.preview_dirty = true;
         }
       };
-      adj_slider(1, "##adj_zoom", ICON_FA_SEARCH_PLUS "  Zoom (L/R)", "%.2fx", &s_adjust_img.params.zoom, 1.0f, 3.0f, 0.05f);
+      adj_slider(1, "##adj_zoom",
+                 NXUIAssets::IsSingleJoyConPromptsActive() ? (ICON_FA_SEARCH_PLUS "  Zoom (SL/SR)")
+                                                           : (ICON_FA_SEARCH_PLUS "  Zoom (L/R)"),
+                 "%.2fx", &s_adjust_img.params.zoom, 1.0f, 3.0f, 0.05f);
       ImGui::Dummy(ImVec2(0, LayoutScale(3.0f)));
       adj_slider(2, "##adj_panx", ICON_FA_RULER_HORIZONTAL "  Pan X", "%+.2f", &s_adjust_img.params.pan_x, -1.0f, 1.0f, 0.05f);
       ImGui::Dummy(ImVec2(0, LayoutScale(3.0f)));
@@ -1310,9 +1315,9 @@ void DrawNXArtworkModals()
             ImGui::TextColored(UIPrimaryTextColor, "No Disc Images Here");
             ImGui::PopFont();
             ImGui::Spacing();
-            ImGui::TextWrapped("%s",
-                               "Place PNG, JPG, or WebP disc artwork inside covers/discs,\n"
-                               "or press L / R to browse your Covers folder or SD Card.");
+            ImGui::TextWrapped("Place PNG, JPG, or WebP disc artwork inside covers/discs,\n"
+                               "or press %s to browse your Covers folder or SD Card.",
+                               NXUIAssets::IsSingleJoyConPromptsActive() ? "SL / SR" : "L / R");
           }
           else
           {

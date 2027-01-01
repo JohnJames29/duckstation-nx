@@ -26,6 +26,8 @@ constexpr std::array<const char*, static_cast<size_t>(PromptIcon::Count)> kPromp
   "nx/prompts/switch_button_minus.png",
   "nx/prompts/switch_button_l.png",
   "nx/prompts/switch_button_r.png",
+  "nx/prompts/switch_button_sl.png",
+  "nx/prompts/switch_button_sr.png",
   "nx/prompts/switch_button_zl.png",
   "nx/prompts/switch_button_zr.png",
   "nx/prompts/switch_dpad.png",
@@ -44,6 +46,8 @@ constexpr std::array<const char*, static_cast<size_t>(PromptIcon::Count)> kPromp
   "nx/prompts/switch_button_minus_outline.png",
   "nx/prompts/switch_button_l_outline.png",
   "nx/prompts/switch_button_r_outline.png",
+  "nx/prompts/switch_button_sl_outline.png",
+  "nx/prompts/switch_button_sr_outline.png",
   "nx/prompts/switch_button_zl.png",
   "nx/prompts/switch_button_zr.png",
   "nx/prompts/switch_dpad_none.png",
@@ -124,10 +128,20 @@ void Shutdown()
   s_initialized = false;
 }
 
+bool IsSingleJoyConPromptsActive()
+{
+#ifdef __SWITCH__
+  return SwitchInputSource::IsPlayer1SingleJoyCon();
+#else
+  return false;
+#endif
+}
+
 GPUTexture* GetPromptTexture(PromptIcon icon, bool outline)
 {
   if (!s_initialized)
     Initialize();
+  icon = ResolvePromptIcon(icon, IsSingleJoyConPromptsActive());
   const size_t idx = static_cast<size_t>(icon);
   if (idx >= static_cast<size_t>(PromptIcon::Count))
     return nullptr;

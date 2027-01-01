@@ -169,6 +169,50 @@ void presets_and_ports()
   }
   CHECK(PlayerForSlot(1,true,false,4)==-1); // Crash Bash uses only 1A..1D
 }
+void single_joycon_ui_shoulders()
+{
+  // Style classification: strictly single Joy-Con Left or Right (no full/dual/handheld/gc overlap).
+  CHECK(!IsSingleHorizontalJoyConStyle(0));
+  CHECK(!IsSingleHorizontalJoyConStyle(StyleFullKey));
+  CHECK(!IsSingleHorizontalJoyConStyle(StyleHandheld));
+  CHECK(!IsSingleHorizontalJoyConStyle(StyleJoyDual));
+  CHECK(!IsSingleHorizontalJoyConStyle(StyleGc));
+  CHECK(IsSingleHorizontalJoyConStyle(StyleJoyLeft));
+  CHECK(IsSingleHorizontalJoyConStyle(StyleJoyRight));
+  CHECK(!IsSingleHorizontalJoyConStyle(StyleJoyDual | StyleJoyLeft));
+  CHECK(!IsSingleHorizontalJoyConStyle(StyleFullKey | StyleJoyRight));
+
+  // Left single horizontal Joy-Con: rail LSL -> L, LSR -> R; corner L/ZL and right rails ignored.
+  CHECK(UiShoulders(Layout::Left, true, LSL, L) == L);
+  CHECK(UiShoulders(Layout::Left, true, LSR, R) == R);
+  CHECK(UiShoulders(Layout::Left, true, LSL | LSR, L | R) == (L | R));
+  CHECK(UiShoulders(Layout::Left, true, L | ZL, ZL | ZR) == 0);
+  CHECK(UiShoulders(Layout::Left, true, RSL | RSR, 0) == 0);
+  CHECK(UiShoulders(Layout::Left, true, LSL | L | ZL, L | ZL | ZR) == L);
+
+  // Right single horizontal Joy-Con: rail RSL -> L, RSR -> R; corner R/ZR and left rails ignored.
+  CHECK(UiShoulders(Layout::Right, true, RSL, L) == L);
+  CHECK(UiShoulders(Layout::Right, true, RSR, R) == R);
+  CHECK(UiShoulders(Layout::Right, true, RSL | RSR, L | R) == (L | R));
+  CHECK(UiShoulders(Layout::Right, true, R | ZR, ZL | ZR) == 0);
+  CHECK(UiShoulders(Layout::Right, true, LSL | LSR, 0) == 0);
+  CHECK(UiShoulders(Layout::Right, true, RSR | R | ZR, R | ZL | ZR) == R);
+
+  // Single-half NpadJoyDual (layout stays Full, is_single_joycon == true): either half's SL/SR -> L/R; corner L/R ignored.
+  CHECK(UiShoulders(Layout::Full, true, LSL, LSL) == L);
+  CHECK(UiShoulders(Layout::Full, true, LSR, LSR) == R);
+  CHECK(UiShoulders(Layout::Full, true, RSL, RSL) == L);
+  CHECK(UiShoulders(Layout::Full, true, RSR, RSR) == R);
+  CHECK(UiShoulders(Layout::Full, true, LSL | RSR, LSL | RSR) == (L | R));
+  CHECK(UiShoulders(Layout::Full, true, L | R, L | R) == 0);
+
+  // Full controllers (Pro, Handheld, paired Joy-Con): L/R unchanged; SL/SR ignored.
+  CHECK(UiShoulders(Layout::Full, false, L, L) == L);
+  CHECK(UiShoulders(Layout::Full, false, R, R) == R);
+  CHECK(UiShoulders(Layout::Full, false, L | R, L | R) == (L | R));
+  CHECK(UiShoulders(Layout::Full, false, LSL | LSR | RSL | RSR, LSL | LSR | RSL | RSR) == 0);
+  CHECK(UiShoulders(Layout::Full, false, L | LSR, L | LSR) == L);
+}
 void preferences_and_records()
 {
   for(auto layout:{Layout::Full,Layout::Left,Layout::Right}) for(unsigned mask=0;mask<16;mask++) {
@@ -225,7 +269,7 @@ void preferences_and_records()
 }
 int main()
 {
-  try {orientation();transitions();presets_and_ports();preferences_and_records();}
+  try {orientation();transitions();presets_and_ports();single_joycon_ui_shoulders();preferences_and_records();}
   catch(const std::exception& e) {std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
   std::cout<<"PASS "<<checks<<" checks: orientation, simultaneous controls, release barrier, menu, presets, ports, preferences, INI round-trip and shortcut paths.\n";
 }

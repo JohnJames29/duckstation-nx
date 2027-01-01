@@ -56,6 +56,10 @@ u32 SwitchInputSource::PhysicalStyle(u32 player)
 {
   return s_physical_styles.at(player).load(std::memory_order_relaxed);
 }
+bool SwitchInputSource::IsPlayer1SingleJoyCon()
+{
+  return SwitchInputPolicy::IsSingleHorizontalJoyConStyle(PhysicalStyle(0));
+}
 SwitchInputSource::ControllerIndicator SwitchInputSource::GetControllerIndicator(u32 player)
 {
   if (player >= NUM_CONTROLLERS)
@@ -67,6 +71,12 @@ SwitchInputSource* SwitchInputSource::s_instance = nullptr;
 std::atomic<bool> SwitchInputSource::s_reset_requested{false};
 std::atomic<bool> SwitchInputSource::s_pairing{false};
 static_assert(static_cast<u64>(A) == HidNpadButton_A && static_cast<u64>(RSR) == HidNpadButton_RightSR);
+static_assert(static_cast<u32>(StyleFullKey) == HidNpadStyleTag_NpadFullKey &&
+              static_cast<u32>(StyleHandheld) == HidNpadStyleTag_NpadHandheld &&
+              static_cast<u32>(StyleJoyDual) == HidNpadStyleTag_NpadJoyDual &&
+              static_cast<u32>(StyleJoyLeft) == HidNpadStyleTag_NpadJoyLeft &&
+              static_cast<u32>(StyleJoyRight) == HidNpadStyleTag_NpadJoyRight &&
+              static_cast<u32>(StyleGc) == HidNpadStyleTag_NpadGc);
 SwitchInputSource::SwitchInputSource() = default;
 SwitchInputSource::~SwitchInputSource() { if (s_instance==this) s_instance=nullptr; }
 
@@ -119,7 +129,7 @@ void SwitchInputSource::ReleaseState(u32 player)
     HidVibrationValue stop={0.f,160.f,0.f,320.f};
     hidSendVibrationValue(data.vibration_handles[v],&stop);
   }
-  data.buttons=0; data.axes={}; data.barrier.Reset(); data.menu.Reset(); data.ui_stick_nav.Reset(); data.ui_dpad_buttons=0;
+  data.buttons=0; data.axes={}; data.barrier.Reset(); data.menu.Reset(); data.ui_stick_nav.Reset(); data.ui_dpad_buttons=0; data.ui_shoulder_buttons=0;
 }
 void SwitchInputSource::ResetAll() { for(u32 i=0;i<NUM_CONTROLLERS;i++) ReleaseState(i); }
 
@@ -199,6 +209,7 @@ bool SwitchInputSource::RefreshTopology()
     }
     if (s_physical_styles[i].load(std::memory_order_relaxed) != indicator_style)
       s_physical_styles[i].store(indicator_style, std::memory_order_relaxed);
+    data.is_single_joycon = IsSingleHorizontalJoyConStyle(indicator_style);
     const bool physically_connected = physical_style != 0;
     const u32 native = (id == HidNpadIdType_Handheld) ? NUM_CONTROLLERS : static_cast<u32>(id);
     native_styles[native] = physical_style;
@@ -597,7 +608,8 @@ void SwitchInputSource::UpdateState(u32 player)
 {
   auto& data=m_controllers[player];
   const auto left=padGetStickPos(&data.pad_state,0), right=padGetStickPos(&data.pad_state,1);
-  Sample sample=Normalize(data.layout,padGetButtons(&data.pad_state),
+  const u64 raw_buttons = padGetButtons(&data.pad_state);
+  Sample sample=Normalize(data.layout,raw_buttons,
     {left.x/32767.f,left.y/32767.f,right.x/32767.f,right.y/32767.f});
   const u64 physical_dpad = (data.layout == Layout::Full) ? (sample.buttons & (Left | Up | Right | Down)) : 0ULL;
   if(data.layout==Layout::Full) {
@@ -642,15 +654,26 @@ void SwitchInputSource::UpdateState(u32 player)
       ImGuiManager::ProcessGenericInputEvent(s_switch_generic_binding_button_mapping[button],
                                              (next_ui_dpad & (1ULL << button)) ? 1.0f : 0.0f);
     }
+
+    const u64 next_ui_shoulders = UiShoulders(data.layout, data.is_single_joycon, raw_buttons, sample.buttons);
+    u64 ui_shoulder_diff = next_ui_shoulders ^ data.ui_shoulder_buttons;
+    data.ui_shoulder_buttons = next_ui_shoulders;
+    while (ui_shoulder_diff)
+    {
+      const u32 button = CountTrailingZeros(ui_shoulder_diff);
+      ui_shoulder_diff &= ~(1ULL << button);
+      ImGuiManager::ProcessGenericInputEvent(s_switch_generic_binding_button_mapping[button],
+                                             (next_ui_shoulders & (1ULL << button)) ? 1.0f : 0.0f);
+    }
   }
   u64 diff=sample.buttons^data.buttons;
   data.buttons=sample.buttons;
   while(diff) {
     const u32 button=CountTrailingZeros(diff); diff&=~(1ULL<<button);
-    const bool is_dpad = ((1ULL << button) & (Left | Up | Right | Down)) != 0;
+    const bool ui_handled = ((1ULL << button) & (Left | Up | Right | Down | L | R)) != 0;
     InputManager::InvokeEvents(MakeGenericControllerButtonKey(InputSourceType::Switch,player,button),
       (sample.buttons&(1ULL<<button))?1.f:0.f,
-      (player==0 && !is_dpad)?s_switch_generic_binding_button_mapping[button]:GenericInputBinding::Unknown);
+      (player==0 && !ui_handled)?s_switch_generic_binding_button_mapping[button]:GenericInputBinding::Unknown);
   }
 }
 
