@@ -152,7 +152,7 @@ inline uint8_t PlayerLedMask(uint32_t player_index)
 inline constexpr float kUnitSpacing = 24.0f;
 inline constexpr float kChipSpacing = kUnitSpacing;
 inline constexpr float kIconHeight = 34.0f;
-inline constexpr float kHorizIconHeight = 20.6f;
+inline constexpr float kHorizIconHeight = 17.5f;
 inline constexpr float kLedStripHeight = 4.5f;
 inline constexpr float kLedToIconGap = 4.0f;
 
@@ -160,13 +160,13 @@ inline float IconLogicalWidth(ControllerKind kind)
 {
   switch (kind)
   {
-    case ControllerKind::Handheld:              return 76.5f;  // 576 / 256 * 34.0
-    case ControllerKind::JoyConPair:            return 39.3f;  // 296 / 256 * 34.0
+    case ControllerKind::Handheld:              return 77.3f; // 764 / 336 * 34.0
+    case ControllerKind::JoyConPair:            return 28.7f; // 284 / 337 * 34.0
     case ControllerKind::JoyConLeftHorizontal:
-    case ControllerKind::JoyConRightHorizontal: return 55.0f;  // 384 / 144 * 20.625
+    case ControllerKind::JoyConRightHorizontal: return 46.7f; // 336 / 126 * 17.5
     case ControllerKind::ProController:
     case ControllerKind::None:
-    default:                                    return 46.75f; // 352 / 256 * 34.0
+    default:                                    return 48.2f; // 764 / 539 * 34.0
   }
 }
 

@@ -1,11 +1,11 @@
 # DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `70c4c39f59809159db3a458a40d57d2dc4ba221537b723e1c5dbaa9b8c765fa2`
-  - **Build Size:** `27,055,881` bytes
+  - **Build SHA-256:** `8f1c43125e3f65fb11c8104a50dcf9957577a4dfc2136db98962e9cbae62b330`
+  - **Build Size:** `27,040,777` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
 
 ## Root Causes & Fixes (from `71460ae`)
@@ -72,6 +72,20 @@
     - **Standalone Controller Icons (`src/core/nx_controller_indicators.h`, `src/core/nx_ui_assets.cpp`, `src/util/switch_input_source.cpp`):** Removed all surrounding rectangular chip containers so indicators sit directly on the footer bar like native Switch HOME icons. Enlarged/sharpened 4-LED player strips (`4.2x4.2px`, brighter Nintendo green + OLED glow), upgraded all 4 vector silhouettes (smooth 24-point Pro Controller contour with L/R shoulders and concave arch, flush Handheld OLED tablet + Joy-Cons, twin Joy-Con pair, sleek horizontal single Joy-Con with SL/SR nubs), raised charcoal `#313131`/`#3C3C3C` dark-OLED lift (`L < 0.25f`) with crisp rim while leaving vibrant/light Joy-Con hues intact, and added `sub` color logging in `SwitchStartup::Detail`.
 
 ## Verification Results
+- **Host Test Suites (PASS on `8f1c4312...`):**
+  - `scripts/test-nx-dashboard.sh`: **PASS 221 checks** (exact traced viewBox aspect ratios: Pro `48.2`, Pair `28.7`, Horiz `46.7`, Handheld `77.3`, `kHorizIconHeight=17.5`, `< 360px` 4-player budget, neutral/chromatic outline checks)
+  - `scripts/test-nx-artwork.sh`: **PASS**
+  - `scripts/test-nx-audio.sh`: **PASS**
+- **Directly Traced Hollow Vector Controller Outlines (Approved 14/9/7/5.85, `8f1c4312...`):**
+  - Replaced reinterpreted silhouettes in `scripts/generate-nx-controller-icons.ps1` and `extras/controller-vectors/*.svg` with exact pixel-measured direct traces of the user's 4 supplied drawings (`media_1798786338289_ad499eb8.jpg`, `984×1548`), approved by the user via `traced_controllers_review.md` before implementation.
+  - Rasterized 8 pure-white tintable straight-RGBA hollow PNGs at GPU-optimal `~4.2×` scale (4× supersample → `HighQualityBicubic` downsample): `pro_outline.png` (`204×144`, stroke `14.0`), `pair_{left,right}_outline.png` (`121×144`, stroke `9.0`, Home inner `5.85`), `horiz_{left,right}_outline.png` (`192×72`, stroke `9.0`, rigid 90° CW/CCW rotations of traced Joy-Cons), `handheld_{tablet,left,right}_outline.png` (`327×144`, stroke `9.0`, nested bezels/power bump `7.0`).
+  - `nx_controller_indicators.h`: updated `kHorizIconHeight=17.5f` and exact traced viewBox aspect ratios (`Pro 48.2f`, `Pair 28.7f`, `Horiz 46.7f`, `Handheld 77.3f`). Preserved transparent interiors, theme-adaptive neutral outlines (`#E8F0FC` Dark / `#1A2436` Light & 30th), live chromatic Joy-Con hues, 4-LED player strips, player numbers, and unchanged Kenney bottom-right prompts.
+- **Live Switch OLED Verification (`sys-autopilot`, 39-bit HOME forwarder -> `8f1c4312...`):**
+  - RomFS verified: 8 `*_outline.png` files, 0 legacy/filled files.
+  - Visually verified exact traced Pro Controller silhouette (double-circle sticks, hollow 12-vertex D-pad cross, `-`/Capture/Home/`+` micro buttons, ABXY diamond, diagonal grip seams, L/R shoulder arcs), transparent interior, 4-LED green player strip, `1`, and unchanged Kenney bottom-right prompts across **DuckStation Dark** (Home, `steps/5376`), **DuckStation Light** (Settings, `steps/5381`), and **PlayStation 30th Anniversary** (Settings, `steps/5385`).
+  - Restored **DuckStation Dark** (`Internal Resolution Scale: 5x (1080p)`) on Home (`steps/5390`) and cleared virtual input.
+  - Production `/switch/duckstation/duckstation.nro` SHA-256 unchanged (`d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55`, `26,217,289` bytes).
+  - **Physical check note:** Virtual `sys-autopilot` pad reports as `FullKey` Pro Controller; paired Joy-Con, horizontal L/R Joy-Con, handheld mode, and live Joy-Con shell colors are ready for quick physical spot-check.
 - **Host Test Suites (PASS on `70c4c39f...`):**
   - `scripts/test-nx-dashboard.sh`: **PASS 221 checks** (neutral light/dark outlines, chromatic Joy-Con hue preservation + Neon Yellow light-theme darkening, +25% logical dimensions, `< 360px` 4-player width budget)
   - `scripts/test-nx-artwork.sh`: **PASS**

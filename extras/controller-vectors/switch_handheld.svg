@@ -1,12 +1,32 @@
-﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M102 26 H54 A40 40 0 0 0 14 66 V188 A44 44 0 0 0 58 232 H102 Z" stroke-width="11.5"/>
-  <path d="M474 26 H522 A40 40 0 0 1 562 66 V188 A44 44 0 0 1 518 232 H474 Z" stroke-width="11.5"/>
-  <path d="M22 25 C36 15 66 13 88 20 M554 25 C540 15 510 13 488 20" stroke-width="8.5"/>
-  <rect x="102" y="26" width="372" height="206" stroke-width="11.5"/>
-  <rect x="126" y="48" width="324" height="162" stroke-width="8.5"/>
-  <line x1="116" y1="20" x2="146" y2="20" stroke-width="8"/>
-  <circle cx="56" cy="88" r="18" stroke-width="9"/>
-  <circle cx="58" cy="141" r="7.2" stroke-width="7.5"/><circle cx="58" cy="179" r="7.2" stroke-width="7.5"/><circle cx="39" cy="160" r="7.2" stroke-width="7.5"/><circle cx="77" cy="160" r="7.2" stroke-width="7.5"/>
-  <circle cx="518" cy="71" r="7.2" stroke-width="7.5"/><circle cx="518" cy="109" r="7.2" stroke-width="7.5"/><circle cx="499" cy="90" r="7.2" stroke-width="7.5"/><circle cx="537" cy="90" r="7.2" stroke-width="7.5"/>
-  <circle cx="520" cy="160" r="18" stroke-width="9"/>
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 764 336" fill="none" stroke="currentColor" stroke-width="9.0" stroke-linecap="round" stroke-linejoin="round">
+  <g id="tablet">
+    <line x1="121.0" y1="17.0" x2="641.0" y2="17.0"/>
+    <line x1="114.0" y1="324.0" x2="648.0" y2="324.0"/>
+    <line x1="193.0" y1="13.5" x2="246.0" y2="13.5" stroke-width="7.0"/>
+    <rect x="128.0" y="26.0" width="507.0" height="289.0" stroke-width="7.0"/>
+    <rect x="144.0" y="37.0" width="474.0" height="268.0" stroke-width="7.0"/>
+  </g>
+  <g id="joycon-left">
+    <path d="M 27.0 28.0 C 46.0 10.0 78.0 6.0 106.0 14.0"/>
+    <path d="M 114.0 14.0 H 67.0 C 35.5 14.0 10.0 39.5 10.0 71.0 V 269.0 C 10.0 299.4 34.6 324.0 65.0 324.0 H 114.0 Z"/>
+    <rect x="88.0" y="42.0" width="19.0" height="9.0"/>
+    <circle cx="66.0" cy="92.0" r="25.5"/>
+    <circle cx="66.5" cy="153.5" r="12.0"/>
+    <circle cx="42.0" cy="178.0" r="12.0"/>
+    <circle cx="90.0" cy="178.0" r="12.0"/>
+    <circle cx="66.5" cy="200.5" r="12.0"/>
+    <rect x="71.5" y="225.0" width="22.0" height="22.0"/>
+  </g>
+  <g id="joycon-right">
+    <path d="M 735.0 28.0 C 716.0 10.0 684.0 6.0 656.0 14.0"/>
+    <path d="M 648.0 14.0 H 695.0 C 726.5 14.0 752.0 39.5 752.0 71.0 V 269.0 C 752.0 299.4 727.4 324.0 697.0 324.0 H 648.0 Z"/>
+    <path d="M 657.5 46.5 H 673.5 M 665.5 38.5 V 54.5"/>
+    <circle cx="696.0" cy="71.0" r="12.0"/>
+    <circle cx="672.5" cy="93.0" r="12.0"/>
+    <circle cx="719.5" cy="93.0" r="12.0"/>
+    <circle cx="696.0" cy="115.5" r="12.0"/>
+    <circle cx="696.0" cy="180.0" r="25.5"/>
+    <circle cx="678.5" cy="236.5" r="14.0"/>
+    <circle cx="678.5" cy="236.5" r="6.2" stroke-width="5.85"/>
+  </g>
 </svg>

@@ -275,9 +275,14 @@ static int TestControllerIndicators()
   if (lum_of(yel_dark) < 0.70f || lum_of(yel_light) > 0.52f) return -17;
   c += 3;
 
-  // Verify +25% logical dimensions and 4-player standalone width budget (< 360px)
-  if (kIconHeight < 33.0f || IconLogicalWidth(ControllerKind::ProController) < 45.0f ||
-      IconLogicalWidth(ControllerKind::Handheld) < 75.0f) return -19;
+  // Verify exact traced logical aspect ratios and 4-player standalone width budget (< 360px)
+  if (std::fabs(IconLogicalWidth(ControllerKind::ProController) - 48.2f) > 0.2f ||
+      std::fabs(IconLogicalWidth(ControllerKind::JoyConPair) - 28.7f) > 0.2f ||
+      std::fabs(IconLogicalWidth(ControllerKind::JoyConLeftHorizontal) - 46.7f) > 0.2f ||
+      std::fabs(IconLogicalWidth(ControllerKind::JoyConRightHorizontal) - 46.7f) > 0.2f ||
+      std::fabs(IconLogicalWidth(ControllerKind::Handheld) - 77.3f) > 0.2f ||
+      std::fabs(kHorizIconHeight - 17.5f) > 0.1f ||
+      kIconHeight < 33.0f) return -19;
   const float four_w = 4.0f * (IconLogicalWidth(ControllerKind::ProController) + 7.5f + 10.0f) + 3.0f * kUnitSpacing;
   if (four_w >= 360.0f) return -18;
   c += 2;

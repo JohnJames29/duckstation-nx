@@ -1,9 +1,25 @@
-﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 296 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M122 26 H68 A40 40 0 0 0 28 66 V188 A44 44 0 0 0 72 232 H122 Z" stroke-width="11.5"/>
-  <path d="M174 26 H228 A40 40 0 0 1 268 66 V188 A44 44 0 0 1 224 232 H174 Z" stroke-width="11.5"/>
-  <path d="M36 25 C50 15 80 13 102 20 M260 25 C246 15 216 13 194 20" stroke-width="8.5"/>
-  <circle cx="73" cy="88" r="19" stroke-width="9"/>
-  <circle cx="75" cy="140" r="7.5" stroke-width="7.5"/><circle cx="75" cy="180" r="7.5" stroke-width="7.5"/><circle cx="55" cy="160" r="7.5" stroke-width="7.5"/><circle cx="95" cy="160" r="7.5" stroke-width="7.5"/>
-  <circle cx="221" cy="70" r="7.5" stroke-width="7.5"/><circle cx="221" cy="110" r="7.5" stroke-width="7.5"/><circle cx="201" cy="90" r="7.5" stroke-width="7.5"/><circle cx="241" cy="90" r="7.5" stroke-width="7.5"/>
-  <circle cx="223" cy="160" r="19" stroke-width="9"/>
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 284 337" fill="none" stroke="currentColor" stroke-width="9.0" stroke-linecap="round" stroke-linejoin="round">
+  <g id="joycon-left">
+    <path d="M 27.0 28.0 C 46.0 10.0 78.0 6.0 106.0 14.0"/>
+    <path d="M 114.0 14.0 H 67.0 C 35.5 14.0 10.0 39.5 10.0 71.0 V 269.0 C 10.0 299.4 34.6 324.0 65.0 324.0 H 114.0 Z"/>
+    <rect x="88.0" y="42.0" width="19.0" height="9.0"/>
+    <circle cx="66.0" cy="92.0" r="25.5"/>
+    <circle cx="66.5" cy="153.5" r="12.0"/>
+    <circle cx="42.0" cy="178.0" r="12.0"/>
+    <circle cx="90.0" cy="178.0" r="12.0"/>
+    <circle cx="66.5" cy="200.5" r="12.0"/>
+    <rect x="71.5" y="225.0" width="22.0" height="22.0"/>
+  </g>
+  <g id="joycon-right">
+    <path d="M 255.0 28.0 C 236.0 10.0 204.0 6.0 176.0 14.0"/>
+    <path d="M 168.0 14.0 H 215.0 C 246.5 14.0 272.0 39.5 272.0 71.0 V 269.0 C 272.0 299.4 247.4 324.0 217.0 324.0 H 168.0 Z"/>
+    <path d="M 177.5 46.5 H 193.5 M 185.5 38.5 V 54.5"/>
+    <circle cx="216.0" cy="71.0" r="12.0"/>
+    <circle cx="192.5" cy="93.0" r="12.0"/>
+    <circle cx="239.5" cy="93.0" r="12.0"/>
+    <circle cx="216.0" cy="115.5" r="12.0"/>
+    <circle cx="216.0" cy="180.0" r="25.5"/>
+    <circle cx="198.5" cy="236.5" r="14.0"/>
+    <circle cx="198.5" cy="236.5" r="6.2" stroke-width="5.85"/>
+  </g>
 </svg>
