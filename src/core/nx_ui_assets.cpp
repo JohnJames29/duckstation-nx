@@ -53,11 +53,23 @@ constexpr std::array<const char*, static_cast<size_t>(PromptIcon::Count)> kPromp
   "nx/prompts/switch_stick_r_press.png",
 };
 
-constexpr std::array<const char*, static_cast<size_t>(ControllerIcon::Count)> kControllerFiles = {
-  "nx/controllers/ctrl_pro.png",
-  "nx/controllers/ctrl_joycon_pair.png",
-  "nx/controllers/ctrl_joycon_single.png",
-  "nx/controllers/ctrl_handheld.png",
+constexpr std::array<const char*, static_cast<size_t>(ControllerLayer::Count)> kControllerLayerFiles = {
+  "nx/controllers/pro_body.png",
+  "nx/controllers/pro_lines.png",
+  "nx/controllers/pair_left_body.png",
+  "nx/controllers/pair_left_lines.png",
+  "nx/controllers/pair_right_body.png",
+  "nx/controllers/pair_right_lines.png",
+  "nx/controllers/horiz_left_body.png",
+  "nx/controllers/horiz_left_lines.png",
+  "nx/controllers/horiz_right_body.png",
+  "nx/controllers/horiz_right_lines.png",
+  "nx/controllers/handheld_tablet_body.png",
+  "nx/controllers/handheld_tablet_lines.png",
+  "nx/controllers/handheld_left_body.png",
+  "nx/controllers/handheld_left_lines.png",
+  "nx/controllers/handheld_right_body.png",
+  "nx/controllers/handheld_right_lines.png",
 };
 
 constexpr std::array<const char*, static_cast<size_t>(TrophyIcon::Count)> kTrophyFiles = {
@@ -70,7 +82,7 @@ constexpr std::array<const char*, static_cast<size_t>(TrophyIcon::Count)> kTroph
 
 std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(PromptIcon::Count)> s_prompts_filled;
 std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(PromptIcon::Count)> s_prompts_outline;
-std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(ControllerIcon::Count)> s_controllers;
+std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(ControllerLayer::Count)> s_controllers;
 std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(TrophyIcon::Count)> s_trophies;
 bool s_initialized = false;
 
@@ -89,8 +101,8 @@ void Initialize()
     s_prompts_filled[i] = LoadOptional(kPromptFilled[i]);
   for (size_t i = 0; i < kPromptOutline.size(); i++)
     s_prompts_outline[i] = LoadOptional(kPromptOutline[i]);
-  for (size_t i = 0; i < kControllerFiles.size(); i++)
-    s_controllers[i] = LoadOptional(kControllerFiles[i]);
+  for (size_t i = 0; i < kControllerLayerFiles.size(); i++)
+    s_controllers[i] = LoadOptional(kControllerLayerFiles[i]);
   for (size_t i = 0; i < kTrophyFiles.size(); i++)
     s_trophies[i] = LoadOptional(kTrophyFiles[i]);
   s_initialized = true;
@@ -117,11 +129,11 @@ GPUTexture* GetPromptTexture(PromptIcon icon, bool outline)
   return s_prompts_filled[idx].get();
 }
 
-GPUTexture* GetControllerTexture(ControllerIcon icon)
+GPUTexture* GetControllerLayerTexture(ControllerLayer layer)
 {
   if (!s_initialized)
     Initialize();
-  const size_t idx = static_cast<size_t>(icon);
+  const size_t idx = static_cast<size_t>(layer);
   return idx < s_controllers.size() ? s_controllers[idx].get() : nullptr;
 }
 
@@ -227,15 +239,19 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
   const float unit_gap = S(kUnitSpacing);
   const float icon_to_num = S(6.5f);
   const float num_px = S(15.5f);
-  const float led_sz = S(4.2f);
-  const float led_gap = S(3.0f);
+  const float led_sz = S(4.0f);
+  const float led_gap = S(2.8f);
   const float led_row_w = led_sz * 4.0f + led_gap * 3.0f;
   const float icon_h = S(kIconHeight);
   const float total_inner_h = S(kLedStripHeight + kLedToIconGap + kIconHeight);
   const ImU32 led_off = dark_theme ? IM_COL32(255, 255, 255, 42) : IM_COL32(20, 30, 48, 48);
   const ImU32 led_on = dark_theme ? IM_COL32(92, 230, 118, 255) : IM_COL32(22, 163, 74, 255);
   const ImU32 led_on_inactive = dark_theme ? IM_COL32(245, 180, 74, 205) : IM_COL32(180, 118, 24, 210);
-  const float line_w = std::max(1.1f, S(1.3f));
+
+  const auto draw_layer = [&](ControllerLayer layer, ImVec2 a, ImVec2 b, ImU32 tint) {
+    if (GPUTexture* tex = GetControllerLayerTexture(layer))
+      dl->AddImage(tex, a, b, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+  };
 
   const auto draw_leds = [&](float icon_cx, float strip_top, u32 player_idx, bool active, bool dim_all) {
     const u8 mask = dim_all ? 0u : PlayerLedMask(player_idx);
@@ -253,137 +269,9 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     }
   };
 
-  const auto draw_joy_half = [&](ImVec2 a, ImVec2 b, ImDrawFlags outer_corners, const ResolvedStyleColors& col,
-                                 bool is_left, bool present) {
-    const float cr = S(5.5f);
-    if (!present)
-    {
-      dl->AddRect(a, b, col.outline, cr, outer_corners, line_w);
-      return;
-    }
-    dl->AddRectFilled(a, b, col.body, cr, outer_corners);
-    dl->AddRect(a, b, col.outline, cr, outer_corners, line_w);
-    const float cx = (a.x + b.x) * 0.5f;
-    const float h = b.y - a.y;
-    const float stick_y = is_left ? (a.y + h * 0.30f) : (a.y + h * 0.69f);
-    const float btn_y = is_left ? (a.y + h * 0.69f) : (a.y + h * 0.30f);
-    dl->AddCircleFilled(ImVec2(cx, stick_y), S(2.25f), col.detail, 12);
-    const float d = S(2.35f);
-    const float br = S(1.0f);
-    dl->AddCircleFilled(ImVec2(cx, btn_y - d), br, col.detail, 8);
-    dl->AddCircleFilled(ImVec2(cx, btn_y + d), br, col.detail, 8);
-    dl->AddCircleFilled(ImVec2(cx - d, btn_y), br, col.detail, 8);
-    dl->AddCircleFilled(ImVec2(cx + d, btn_y), br, col.detail, 8);
-  };
-
-  const auto draw_pro_icon = [&](ImVec2 p0, float w, float h, const ResolvedStyleColors& col, bool outlined_only) {
-    // Smooth 24-point Switch Pro Controller contour (L/R shoulder arcs, angled grips, concave arch).
-    const std::array<ImVec2, 24> contour = {{
-      {p0.x + w * 0.24f, p0.y + h * 0.03f},
-      {p0.x + w * 0.36f, p0.y + h * 0.08f},
-      {p0.x + w * 0.64f, p0.y + h * 0.08f},
-      {p0.x + w * 0.76f, p0.y + h * 0.03f},
-      {p0.x + w * 0.85f, p0.y + h * 0.09f},
-      {p0.x + w * 0.91f, p0.y + h * 0.27f},
-      {p0.x + w * 0.95f, p0.y + h * 0.56f},
-      {p0.x + w * 0.97f, p0.y + h * 0.82f},
-      {p0.x + w * 0.93f, p0.y + h * 0.95f},
-      {p0.x + w * 0.84f, p0.y + h * 0.98f},
-      {p0.x + w * 0.77f, p0.y + h * 0.91f},
-      {p0.x + w * 0.71f, p0.y + h * 0.72f},
-      {p0.x + w * 0.64f, p0.y + h * 0.67f},
-      {p0.x + w * 0.36f, p0.y + h * 0.67f},
-      {p0.x + w * 0.29f, p0.y + h * 0.72f},
-      {p0.x + w * 0.23f, p0.y + h * 0.91f},
-      {p0.x + w * 0.16f, p0.y + h * 0.98f},
-      {p0.x + w * 0.07f, p0.y + h * 0.95f},
-      {p0.x + w * 0.03f, p0.y + h * 0.82f},
-      {p0.x + w * 0.05f, p0.y + h * 0.56f},
-      {p0.x + w * 0.09f, p0.y + h * 0.27f},
-      {p0.x + w * 0.15f, p0.y + h * 0.09f},
-      {p0.x + w * 0.20f, p0.y + h * 0.04f},
-      {p0.x + w * 0.24f, p0.y + h * 0.03f},
-    }};
-    if (!outlined_only)
-    {
-      // Fill interior using concave-safe decomposed convex primitives matching contour closely
-      const std::array<ImVec2, 8> torso = {{
-        {p0.x + w * 0.16f, p0.y + h * 0.09f},
-        {p0.x + w * 0.84f, p0.y + h * 0.09f},
-        {p0.x + w * 0.90f, p0.y + h * 0.28f},
-        {p0.x + w * 0.86f, p0.y + h * 0.60f},
-        {p0.x + w * 0.66f, p0.y + h * 0.67f},
-        {p0.x + w * 0.34f, p0.y + h * 0.67f},
-        {p0.x + w * 0.14f, p0.y + h * 0.60f},
-        {p0.x + w * 0.10f, p0.y + h * 0.28f},
-      }};
-      const std::array<ImVec2, 6> left_grip = {{
-        {p0.x + w * 0.11f, p0.y + h * 0.25f},
-        {p0.x + w * 0.32f, p0.y + h * 0.30f},
-        {p0.x + w * 0.29f, p0.y + h * 0.72f},
-        {p0.x + w * 0.22f, p0.y + h * 0.92f},
-        {p0.x + w * 0.12f, p0.y + h * 0.97f},
-        {p0.x + w * 0.04f, p0.y + h * 0.84f},
-      }};
-      const std::array<ImVec2, 6> right_grip = {{
-        {p0.x + w * 0.68f, p0.y + h * 0.30f},
-        {p0.x + w * 0.89f, p0.y + h * 0.25f},
-        {p0.x + w * 0.96f, p0.y + h * 0.84f},
-        {p0.x + w * 0.88f, p0.y + h * 0.97f},
-        {p0.x + w * 0.78f, p0.y + h * 0.92f},
-        {p0.x + w * 0.71f, p0.y + h * 0.72f},
-      }};
-      const std::array<ImVec2, 4> l_sh = {{
-        {p0.x + w * 0.15f, p0.y + h * 0.09f},
-        {p0.x + w * 0.24f, p0.y + h * 0.03f},
-        {p0.x + w * 0.36f, p0.y + h * 0.09f},
-        {p0.x + w * 0.20f, p0.y + h * 0.14f},
-      }};
-      const std::array<ImVec2, 4> r_sh = {{
-        {p0.x + w * 0.64f, p0.y + h * 0.09f},
-        {p0.x + w * 0.76f, p0.y + h * 0.03f},
-        {p0.x + w * 0.85f, p0.y + h * 0.09f},
-        {p0.x + w * 0.80f, p0.y + h * 0.14f},
-      }};
-      dl->AddConvexPolyFilled(left_grip.data(), static_cast<int>(left_grip.size()), col.body);
-      dl->AddConvexPolyFilled(right_grip.data(), static_cast<int>(right_grip.size()), col.body);
-      dl->AddConvexPolyFilled(l_sh.data(), static_cast<int>(l_sh.size()), col.body);
-      dl->AddConvexPolyFilled(r_sh.data(), static_cast<int>(r_sh.size()), col.body);
-      dl->AddConvexPolyFilled(torso.data(), static_cast<int>(torso.size()), col.body);
-    }
-    dl->AddPolyline(contour.data(), static_cast<int>(contour.size()) - 1, col.outline, ImDrawFlags_Closed, line_w);
-
-    if (!outlined_only)
-    {
-      // Offset left stick + subtle center micro dots + bottom-left D-pad + top-right diamond + right stick
-      const ImVec2 ls(p0.x + w * 0.27f, p0.y + h * 0.32f);
-      dl->AddCircleFilled(ls, S(2.8f), col.detail, 14);
-      dl->AddCircle(ls, S(3.0f), col.outline, 14, S(0.8f));
-
-      const float dx = p0.x + w * 0.38f;
-      const float dy = p0.y + h * 0.50f;
-      const float arm = S(2.8f);
-      const float th = S(1.0f);
-      dl->AddRectFilled(ImVec2(dx - arm, dy - th), ImVec2(dx + arm, dy + th), col.detail);
-      dl->AddRectFilled(ImVec2(dx - th, dy - arm), ImVec2(dx + th, dy + arm), col.detail);
-
-      const float bx = p0.x + w * 0.72f;
-      const float by = p0.y + h * 0.31f;
-      const float bd = S(2.6f);
-      const float br = S(1.05f);
-      dl->AddCircleFilled(ImVec2(bx, by - bd), br, col.detail, 8);
-      dl->AddCircleFilled(ImVec2(bx, by + bd), br, col.detail, 8);
-      dl->AddCircleFilled(ImVec2(bx - bd, by), br, col.detail, 8);
-      dl->AddCircleFilled(ImVec2(bx + bd, by), br, col.detail, 8);
-
-      const ImVec2 rs(p0.x + w * 0.62f, p0.y + h * 0.50f);
-      dl->AddCircleFilled(rs, S(2.8f), col.detail, 14);
-      dl->AddCircle(rs, S(3.0f), col.outline, 14, S(0.8f));
-
-      // Minus / Plus / Home micro-accents in center bridge
-      dl->AddCircleFilled(ImVec2(p0.x + w * 0.44f, p0.y + h * 0.25f), S(0.8f), col.detail, 6);
-      dl->AddCircleFilled(ImVec2(p0.x + w * 0.56f, p0.y + h * 0.25f), S(0.8f), col.detail, 6);
-    }
+  const auto with_alpha = [](ImU32 col, float scale) -> ImU32 {
+    const ImU32 a = static_cast<ImU32>(std::clamp(std::lround(((col >> IM_COL32_A_SHIFT) & 0xFFu) * scale), 0L, 255L));
+    return (col & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
   };
 
   float x = left_x;
@@ -413,41 +301,60 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
 
     if (kind == ControllerKind::Handheld)
     {
-      const float jc_w = S(11.5f);
-      const float scr_x0 = icon_x + jc_w + S(0.5f);
-      const float scr_x1 = icon_x + icon_w - jc_w - S(0.5f);
-      const ImVec2 sa(snap(scr_x0), snap(icon_y + S(0.6f)));
-      const ImVec2 sb(snap(scr_x1), snap(icon_y + icon_h - S(0.6f)));
-      const ImU32 scr_body = dark_theme ? IM_COL32(28, 34, 46, static_cast<int>(255 * alpha))
-                                        : IM_COL32(42, 50, 64, static_cast<int>(255 * alpha));
-      const ImU32 scr_bezel = dark_theme ? IM_COL32(215, 226, 242, static_cast<int>(165 * alpha))
-                                         : IM_COL32(24, 34, 52, static_cast<int>(145 * alpha));
-      dl->AddRectFilled(sa, sb, scr_body, S(1.4f));
-      dl->AddRect(sa, sb, scr_bezel, S(1.4f), 0, line_w);
-      dl->AddRectFilled(ImVec2(sa.x + S(2.0f), sa.y + S(2.0f)), ImVec2(sb.x - S(2.0f), sb.y - S(2.0f)),
-                        dark_theme ? IM_COL32(10, 14, 22, static_cast<int>(255 * alpha))
-                                   : IM_COL32(20, 26, 36, static_cast<int>(255 * alpha)),
-                        S(0.6f));
-      // Subtle top inner glass highlight
-      dl->AddLine(ImVec2(sa.x + S(3.0f), sa.y + S(2.5f)), ImVec2(sb.x - S(3.0f), sa.y + S(2.5f)),
-                  IM_COL32(255, 255, 255, static_cast<int>(36 * alpha)), S(1.0f));
+      const ImVec2 a(icon_x, icon_y);
+      const ImVec2 b(icon_x + icon_w, icon_y + icon_h);
+      const ImU32 tab_body = dark_theme ? IM_COL32(24, 30, 42, static_cast<int>(255 * alpha))
+                                        : IM_COL32(78, 88, 104, static_cast<int>(255 * alpha));
+      const ImU32 tab_line = dark_theme ? IM_COL32(220, 230, 245, static_cast<int>(255 * alpha))
+                                        : IM_COL32(24, 34, 52, static_cast<int>(255 * alpha));
+      draw_layer(ControllerLayer::HandheldTabletBody, a, b, tab_body);
+      draw_layer(ControllerLayer::HandheldTabletLines, a, b, tab_line);
 
       const auto lc = ResolvePartColors(ind.left_body_rgba, ind.left_btn_rgba, dark_theme, alpha);
       const auto rc = ResolvePartColors(ind.right_body_rgba, ind.right_btn_rgba, dark_theme, alpha);
-      draw_joy_half(ImVec2(icon_x, icon_y), ImVec2(snap(icon_x + jc_w), icon_y + icon_h),
-                    ImDrawFlags_RoundCornersLeft, lc, true, (ind.halves_mask & 0x1) != 0);
-      draw_joy_half(ImVec2(snap(icon_x + icon_w - jc_w), icon_y), ImVec2(snap(icon_x + icon_w), icon_y + icon_h),
-                    ImDrawFlags_RoundCornersRight, rc, false, (ind.halves_mask & 0x2) != 0);
+      if (ind.halves_mask & 0x1)
+      {
+        draw_layer(ControllerLayer::HandheldLeftBody, a, b, lc.body);
+        draw_layer(ControllerLayer::HandheldLeftLines, a, b, lc.detail);
+      }
+      else
+      {
+        draw_layer(ControllerLayer::HandheldLeftLines, a, b, with_alpha(lc.outline, 0.42f));
+      }
+      if (ind.halves_mask & 0x2)
+      {
+        draw_layer(ControllerLayer::HandheldRightBody, a, b, rc.body);
+        draw_layer(ControllerLayer::HandheldRightLines, a, b, rc.detail);
+      }
+      else
+      {
+        draw_layer(ControllerLayer::HandheldRightLines, a, b, with_alpha(rc.outline, 0.42f));
+      }
     }
     else if (kind == ControllerKind::JoyConPair)
     {
-      const float jc_w = S(12.2f);
+      const ImVec2 a(icon_x, icon_y);
+      const ImVec2 b(icon_x + icon_w, icon_y + icon_h);
       const auto lc = ResolvePartColors(ind.left_body_rgba, ind.left_btn_rgba, dark_theme, alpha);
       const auto rc = ResolvePartColors(ind.right_body_rgba, ind.right_btn_rgba, dark_theme, alpha);
-      draw_joy_half(ImVec2(icon_x, icon_y), ImVec2(snap(icon_x + jc_w), icon_y + icon_h),
-                    ImDrawFlags_RoundCornersLeft, lc, true, (ind.halves_mask & 0x1) != 0);
-      draw_joy_half(ImVec2(snap(icon_x + icon_w - jc_w), icon_y), ImVec2(snap(icon_x + icon_w), icon_y + icon_h),
-                    ImDrawFlags_RoundCornersRight, rc, false, (ind.halves_mask & 0x2) != 0);
+      if (ind.halves_mask & 0x1)
+      {
+        draw_layer(ControllerLayer::PairLeftBody, a, b, lc.body);
+        draw_layer(ControllerLayer::PairLeftLines, a, b, lc.detail);
+      }
+      else
+      {
+        draw_layer(ControllerLayer::PairLeftLines, a, b, with_alpha(lc.outline, 0.42f));
+      }
+      if (ind.halves_mask & 0x2)
+      {
+        draw_layer(ControllerLayer::PairRightBody, a, b, rc.body);
+        draw_layer(ControllerLayer::PairRightLines, a, b, rc.detail);
+      }
+      else
+      {
+        draw_layer(ControllerLayer::PairRightLines, a, b, with_alpha(rc.outline, 0.42f));
+      }
     }
     else if (kind == ControllerKind::JoyConLeftHorizontal || kind == ControllerKind::JoyConRightHorizontal)
     {
@@ -459,28 +366,18 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
       const auto jc = ResolvePartColors(body_raw, btn_raw, dark_theme, alpha);
       const float h_jc = S(16.5f);
       const float hy0 = snap(icon_y + (icon_h - h_jc) * 0.5f);
-      const ImVec2 ja(icon_x, hy0);
-      const ImVec2 jb(snap(icon_x + icon_w), hy0 + h_jc);
-      // Tiny SL / SR rail bumps along top edge
-      dl->AddRectFilled(ImVec2(ja.x + S(6.5f), ja.y - S(1.6f)), ImVec2(ja.x + S(13.5f), ja.y + S(0.4f)), jc.outline, S(0.6f));
-      dl->AddRectFilled(ImVec2(jb.x - S(13.5f), ja.y - S(1.6f)), ImVec2(jb.x - S(6.5f), ja.y + S(0.4f)), jc.outline, S(0.6f));
-      dl->AddRectFilled(ja, jb, jc.body, S(7.8f));
-      dl->AddRect(ja, jb, jc.outline, S(7.8f), 0, line_w);
-      // Horizontal stick on left, 4-button diamond on right
-      const float mid_y = (ja.y + jb.y) * 0.5f;
-      dl->AddCircleFilled(ImVec2(ja.x + S(10.5f), mid_y), S(3.0f), jc.detail, 14);
-      const float bx = jb.x - S(10.5f);
-      const float bd = S(2.9f);
-      const float br = S(1.15f);
-      dl->AddCircleFilled(ImVec2(bx, mid_y - bd), br, jc.detail, 8);
-      dl->AddCircleFilled(ImVec2(bx, mid_y + bd), br, jc.detail, 8);
-      dl->AddCircleFilled(ImVec2(bx - bd, mid_y), br, jc.detail, 8);
-      dl->AddCircleFilled(ImVec2(bx + bd, mid_y), br, jc.detail, 8);
+      const ImVec2 a(icon_x, hy0);
+      const ImVec2 b(icon_x + icon_w, hy0 + h_jc);
+      draw_layer(is_left ? ControllerLayer::HorizLeftBody : ControllerLayer::HorizRightBody, a, b, jc.body);
+      draw_layer(is_left ? ControllerLayer::HorizLeftLines : ControllerLayer::HorizRightLines, a, b, jc.detail);
     }
     else
     {
       const auto pc = ResolvePartColors(ind.single_body_rgba, ind.single_btn_rgba, dark_theme, alpha);
-      draw_pro_icon(ImVec2(icon_x, icon_y), icon_w, icon_h, pc, false);
+      const ImVec2 a(icon_x, icon_y);
+      const ImVec2 b(icon_x + icon_w, icon_y + icon_h);
+      draw_layer(ControllerLayer::ProBody, a, b, pc.body);
+      draw_layer(ControllerLayer::ProLines, a, b, pc.detail);
     }
 
     const float nx = snap(icon_x + icon_w + icon_to_num);
@@ -501,8 +398,9 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     const float icon_x = snap(left_x);
     const float icon_y = snap(inner_top + S(kLedStripHeight + kLedToIconGap));
     draw_leds(icon_x + icon_w * 0.5f, inner_top, 0, false, true);
-    const auto mc = ResolvePartColors(0, 0, dark_theme, 0.58f);
-    draw_pro_icon(ImVec2(icon_x, icon_y), icon_w, icon_h, mc, true);
+    const auto mc = ResolvePartColors(0, 0, dark_theme, 0.52f);
+    draw_layer(ControllerLayer::ProLines, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_w, icon_y + icon_h),
+               mc.outline);
     dl->AddText(f, lpx, ImVec2(snap(icon_x + icon_w + icon_to_num), snap(icon_y + (icon_h - lsz.y) * 0.50f)),
                 muted_col, label);
   }

@@ -1,0 +1,13 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 352 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M56 40 C68 12 108 10 134 24 M296 40 C284 12 244 10 218 24" stroke-width="13"/>
+  <path d="M96 26 C148 22 204 22 256 26 C286 29 298 52 307 90 C322 134 336 184 330 214 C325 240 292 244 274 224 C260 206 250 186 240 174 C210 170 142 170 112 174 C102 186 92 206 78 224 C60 244 27 240 22 214 C16 184 30 134 45 90 C54 52 66 29 96 26 Z" stroke-width="13"/>
+  <line x1="46" y1="86" x2="112" y2="174" stroke-width="10.5"/>
+  <line x1="306" y1="86" x2="240" y2="174" stroke-width="10.5"/>
+  <circle cx="95" cy="86" r="24" stroke-width="10.5"/><circle cx="95" cy="86" r="14.5" stroke-width="8.5"/>
+  <polygon points="118.2,123 133.8,123 133.8,136.2 147,136.2 147,151.8 133.8,151.8 133.8,165 118.2,165 118.2,151.8 105,151.8 105,136.2 118.2,136.2" stroke-width="10.5"/>
+  <circle cx="136" cy="58" r="6" stroke-width="8.5"/><rect x="146" y="78" width="11" height="11" stroke-width="8.5"/>
+  <circle cx="194" cy="82" r="6" stroke-width="8.5"/><circle cx="212" cy="58" r="6" stroke-width="8.5"/>
+  <circle cx="214" cy="144" r="24" stroke-width="10.5"/><circle cx="214" cy="144" r="14.5" stroke-width="8.5"/>
+  <circle cx="260" cy="64" r="10" stroke-width="10.5"/><circle cx="260" cy="108" r="10" stroke-width="10.5"/>
+  <circle cx="238" cy="86" r="10" stroke-width="10.5"/><circle cx="282" cy="86" r="10" stroke-width="10.5"/>
+</svg>

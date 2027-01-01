@@ -1,11 +1,11 @@
 # DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `62e97f9eec4f8b060a962bea7d7e8dfb66751dd194962fd26c19da8e289488d8`
-  - **Build Size:** `27,093,993` bytes
+  - **Build SHA-256:** `e7f1cc2e304adbd3c36ec92c841bbcadd4d7fc643e2cd0f80a4fdc76556f88c7`
+  - **Build Size:** `27,078,545` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
 
 ## Root Causes & Fixes (from `71460ae`)
@@ -72,6 +72,24 @@
     - **Standalone Controller Icons (`src/core/nx_controller_indicators.h`, `src/core/nx_ui_assets.cpp`, `src/util/switch_input_source.cpp`):** Removed all surrounding rectangular chip containers so indicators sit directly on the footer bar like native Switch HOME icons. Enlarged/sharpened 4-LED player strips (`4.2x4.2px`, brighter Nintendo green + OLED glow), upgraded all 4 vector silhouettes (smooth 24-point Pro Controller contour with L/R shoulders and concave arch, flush Handheld OLED tablet + Joy-Cons, twin Joy-Con pair, sleek horizontal single Joy-Con with SL/SR nubs), raised charcoal `#313131`/`#3C3C3C` dark-OLED lift (`L < 0.25f`) with crisp rim while leaving vibrant/light Joy-Con hues intact, and added `sub` color logging in `SwitchStartup::Detail`.
 
 ## Verification Results
+- **Host Test Suites (PASS on `e7f1cc2e...`):**
+  - `scripts/test-nx-dashboard.sh`: **PASS 222 checks** (adds light-theme dark Pro Controller slate lift + dark-slate line contrast check and 4-player standalone width budget `< 360px`)
+  - `scripts/test-nx-artwork.sh`: **PASS**
+  - `scripts/test-nx-audio.sh`: **PASS**
+- **Sketch-Based Vector Controller Assets (`e7f1cc2e...`):**
+  - Replaced legacy AI-generated PNGs (`ctrl_*.png`) with 16 tintable straight-RGBA layered PNGs generated via `scripts/generate-nx-controller-icons.ps1` (4× supersample -> `HighQualityBicubic` downsample) + 5 reference SVGs under `extras/controller-vectors/` (outside RomFS):
+    - Pro Controller (`pro_{body,lines}.png`, `352×256`, diagonal grip seams, double-circle sticks, `+` D-pad, micro buttons, ABXY diamond)
+    - Paired vertical Joy-Con (`pair_{left,right}_{body,lines}.png`, `296×256`)
+    - Individual horizontal Joy-Con L & R variants (`horiz_{left,right}_{body,lines}.png`, `384×144`)
+    - Handheld mode (`handheld_{tablet,left,right}_{body,lines}.png`, `576×256`)
+  - `nx_controller_indicators.h`: Light/30th Anniversary blends dark shells (`L < 0.30f`) `42%` toward `#929BAA` with crisp `#182234` lines (no white sticker border); Dark OLED lifts dark shells (`L < 0.25f`) `34%` toward `#566173` with `#E0EAF8` lines; bright/vibrant Joy-Cons preserve live HID hues with `#161B24` lines.
+  - `nx_ui_assets.{h,cpp}`: Replaced `ControllerIcon` (4 PNGs) with `ControllerLayer` (16 layers) and composited body + line layers standalone (no container box) with 4-LED player strip, player number, missing-half outlines, and disconnected `"No Controller"` fallback.
+- **Live Switch OLED Verification (`sys-autopilot`, 39-bit HOME forwarder -> `e7f1cc2e...`):**
+  - RomFS verified: 16 new layered PNGs, 0 legacy `ctrl_*.png`.
+  - Visually verified Pro Controller icon, 4-LED green player strip, `1`, and unchanged Kenney bottom-right prompts across **DuckStation Dark** (Home, `steps/5149`), **DuckStation Light** (Settings, `steps/5164` — lifted slate body, dark-slate lines, no white border), and **PlayStation 30th Anniversary** (Settings, `steps/5186` — heritage grey integration).
+  - Restored **DuckStation Dark** (`Theme: DuckStation Dark`, `Internal Resolution Scale: 5x (1080p)`) on Home (`steps/5195`) and cleared virtual input.
+  - Production `/switch/duckstation/duckstation.nro` SHA-256 unchanged (`d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55`, `26,217,289` bytes).
+  - **Physical check note:** Virtual `sys-autopilot` controller reports as `FullKey` Pro Controller; paired Joy-Con, individual horizontal L/R Joy-Con, handheld mode, and live Joy-Con shell colors are ready for quick physical spot-check.
 - **Host Test Suites (PASS on `62e97f9e...`):**
   - `scripts/test-nx-dashboard.sh`: **PASS 221 checks** (adds charcoal `#313131` dark-OLED lift check + standalone width budget)
   - `scripts/test-nx-artwork.sh`: **PASS**

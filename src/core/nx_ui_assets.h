@@ -29,12 +29,24 @@ enum class PromptIcon : u8
   Count
 };
 
-enum class ControllerIcon : u8
+enum class ControllerLayer : u8
 {
-  Pro,
-  JoyConPair,
-  JoyConSingle,
-  Handheld,
+  ProBody,
+  ProLines,
+  PairLeftBody,
+  PairLeftLines,
+  PairRightBody,
+  PairRightLines,
+  HorizLeftBody,
+  HorizLeftLines,
+  HorizRightBody,
+  HorizRightLines,
+  HandheldTabletBody,
+  HandheldTabletLines,
+  HandheldLeftBody,
+  HandheldLeftLines,
+  HandheldRightBody,
+  HandheldRightLines,
   Count
 };
 
@@ -60,7 +72,7 @@ void Initialize();
 void Shutdown();
 
 GPUTexture* GetPromptTexture(PromptIcon icon, bool outline = false);
-GPUTexture* GetControllerTexture(ControllerIcon icon);
+GPUTexture* GetControllerLayerTexture(ControllerLayer layer);
 GPUTexture* GetTrophyTexture(TrophyIcon icon);
 
 float MeasurePromptItem(PromptIcon icon, const char* label, float font_size, float icon_size);

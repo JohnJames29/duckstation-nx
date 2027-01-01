@@ -266,6 +266,13 @@ static int TestControllerIndicators()
   if (char_body_l <= Luminance({0x31, 0x31, 0x31, 255})) return -19;
   c += 1;
 
+  // Verify light-theme dark Pro Controller lifts cleanly and uses dark slate lines (not white sticker edge)
+  const auto pro_light = ResolvePartColors(0xFF3C3C3Cu, 0xFF141414u, false);
+  const float pl_body_l = Luminance({static_cast<uint8_t>(pro_light.body & 0xFF), static_cast<uint8_t>((pro_light.body >> 8) & 0xFF), static_cast<uint8_t>((pro_light.body >> 16) & 0xFF), 255});
+  const float pl_det_l = Luminance({static_cast<uint8_t>(pro_light.detail & 0xFF), static_cast<uint8_t>((pro_light.detail >> 8) & 0xFF), static_cast<uint8_t>((pro_light.detail >> 16) & 0xFF), 255});
+  if (pl_body_l <= Luminance({0x3C, 0x3C, 0x3C, 255}) || pl_det_l >= 0.25f) return -20;
+  c += 1;
+
   // Compact width budget: 4 standalone icons fit cleanly inside left ~360px
   const float four_w = 4.0f * (IconLogicalWidth(ControllerKind::ProController) + 6.5f + 9.0f) + 3.0f * kUnitSpacing;
   if (four_w >= 360.0f) return -18;
