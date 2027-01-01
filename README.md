@@ -1,4 +1,4 @@
-# DuckStation-NX (`v0.71.0`)
+# DuckStation-NX
 
 A modern, PlayStation-inspired **PS1 emulator designed specifically for Nintendo Switch**, built on [DuckStation](https://github.com/stenzek/duckstation) and the [`duckstation-switch`](https://github.com/SumavisionQ5/duckstation-switch) port.
 
