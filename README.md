@@ -86,9 +86,9 @@ DuckStation-NX installs to `sdmc:/switch/duckstation-nx/` so it does **not** ove
 
 ---
 
-## Recommended Stock-Clock Settings
+## Recommended Settings
 
-- **Internal Resolution:** `1x (Native)` through `5x (1080p)` run smoothly across most games at stock Switch clocks; lower it per-game via **Quick Menu → Quick Settings** if a particularly demanding title slows down.
+- **Internal Resolution:** Choose `1x (Native)` for classic sharpness or `3x (720p)`–`5x (1080p)` for crisp HD visuals; tweak per-game anytime via **Quick Menu → Quick Settings**.
 - **Aspect Ratio:** `Auto` / `4:3` for original proportions, or `16:9` paired with **Widescreen Enhancement** for compatible 3D games.
 - **Texture Filtering:** `Nearest-Neighbor` (crisp retro pixels) or `Bilinear` (softer textures).
 - **PGXP Geometry Correction:** Try `On` for 3D games to reduce polygon wobble; turn `Off` per-game if minor visual glitches occur.
@@ -101,7 +101,6 @@ DuckStation-NX installs to `sdmc:/switch/duckstation-nx/` so it does **not** ove
 
 - **Crashes or black screen on launch:** Ensure you launched in **full-RAM mode** (title takeover), not Album/applet mode.
 - **Game will not boot:** Confirm a valid BIOS image is selected under **Settings → System → BIOS**, and check that `.cue`/`.m3u` playlists match exact filenames (case-sensitive on some setups).
-- **Slowdown in 3D games:** Lower **Internal Resolution** to `1x`–`2x` per-game in **Quick Menu → Quick Settings**, or disable **PGXP** / heavy shaders.
 - **Single Joy-Con not splitting:** Open **Connect Controllers** (Quick Settings or Quick Menu) to pair the Left or Right Joy-Con horizontally.
 - **SteamGridDB search unavailable:** Enter your own API key under **Manage Artwork → API Key** (stored locally on your SD card).
 
