@@ -3,6 +3,7 @@
 #include "core/nx_dashboard_navigation.h"
 #include "core/nx_lava_background.h"
 #include "core/nx_startup_screen.h"
+#include "util/nx_slider.h"
 #include "util/switch_touch_gesture.h"
 #include "util/switch_input_policy.h"
 #include <array>
@@ -399,6 +400,70 @@ static int TestStickNav()
   return c;
 }
 
+static int TestModernSliderAndTouchCapture()
+{
+  using namespace NXSlider;
+  int c = 0;
+
+  // Math & snapping
+  if (std::abs(ValueToNorm(50, 0, 100) - 0.5f) > 1e-4f) return -1;
+  if (ValueToNorm(-10, 0, 100) != 0.0f || ValueToNorm(200, 0, 100) != 1.0f) return -2;
+  if (ValueToNorm(5, 5, 5) != 0.0f) return -3;
+  if (std::abs(PosToNorm(150.0f, 100.0f, 300.0f) - 0.25f) > 1e-4f) return -4;
+  if (PosToNorm(50.0f, 100.0f, 300.0f) != 0.0f || PosToNorm(400.0f, 100.0f, 300.0f) != 1.0f) return -5;
+  if (NormToInt(0.47f, 0, 100, 5) != 45 || NormToInt(0.48f, 0, 100, 5) != 50) return -6;
+  if (std::abs(NormToFloat(0.51f, -1.0f, 1.0f, 0.05f) - 0.0f) > 1e-4f) return -7;
+  if (ComputeStep(0, 10, 0, true) != 1.0 || ComputeStep(0, 100, 0, true) != 5.0 || ComputeStep(0, 1000, 0, true) != 10.0)
+    return -8;
+  c += 8;
+
+  // Repeat controller: tap, initial delay, slow repeat, fast acceleration, direction flip
+  RepeatController rc;
+  if (rc.Step(42, 1, true, 0.016f, 20.0) != 1) return -9;
+  if (rc.Step(42, 1, false, 0.05f, 20.0) != 0) return -10; // still in initial delay
+  if (rc.Step(42, 1, false, 0.05f, 20.0) != 0) return -11;
+  int slow_ticks = 0;
+  for (int i = 0; i < 12; ++i)
+    slow_ticks += rc.Step(42, 1, false, 0.04f, 20.0);
+  if (slow_ticks < 2) return -12;
+  // Flip direction resets immediately and returns -1
+  if (rc.Step(42, -1, false, 0.016f, 20.0) != -1) return -13;
+  // Wide range accelerates after 1.8s
+  rc.Reset();
+  rc.Step(99, 1, true, 0.016f, 500.0);
+  int max_step = 0;
+  for (int i = 0; i < 55; ++i)
+    max_step = std::max(max_step, rc.Step(99, 1, false, 0.04f, 500.0));
+  if (max_step < 5) return -14;
+  c += 6;
+
+  // TouchCaptureRegistry double-buffer swap & topmost priority
+  TouchCaptureRegistry reg;
+  reg.RegisterRect(10, 0, 0, 100, 50);
+  reg.RegisterRect(20, 50, 0, 100, 50);
+  if (reg.HitTest(75, 25) != 0) return -15; // not visible until BeginFrame()
+  reg.BeginFrame();
+  if (reg.HitTest(25, 25) != 10) return -16;
+  if (reg.HitTest(75, 25) != 20) return -17; // topmost wins
+  if (reg.HitTest(120, 25) != 0) return -18;
+  reg.BeginFrame();
+  if (reg.HitTest(25, 25) != 0) return -19; // cleared after next swap
+  c += 5;
+
+  // SwitchTouchGesture::State::Captured: zero scroll during X/Y drag, zero tap click on lift
+  SwitchTouchGesture g;
+  auto s0 = g.Update(true, 7, 200.0f, 300.0f, 1.0f, 1.0f, 1.00, 1.0f / 60.0f, true, true);
+  if (!s0.is_captured || !s0.capture_just_started || s0.emit_mouse_down || s0.wheel_y != 0.0f) return -20;
+  auto s1 = g.Update(true, 7, 360.0f, 450.0f, 1.0f, 1.0f, 1.20, 1.0f / 60.0f, true, false);
+  if (!s1.is_captured || s1.is_dragging || s1.wheel_x != 0.0f || s1.wheel_y != 0.0f || s1.emit_mouse_down) return -21;
+  auto s2 = g.Update(false, 7, 360.0f, 450.0f, 1.0f, 1.0f, 1.25, 1.0f / 60.0f, true, false);
+  if (!s2.capture_just_ended || s2.is_captured || s2.emit_mouse_down || s2.emit_mouse_up || s2.tap_just_completed)
+    return -22;
+  c += 3;
+
+  return c;
+}
+
 int main()
 {
   ImGui::CreateContext();
@@ -722,6 +787,14 @@ int main()
     return 25;
   }
   checks += showcase_checks;
+
+  const int slider_checks = TestModernSliderAndTouchCapture();
+  if (slider_checks < 0)
+  {
+    std::fprintf(stderr, "FAIL: TestModernSliderAndTouchCapture error %d\n", slider_checks);
+    return 26;
+  }
+  checks += slider_checks;
 
   const int startup_checks = TestStartupScreen();
   if (startup_checks < 0)

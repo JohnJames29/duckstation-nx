@@ -220,12 +220,31 @@ bool ToggleButton(const char* title, const char* summary, bool* v, bool enabled 
 bool ThreeWayToggleButton(const char* title, const char* summary, std::optional<bool>* v, bool enabled = true,
                           float height = LAYOUT_MENU_BUTTON_HEIGHT, ImFont* font = g_large_font,
                           ImFont* summary_font = g_medium_font);
+enum class SliderVisualStyle
+{
+  SettingsRow,
+  CompactPanel,
+};
+
+bool IsSliderFocused();
+bool IsSliderTouchCaptured();
+bool IsSliderAdjusting();
+bool DrawModernSliderInt(ImGuiID id, const ImRect& track_rect, const ImRect& hit_rect, s32* value, s32 min_val,
+                         s32 max_val, s32 step, bool focused, bool enabled, bool muted_visual,
+                         bool allow_controller_lr, bool play_sfx,
+                         SliderVisualStyle style = SliderVisualStyle::CompactPanel);
+bool DrawModernSliderFloat(ImGuiID id, const ImRect& track_rect, const ImRect& hit_rect, float* value, float min_val,
+                           float max_val, float step, bool focused, bool enabled, bool muted_visual,
+                           bool allow_controller_lr, bool play_sfx,
+                           SliderVisualStyle style = SliderVisualStyle::CompactPanel);
 bool RangeButton(const char* title, const char* summary, s32* value, s32 min, s32 max, s32 increment,
                  const char* format = "%d", bool enabled = true, float height = LAYOUT_MENU_BUTTON_HEIGHT,
-                 ImFont* font = g_large_font, ImFont* summary_font = g_medium_font);
+                 ImFont* font = g_large_font, ImFont* summary_font = g_medium_font,
+                 const char* unset_label = nullptr, bool is_unset = false);
 bool RangeButton(const char* title, const char* summary, float* value, float min, float max, float increment,
                  const char* format = "%f", bool enabled = true, float height = LAYOUT_MENU_BUTTON_HEIGHT,
-                 ImFont* font = g_large_font, ImFont* summary_font = g_medium_font);
+                 ImFont* font = g_large_font, ImFont* summary_font = g_medium_font,
+                 const char* unset_label = nullptr, bool is_unset = false);
 bool EnumChoiceButtonImpl(const char* title, const char* summary, s32* value_pointer,
                           const char* (*to_display_name_function)(s32 value, void* opaque), void* opaque, u32 count,
                           bool enabled, float height, ImFont* font, ImFont* summary_font);

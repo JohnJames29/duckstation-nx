@@ -1,12 +1,39 @@
-# DuckStation-NX Handover — Settings Accessibility, Audio Controls & Dynamic Home Showcase
+# DuckStation-NX Handover — Shared Modern Slider & Touch-Capture Overhaul
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons), `62e42a4` (beginner-friendly Settings, UI audio controls, dynamic Home showcase & per-game leak fix)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `93ae31766ced1e3c23f0b9c59462ceb1b4bd06644bc8aba4473f899f8389479a`
-  - **Build Size:** `27,029,525` bytes
+  - **Build SHA-256:** `39c6fc87b2968fc93bdcb96bdb7db61fff7fe36b513388b8072f9fe52520ffdf`
+  - **Build Size:** `26,996,757` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
+
+## Shared Modern Slider Component & Touch-Capture Overhaul (from `62e42a4`)
+1. **Pure Slider Core & Touch Capture (`src/util/nx_slider.h`, `src/util/switch_touch_gesture.h`, `src/util/switch_input_source.{h,cpp}`):**
+   - Added pure host-testable `NXSlider` (`ValueToNorm`, `PosToNorm`, `ComputeStep`, `NormToInt`, `NormToFloat`, accelerated `RepeatController`, mutex-guarded double-buffered `TouchCaptureRegistry`).
+   - Added `SwitchTouchGesture::State::Captured`: touching any registered slider rect immediately claims the finger until lift with zero scrolling, zero synthetic tap clicks, and zero long-press events.
+
+2. **Shared Modern Slider Component (`src/util/imgui_fullscreen.{h,cpp}`):**
+   - Added `DrawModernSliderInt`/`Float`, `IsSliderFocused()`, `IsSliderTouchCaptured()`, and `IsSliderAdjusting()`.
+   - Modern rounded capsule track, filled progress bar, crisp circular handle with focus/drag halo and soft shadow, smooth per-ID glide animations (respecting `Reduce Interface Animations`), and rounded value pills tuned across all 3 themes (high-contrast white-on-blue on focused Dark rows, royal blue/outlined handles on Light and 30th Anniversary).
+   - Replaced legacy `BeginPopupModal` inside `ImGuiFullscreen::RangeButton` (int & float) with inline sliders on `#ifdef __SWITCH__`, supporting `Use Global Setting` / `Muted` pills with muted track styling.
+   - **Hold-repeat root-cause fix (`IsSliderAdjusting`):** Deferred `CommitBaseSettingChanges()`, `System::ApplySettings(false)`, and `s_game_settings_interface->Save()` inside `FullscreenUI::Render()` until active slider hold/drag ends, preventing `SwitchInputSource::ReloadDevices()` -> `ResetAll()` from arming `data.barrier` mid-hold and eliminating 60Hz SD writes.
+   - **Custom-nav modal fix:** Changed `win_interactive` check from `(win->Flags & ImGuiWindowFlags_NoInputs) == 0` to `(win->Flags & ImGuiWindowFlags_NoMouseInputs) == 0` so `ImGuiWindowFlags_NoNav` modals like `Adjust Image` receive slider controller & touch input while blocked background windows stay locked.
+
+3. **Full App Adoption (`src/core/fullscreen_ui.cpp`, `src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui_artwork.inl`):**
+   - Routed `DrawIntRangeSetting`, `DrawFloatRangeSetting`, `DrawIntSpinBoxSetting`, `DrawFloatSpinBoxSetting`, controller macro frequency, and Post-Processing shader options (fixing upstream `SliderInt2` typo on `case 3`) to the shared inline slider.
+   - Upgraded Quick Menu `PauseSubMenu::Audio` (`qslider`) to `DrawModernSliderInt(..., SliderVisualStyle::CompactPanel)`.
+   - Added 3 shared `DrawModernSliderFloat` rows (`Zoom`, `Pan X`, `Pan Y`) with Up/Down focus navigation (`0..6`) to Artwork `Adjust Image`, preserving `L`/`R` zoom, `X` Fit/Fill, `Y` reset, `B` cancel, and touch-drag panning.
+   - Added `NoScrollWithMouse` lock during `IsSliderTouchCaptured()` and guarded `NavLeft()` sidebar return in `DrawDashboardSettings()`.
+
+4. **Verification (Host & Switch OLED):**
+   - **Host tests (`C:\devkitPro\msys2\usr\bin\bash.exe`):** `test-nx-dashboard.sh` **PASS 264 checks** (+22 `TestModernSliderAndTouchCapture`), `test-nx-artwork.sh` **PASS**, `test-nx-audio.sh` **PASS**.
+   - **Hardware verified on Switch OLED (`39c6fc87...`):**
+     - `Settings -> Audio`: persistence across full restart (`55%`), single D-pad step (`50% -> 55%`), continuous D-pad hold (`55% -> 80%` in 650ms), continuous Left Analog Stick hold (`80% -> 55%` in 700ms with zero sidebar escape), `Game Output Volume`, `Fast Forward Volume`, and `OSD Scale` (`100%`).
+     - All 3 themes (`DuckStation Dark`, `DuckStation Light`, `PlayStation 30th Anniversary`) verified on `Settings -> Audio`; restored `DuckStation Dark` on Home.
+     - `Adjust Image`: held D-pad `RIGHT` on `Zoom (L/R)` (`1.00x -> 1.10x` with live 512x512 preview zoom), `DOWN` + `RIGHT` x2 on `Pan X` (`+0.00 -> +0.10`), clean cancel via `B` x2 without saving.
+     - In-game Quick Menu (`Donald Duck - Quack Attack`): `Audio & Volume` `CompactPanel` sliders (`50%`, `65%`, `100%`), held `RIGHT` (`50% -> 60%`, restored `50%`), `Full Audio Settings...` (`Per-Game` badge + `Use Global Setting` muted slider pill), clean exit without saving.
+     - **Manual touchscreen checks remaining:** Physical capacitive tap-anywhere jump along slider track, handle/track drag without scrolling `settings-content`, and vertical finger drift lock until release.
 
 ## Settings Accessibility, Independent Audio Controls & Dynamic Home Showcase (from `4ed838d`)
 1. **Beginner-Friendly Settings Organization (`src/core/fullscreen_ui_switch.inl`, `src/core/fullscreen_ui.cpp`):**

@@ -2,6 +2,7 @@
 #include "input_source.h"
 #include "switch_input_policy.h"
 #include "switch_touch_gesture.h"
+#include "nx_slider.h"
 #include <atomic>
 #include <array>
 #include <functional>
@@ -69,6 +70,11 @@ public:
   static bool ConsumeTouchLongPress(float* out_x, float* out_y);
   static bool ConsumeTouchDragDelta(float* out_dx, float* out_dy, float* out_start_x, float* out_start_y);
   static bool IsTouchDragging();
+  static void BeginSliderTouchFrame();
+  static void RegisterSliderTouchRect(u32 id, float x0, float y0, float x1, float y1);
+  static bool GetTouchCaptureState(bool* active, bool* just_started, float* cur_x, float* cur_y,
+                                   float* start_x, float* start_y, u32* hit_id);
+  static bool IsTouchCaptured();
 
   enum : u32
   {

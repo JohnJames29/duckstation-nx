@@ -336,6 +336,22 @@ std::atomic<float> s_touch_drag_dx{0.0f};
 std::atomic<float> s_touch_drag_dy{0.0f};
 std::atomic<float> s_touch_drag_sx{0.0f};
 std::atomic<float> s_touch_drag_sy{0.0f};
+NXSlider::TouchCaptureRegistry s_slider_capture_registry;
+std::atomic<bool> s_touch_cap_active{false};
+std::atomic<bool> s_touch_cap_started{false};
+std::atomic<u32> s_touch_cap_hit_id{0};
+std::atomic<float> s_touch_cap_x{0.0f};
+std::atomic<float> s_touch_cap_y{0.0f};
+std::atomic<float> s_touch_cap_sx{0.0f};
+std::atomic<float> s_touch_cap_sy{0.0f};
+
+void ClearTouchCaptureState()
+{
+  s_slider_capture_registry.Clear();
+  s_touch_cap_active.store(false, std::memory_order_relaxed);
+  s_touch_cap_started.store(false, std::memory_order_relaxed);
+  s_touch_cap_hit_id.store(0, std::memory_order_relaxed);
+}
 } // namespace
 
 void SwitchInputSource::PollEvents()
@@ -352,6 +368,7 @@ void SwitchInputSource::PollEvents()
     s_touch_tap_pending.store(false, std::memory_order_relaxed);
     s_touch_lp_pending.store(false, std::memory_order_relaxed);
     s_touch_drag_pending.store(false, std::memory_order_relaxed);
+    ClearTouchCaptureState();
     m_baseline_connections = true;
     return;
   }
@@ -394,6 +411,36 @@ bool SwitchInputSource::IsTouchDragging()
   return s_touch_dragging_flag.load(std::memory_order_relaxed);
 }
 
+void SwitchInputSource::BeginSliderTouchFrame()
+{
+  s_slider_capture_registry.BeginFrame();
+}
+
+void SwitchInputSource::RegisterSliderTouchRect(u32 id, float x0, float y0, float x1, float y1)
+{
+  s_slider_capture_registry.RegisterRect(id, x0, y0, x1, y1);
+}
+
+bool SwitchInputSource::GetTouchCaptureState(bool* active, bool* just_started, float* cur_x, float* cur_y,
+                                             float* start_x, float* start_y, u32* hit_id)
+{
+  const bool is_active = s_touch_cap_active.load(std::memory_order_acquire);
+  const bool started = s_touch_cap_started.exchange(false, std::memory_order_acq_rel);
+  if (active) *active = is_active;
+  if (just_started) *just_started = started;
+  if (cur_x) *cur_x = s_touch_cap_x.load(std::memory_order_relaxed);
+  if (cur_y) *cur_y = s_touch_cap_y.load(std::memory_order_relaxed);
+  if (start_x) *start_x = s_touch_cap_sx.load(std::memory_order_relaxed);
+  if (start_y) *start_y = s_touch_cap_sy.load(std::memory_order_relaxed);
+  if (hit_id) *hit_id = s_touch_cap_hit_id.load(std::memory_order_relaxed);
+  return is_active;
+}
+
+bool SwitchInputSource::IsTouchCaptured()
+{
+  return s_touch_cap_active.load(std::memory_order_acquire);
+}
+
 void SwitchInputSource::UpdateTouch()
 {
   if (!ImGui::GetCurrentContext())
@@ -413,6 +460,7 @@ void SwitchInputSource::UpdateTouch()
     s_touch_tap_pending.store(false, std::memory_order_relaxed);
     s_touch_lp_pending.store(false, std::memory_order_relaxed);
     s_touch_drag_pending.store(false, std::memory_order_relaxed);
+    ClearTouchCaptureState();
     ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
     return;
   }
@@ -451,12 +499,44 @@ void SwitchInputSource::UpdateTouch()
     tx = static_cast<float>(chosen->x) * sx;
     ty = static_cast<float>(chosen->y) * sy;
   }
+  const bool was_touch_active = m_touch_active;
   m_touch_active = finger_down;
+
+  u32 cap_hit = 0;
+  if (!was_touch_active && finger_down)
+    cap_hit = s_slider_capture_registry.HitTest(tx, ty);
 
   const int cur_frame = ImGui::GetFrameCount();
   const bool allow_tap_advance = (cur_frame != m_last_tap_imgui_frame);
-  const auto out = m_touch_gesture.Update(finger_down, finger_id, tx, ty, sx, sy, now, dt, allow_tap_advance);
+  const auto out = m_touch_gesture.Update(finger_down, finger_id, tx, ty, sx, sy, now, dt, allow_tap_advance,
+                                          cap_hit != 0);
   s_touch_dragging_flag.store(out.is_dragging, std::memory_order_relaxed);
+
+  if (out.is_captured)
+  {
+    s_touch_cap_x.store(out.capture_x, std::memory_order_relaxed);
+    s_touch_cap_y.store(out.capture_y, std::memory_order_relaxed);
+    s_touch_cap_sx.store(out.capture_start_x, std::memory_order_relaxed);
+    s_touch_cap_sy.store(out.capture_start_y, std::memory_order_relaxed);
+    if (out.capture_just_started)
+    {
+      s_touch_cap_hit_id.store(cap_hit, std::memory_order_relaxed);
+      s_touch_cap_started.store(true, std::memory_order_release);
+    }
+    s_touch_cap_active.store(true, std::memory_order_release);
+    if (out.park_mouse)
+      ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+    return;
+  }
+  if (out.capture_just_ended || s_touch_cap_active.load(std::memory_order_relaxed))
+  {
+    s_touch_cap_active.store(false, std::memory_order_release);
+    s_touch_cap_hit_id.store(0, std::memory_order_relaxed);
+    if (out.capture_just_ended && out.park_mouse)
+      ImGuiManager::UpdateMousePosition(-FLT_MAX, -FLT_MAX);
+    if (out.capture_just_ended)
+      return;
+  }
 
   if (out.tap_just_completed)
   {

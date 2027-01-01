@@ -159,6 +159,7 @@ struct AdjustImageState
 {
   bool open = false;
   int open_frame = 0;
+  int focus_idx = 1; // 0=Mode, 1=Zoom, 2=Pan X, 3=Pan Y, 4=Reset, 5=Save, 6=Cancel
   bool forwarder_icon = false;
   bool disc_art = false;
   std::string title;
@@ -706,15 +707,18 @@ void DrawNXArtworkModals()
     {
       const float dt = std::min(ImGui::GetIO().DeltaTime, 0.05f);
       bool changed = false;
-      const float pan_step = 1.15f * dt;
-      if (ImGui::IsKeyDown(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyDown(ImGuiKey_GamepadLStickLeft) || ImGui::IsKeyDown(ImGuiKey_LeftArrow))
-      { s_adjust_img.params.pan_x -= pan_step; changed = true; }
-      if (ImGui::IsKeyDown(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyDown(ImGuiKey_GamepadLStickRight) || ImGui::IsKeyDown(ImGuiKey_RightArrow))
-      { s_adjust_img.params.pan_x += pan_step; changed = true; }
-      if (ImGui::IsKeyDown(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyDown(ImGuiKey_GamepadLStickUp) || ImGui::IsKeyDown(ImGuiKey_UpArrow))
-      { s_adjust_img.params.pan_y -= pan_step; changed = true; }
-      if (ImGui::IsKeyDown(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyDown(ImGuiKey_GamepadLStickDown) || ImGui::IsKeyDown(ImGuiKey_DownArrow))
-      { s_adjust_img.params.pan_y += pan_step; changed = true; }
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp, false) ||
+          ImGui::IsKeyPressed(ImGuiKey_UpArrow, false))
+      {
+        s_adjust_img.focus_idx = (s_adjust_img.focus_idx + 6) % 7;
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown, false) ||
+          ImGui::IsKeyPressed(ImGuiKey_DownArrow, false))
+      {
+        s_adjust_img.focus_idx = (s_adjust_img.focus_idx + 1) % 7;
+        SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+      }
       if (ImGui::IsKeyDown(ImGuiKey_GamepadL1)) { s_adjust_img.params.zoom -= 1.25f * dt; changed = true; }
       if (ImGui::IsKeyDown(ImGuiKey_GamepadR1)) { s_adjust_img.params.zoom += 1.25f * dt; changed = true; }
       // On Switch Pro Controller / Joy-Con, physical X maps to GamepadFaceUp and physical Y to GamepadFaceLeft.
@@ -812,41 +816,74 @@ void DrawNXArtworkModals()
 
       ImGui::SetCursorScreenPos(ImVec2(p1.x + LayoutScale(28.0f), p0.y));
       ImGui::BeginGroup();
-      const ImVec2 bsz(LayoutScale(390.0f), LayoutScale(42.0f));
+      const ImVec2 bsz(LayoutScale(390.0f), LayoutScale(40.0f));
       if (DrawModalBtn(dl, s_adjust_img.params.fill_mode ? ICON_FA_CHECK "  Mode: Fill (X to toggle)"
                                                          : ICON_FA_IMAGE "  Mode: Fit (X to toggle)",
-                       bsz, false, false))
+                       bsz, false, pad_ok && s_adjust_img.focus_idx == 0, s_adjust_img.focus_idx == 0))
       {
+        s_adjust_img.focus_idx = 0;
         s_adjust_img.params.fill_mode = !s_adjust_img.params.fill_mode;
         s_adjust_img.preview_dirty = true;
         SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::ToggleOn);
       }
       ImGui::Spacing();
-      ImGui::TextColored(UIPrimaryTextColor, "Zoom: %.2fx   |   Pan: %.2f, %.2f",
-                         s_adjust_img.params.zoom, s_adjust_img.params.pan_x, s_adjust_img.params.pan_y);
-      const ImVec2 half_sz(LayoutScale(188.0f), LayoutScale(40.0f));
-      if (DrawModalBtn(dl, ICON_FA_SEARCH_PLUS "  Zoom In (R)", half_sz, false, false))
+      auto adj_slider = [&](int idx, const char* id_str, const char* label, const char* fmt_str,
+                            float* val, float min_v, float max_v, float step_v) {
+        const ImVec2 sp = ImGui::GetCursorScreenPos();
+        const float sw = LayoutScale(390.0f);
+        const float sh = LayoutScale(48.0f);
+        const bool is_foc = (s_adjust_img.focus_idx == idx);
+        const ImGuiID sid = ImGui::GetID(id_str);
+        ImGui::Dummy(ImVec2(sw, sh));
+        if (is_foc)
+        {
+          dl->AddRectFilled(sp, ImVec2(sp.x + sw, sp.y + sh), ImGui::GetColorU32(UIPrimaryLightColor), LayoutScale(8.0f));
+          dl->AddRect(sp, ImVec2(sp.x + sw, sp.y + sh), ImGui::GetColorU32(UITextHighlightColor), LayoutScale(8.0f), 0,
+                      LayoutScale(1.6f));
+        }
+        const TinyString vt = TinyString::from_sprintf(fmt_str, *val);
+        const ImVec2 vs = g_medium_font->CalcTextSizeA(LayoutScale(13.5f), FLT_MAX, 0.0f, vt.c_str());
+        dl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(sp.x + LayoutScale(12), sp.y + LayoutScale(6)),
+                    ImGui::GetColorU32(UIPrimaryTextColor), label);
+        const ImVec2 vp_max(sp.x + sw - LayoutScale(10), sp.y + LayoutScale(24));
+        const ImVec2 vp_min(vp_max.x - vs.x - LayoutScale(16), sp.y + LayoutScale(5));
+        dl->AddRectFilled(vp_min, vp_max, ImGui::GetColorU32(UIPrimaryDarkColor), (vp_max.y - vp_min.y) * 0.5f);
+        dl->AddText(g_medium_font, LayoutScale(13.0f),
+                    ImVec2(std::floor((vp_min.x + vp_max.x - vs.x) * 0.5f + 0.5f),
+                           std::floor((vp_min.y + vp_max.y - vs.y) * 0.5f + 0.5f)),
+                    ImGui::GetColorU32(UIPrimaryTextColor), vt.c_str());
+        const ImRect tr(ImVec2(sp.x + LayoutScale(12), sp.y + LayoutScale(32)),
+                        ImVec2(sp.x + sw - LayoutScale(12), sp.y + LayoutScale(38)));
+        const ImRect hr(ImVec2(sp.x, sp.y + LayoutScale(18)), ImVec2(sp.x + sw, sp.y + sh + LayoutScale(4)));
+        const bool ch = ImGuiFullscreen::DrawModernSliderFloat(
+          sid, tr, hr, val, min_v, max_v, step_v, is_foc && !child_open, !child_open, false, !child_open, true,
+          ImGuiFullscreen::SliderVisualStyle::CompactPanel);
+        if (ch)
+        {
+          s_adjust_img.focus_idx = idx;
+          s_adjust_img.params = NXArtwork::ClampCrop(s_adjust_img.params);
+          s_adjust_img.preview_dirty = true;
+        }
+      };
+      adj_slider(1, "##adj_zoom", ICON_FA_SEARCH_PLUS "  Zoom (L/R)", "%.2fx", &s_adjust_img.params.zoom, 1.0f, 3.0f, 0.05f);
+      ImGui::Dummy(ImVec2(0, LayoutScale(3.0f)));
+      adj_slider(2, "##adj_panx", ICON_FA_RULER_HORIZONTAL "  Pan X", "%+.2f", &s_adjust_img.params.pan_x, -1.0f, 1.0f, 0.05f);
+      ImGui::Dummy(ImVec2(0, LayoutScale(3.0f)));
+      adj_slider(3, "##adj_pany", ICON_FA_RULER_VERTICAL "  Pan Y", "%+.2f", &s_adjust_img.params.pan_y, -1.0f, 1.0f, 0.05f);
+      ImGui::Dummy(ImVec2(0, LayoutScale(6.0f)));
+      if (DrawModalBtn(dl, ICON_FA_UNDO "  Reset Crop (Y)", bsz, false,
+                       pad_ok && s_adjust_img.focus_idx == 4, s_adjust_img.focus_idx == 4))
       {
-        s_adjust_img.params.zoom = std::min(3.0f, s_adjust_img.params.zoom + 0.15f);
-        s_adjust_img.preview_dirty = true;
-      }
-      ImGui::SameLine(0, LayoutScale(14.0f));
-      if (DrawModalBtn(dl, "-  Zoom Out (L)", half_sz, false, false))
-      {
-        s_adjust_img.params.zoom = std::max(1.0f, s_adjust_img.params.zoom - 0.15f);
-        s_adjust_img.preview_dirty = true;
-      }
-      ImGui::Spacing();
-      if (DrawModalBtn(dl, ICON_FA_UNDO "  Reset Crop (Y)", bsz, false, false))
-      {
+        s_adjust_img.focus_idx = 4;
         s_adjust_img.params = {true, 1.0f, 0.0f, 0.0f, 0xFF101624u};
         s_adjust_img.preview_dirty = true;
       }
       ImGui::Spacing();
-      ImGui::Spacing();
       if (DrawModalBtn(dl, s_adjust_img.forwarder_icon ? ICON_FA_SAVE "  Save 256x256 HOME Icon (A)"
                                                        : ICON_FA_SAVE "  Save 512x512 Cover (A)",
-                       bsz, true, pad_ok, true))
+                       bsz, true, pad_ok && (s_adjust_img.focus_idx == 5 || s_adjust_img.focus_idx == 1 ||
+                                             s_adjust_img.focus_idx == 2 || s_adjust_img.focus_idx == 3),
+                       s_adjust_img.focus_idx == 5))
       {
         const bool ok = s_adjust_img.forwarder_icon
                           ? NXArtwork::SaveAdjustedForwarderIcon(s_adjust_img.src_img, s_adjust_img.params,
@@ -875,7 +912,8 @@ void DrawNXArtworkModals()
                                                fmt::format("Could not write image to:\n{}", s_adjust_img.dest_path));
       }
       ImGui::Spacing();
-      if (DrawModalBtn(dl, ICON_FA_TIMES "  Cancel (B)", bsz, false, false))
+      if (DrawModalBtn(dl, ICON_FA_TIMES "  Cancel (B)", bsz, false,
+                       pad_ok && s_adjust_img.focus_idx == 6, s_adjust_img.focus_idx == 6))
       {
         CloseNXAdjustImageModal();
         ImGui::EndGroup();
@@ -891,12 +929,12 @@ void DrawNXArtworkModals()
       const float fy = ImGui::GetCursorScreenPos().y + LayoutScale(19.0f);
       const ImU32 pfg = ImGui::GetColorU32(UIPrimaryTextColor);
       const std::array<NXUIAssets::PromptItem, 7> adj_prompts = {{
-        {NXUIAssets::PromptIcon::DPad, "Pan"},
+        {NXUIAssets::PromptIcon::DPad, "Adjust"},
         {NXUIAssets::PromptIcon::L, "Out"},
         {NXUIAssets::PromptIcon::R, "In"},
         {NXUIAssets::PromptIcon::X, "Fit/Fill"},
         {NXUIAssets::PromptIcon::Y, "Reset"},
-        {NXUIAssets::PromptIcon::A, "Save"},
+        {NXUIAssets::PromptIcon::A, "Select"},
         {NXUIAssets::PromptIcon::B, "Cancel"},
       }};
       NXUIAssets::DrawPromptBar(adj_prompts, pos.x + sz.x - LayoutScale(24.0f), fy, 14.5f, 22.0f, false, pfg, pfg);

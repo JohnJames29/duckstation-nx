@@ -7,7 +7,9 @@
 #include "gpu_device.h"
 #include "image.h"
 #include "imgui_animated.h"
+#include "nx_slider.h"
 #ifdef __SWITCH__
+#include "switch_input_source.h"
 #include "switch_ui_audio.h"
 #endif
 
@@ -36,6 +38,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 
@@ -512,8 +515,32 @@ ImRect ImGuiFullscreen::CenterImage(const ImRect& fit_rect, const ImVec2& image_
   return ret;
 }
 
+static bool s_slider_focused_curr = false;
+static bool s_slider_focused_prev = false;
+static ImGuiID s_touch_slider_id = 0;
+static ImGuiID s_mouse_slider_capture_id = 0;
+static NXSlider::RepeatController s_slider_repeat;
+
+struct SliderAnimState
+{
+  float visual_norm = 0.0f;
+  float focus_t = 0.0f;
+  float drag_t = 0.0f;
+  bool initialized = false;
+};
+static std::unordered_map<ImGuiID, SliderAnimState> s_slider_anims;
+
 void ImGuiFullscreen::BeginLayout()
 {
+  s_slider_focused_prev = s_slider_focused_curr;
+  s_slider_focused_curr = false;
+  if (!ImGui::IsMouseDown(0))
+    s_mouse_slider_capture_id = 0;
+  if (s_slider_repeat.active_id != 0 && !s_slider_focused_prev)
+    s_slider_repeat.Reset();
+#ifdef __SWITCH__
+  SwitchInputSource::BeginSliderTouchFrame();
+#endif
   // we evict from the texture cache at the start of the frame, in case we go over mid-frame,
   // we need to keep all those textures alive until the end of the frame
   s_texture_cache.ManualEvict();
@@ -1711,11 +1738,398 @@ bool ImGuiFullscreen::ThreeWayToggleButton(const char* title, const char* summar
   return pressed;
 }
 
+static bool DrawModernSliderVisualAndInput(ImGuiID id, const ImRect& track_rect, const ImRect& hit_rect,
+                                           double* io_value, double min_val, double max_val, double step_val,
+                                           bool is_int, bool focused, bool enabled, bool muted_visual,
+                                           bool allow_controller_lr, bool play_sfx,
+                                           ImGuiFullscreen::SliderVisualStyle style)
+{
+  using namespace ImGuiFullscreen;
+  ImGuiWindow* win = ImGui::GetCurrentWindow();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImGuiIO& io = ImGui::GetIO();
+  const float dt = std::clamp(io.DeltaTime, 0.001f, 0.05f);
+
+  const double eff_step = NXSlider::ComputeStep(min_val, max_val, step_val, is_int);
+  const double total_steps = (eff_step > 0.0) ? ((max_val - min_val) / eff_step) : 1.0;
+
+  if (focused && enabled)
+    s_slider_focused_curr = true;
+
+  // Clip hit_rect to current draw-list clip rect so off-screen scrolled rows never steal touches.
+  const ImVec2 clip_min = dl->GetClipRectMin();
+  const ImVec2 clip_max = dl->GetClipRectMax();
+  const ImRect clipped_hit(ImVec2(std::max(hit_rect.Min.x, clip_min.x), std::max(hit_rect.Min.y, clip_min.y)),
+                           ImVec2(std::min(hit_rect.Max.x, clip_max.x), std::min(hit_rect.Max.y, clip_max.y)));
+  const bool hit_visible = clipped_hit.Max.x > clipped_hit.Min.x && clipped_hit.Max.y > clipped_hit.Min.y;
+
+  const bool win_interactive = (win->Flags & ImGuiWindowFlags_NoMouseInputs) == 0;
+  const bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+  const bool is_popup_win = (win->RootWindow->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Modal)) != 0;
+  const bool input_allowed = enabled && win_interactive && (!any_popup || is_popup_win);
+
+  bool changed = false;
+  bool dragging = false;
+
+  auto apply_norm = [&](float u) {
+    if (is_int)
+    {
+      const int nv = NXSlider::NormToInt(u, static_cast<int>(std::lround(min_val)),
+                                         static_cast<int>(std::lround(max_val)),
+                                         std::max(1, static_cast<int>(std::lround(eff_step))));
+      if (static_cast<double>(nv) != *io_value)
+      {
+        *io_value = static_cast<double>(nv);
+        changed = true;
+      }
+    }
+    else
+    {
+      const float nv = NXSlider::NormToFloat(u, static_cast<float>(min_val), static_cast<float>(max_val),
+                                             static_cast<float>(eff_step));
+      if (std::abs(static_cast<double>(nv) - *io_value) > 1e-6)
+      {
+        *io_value = static_cast<double>(nv);
+        changed = true;
+      }
+    }
+  };
+
+#ifdef __SWITCH__
+  if (input_allowed && hit_visible)
+    SwitchInputSource::RegisterSliderTouchRect(id, clipped_hit.Min.x, clipped_hit.Min.y, clipped_hit.Max.x,
+                                               clipped_hit.Max.y);
+
+  bool cap_active = false;
+  bool cap_started = false;
+  float cap_x = 0.0f, cap_y = 0.0f, cap_sx = 0.0f, cap_sy = 0.0f;
+  u32 cap_hit_id = 0;
+  SwitchInputSource::GetTouchCaptureState(&cap_active, &cap_started, &cap_x, &cap_y, &cap_sx, &cap_sy, &cap_hit_id);
+
+  if (cap_active && input_allowed && (s_touch_slider_id == id || (s_touch_slider_id == 0 && cap_hit_id == id)))
+  {
+    s_touch_slider_id = id;
+    dragging = true;
+    ImGui::SetFocusID(id, win);
+    if (GImGui->NavWindow != win)
+      ImGui::FocusWindow(win);
+    apply_norm(NXSlider::PosToNorm(cap_x, track_rect.Min.x, track_rect.Max.x));
+  }
+  else if (!cap_active && s_touch_slider_id == id)
+  {
+    s_touch_slider_id = 0;
+  }
+#endif
+
+  // Mouse / desktop fallback (only when Switch touch capture isn't active)
+  if (!dragging && input_allowed
+#ifdef __SWITCH__
+      && !SwitchInputSource::IsTouchCaptured()
+#endif
+  )
+  {
+    if (s_mouse_slider_capture_id == id)
+    {
+      if (ImGui::IsMouseDown(0))
+      {
+        dragging = true;
+        apply_norm(NXSlider::PosToNorm(io.MousePos.x, track_rect.Min.x, track_rect.Max.x));
+      }
+      else
+      {
+        s_mouse_slider_capture_id = 0;
+      }
+    }
+    else if (s_mouse_slider_capture_id == 0 && hit_visible && ImGui::IsMouseClicked(0) &&
+             clipped_hit.Contains(io.MousePos) &&
+             ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+    {
+      s_mouse_slider_capture_id = id;
+      dragging = true;
+      ImGui::SetFocusID(id, win);
+      if (GImGui->NavWindow != win)
+        ImGui::FocusWindow(win);
+      apply_norm(NXSlider::PosToNorm(io.MousePos.x, track_rect.Min.x, track_rect.Max.x));
+    }
+  }
+
+  // Controller Left / Right (D-pad + left analog stick + keyboard arrows) with hold acceleration.
+  if (allow_controller_lr && focused && input_allowed)
+  {
+    const bool left_down = ImGui::IsKeyDown(ImGuiKey_GamepadDpadLeft) ||
+                           ImGui::IsKeyDown(ImGuiKey_GamepadLStickLeft) ||
+                           ImGui::IsKeyDown(ImGuiKey_LeftArrow);
+    const bool right_down = ImGui::IsKeyDown(ImGuiKey_GamepadDpadRight) ||
+                            ImGui::IsKeyDown(ImGuiKey_GamepadLStickRight) ||
+                            ImGui::IsKeyDown(ImGuiKey_RightArrow);
+    const bool just_pressed = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_RightArrow, false);
+    const int dir = (right_down ? 1 : 0) - (left_down ? 1 : 0);
+    if (dir != 0)
+    {
+      // Prevent horizontal ImGui focus escape while adjusting slider.
+      ImGui::NavMoveRequestCancel();
+    }
+    const int step_count = s_slider_repeat.Step(id, dir, just_pressed, dt, total_steps);
+    if (step_count != 0)
+    {
+      if (is_int)
+      {
+        const int nv = std::clamp(static_cast<int>(std::lround(*io_value + step_count * eff_step)),
+                                  static_cast<int>(std::lround(min_val)), static_cast<int>(std::lround(max_val)));
+        if (static_cast<double>(nv) != *io_value)
+        {
+          *io_value = static_cast<double>(nv);
+          changed = true;
+        }
+      }
+      else
+      {
+        const float nv = std::clamp(static_cast<float>(*io_value + step_count * eff_step),
+                                    static_cast<float>(min_val), static_cast<float>(max_val));
+        if (std::abs(static_cast<double>(nv) - *io_value) > 1e-6)
+        {
+          *io_value = static_cast<double>(nv);
+          changed = true;
+        }
+      }
+    }
+  }
+  else if (s_slider_repeat.active_id == id)
+  {
+    s_slider_repeat.Reset();
+  }
+
+#ifdef __SWITCH__
+  if (changed && play_sfx)
+    SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
+#else
+  (void)play_sfx;
+#endif
+
+  // Smooth animation state per slider ID
+  const float target_norm = (muted_visual || !enabled) ? 0.0f : NXSlider::ValueToNorm(*io_value, min_val, max_val);
+  const float target_focus = (focused || dragging) ? 1.0f : 0.0f;
+  const float target_drag = dragging ? 1.0f : 0.0f;
+  auto& anim = s_slider_anims[id];
+  if (!anim.initialized || s_reduce_animations)
+  {
+    anim.visual_norm = target_norm;
+    anim.focus_t = target_focus;
+    anim.drag_t = target_drag;
+    anim.initialized = true;
+  }
+  else
+  {
+    const float k_norm = dragging ? 1.0f : (1.0f - std::exp(-22.0f * dt));
+    const float k_ui = 1.0f - std::exp(-18.0f * dt);
+    anim.visual_norm += (target_norm - anim.visual_norm) * k_norm;
+    anim.focus_t += (target_focus - anim.focus_t) * k_ui;
+    anim.drag_t += (target_drag - anim.drag_t) * k_ui;
+  }
+
+  // Theme-aware modern rounded capsule track + crisp circular handle
+  const bool compact = (style == SliderVisualStyle::CompactPanel);
+  const bool dark_focused_row = (!compact && !s_light_theme && focused);
+  const float track_h = std::max(LayoutScale(compact ? 6.0f : 7.0f), track_rect.GetHeight());
+  const float track_cy = (track_rect.Min.y + track_rect.Max.y) * 0.5f;
+  const ImVec2 t_min(track_rect.Min.x, track_cy - track_h * 0.5f);
+  const ImVec2 t_max(track_rect.Max.x, track_cy + track_h * 0.5f);
+  const float tw = std::max(1.0f, t_max.x - t_min.x);
+  const float rounding = track_h * 0.5f;
+
+  ImVec4 track_col;
+  if (dark_focused_row)
+    track_col = ImVec4(0.05f, 0.11f, 0.25f, 0.52f);
+  else if (!s_light_theme)
+    track_col = ImVec4(0.19f, 0.24f, 0.34f, 1.0f);
+  else if (!s_anniversary_theme)
+    track_col = focused ? ImVec4(0.55f, 0.64f, 0.78f, 0.85f) : ImVec4(0.74f, 0.78f, 0.85f, 1.0f);
+  else
+    track_col = focused ? ImVec4(0.50f, 0.55f, 0.60f, 0.85f) : ImVec4(0.64f, 0.66f, 0.62f, 1.0f);
+
+  ImVec4 fill_col;
+  if (muted_visual || !enabled)
+    fill_col = s_light_theme ? ImVec4(0.52f, 0.57f, 0.65f, 0.75f) : ImVec4(0.36f, 0.42f, 0.54f, 0.85f);
+  else if (dark_focused_row)
+    fill_col = ImVec4(1.0f, 1.0f, 1.0f, 0.94f);
+  else
+    fill_col = UISecondaryStrongColor;
+
+  dl->AddRectFilled(t_min, t_max, ImGui::GetColorU32(track_col), rounding);
+  const float fill_w = tw * std::clamp(anim.visual_norm, 0.0f, 1.0f);
+  if (fill_w > 1.0f)
+    dl->AddRectFilled(t_min, ImVec2(t_min.x + std::max(fill_w, track_h), t_max.y), ImGui::GetColorU32(fill_col),
+                      rounding);
+
+  const float base_r = LayoutScale(compact ? 6.5f : 8.0f);
+  const float active_r = LayoutScale(compact ? 8.2f : 9.8f);
+  const float glow_t = std::max(anim.focus_t, anim.drag_t);
+  const float thumb_r = base_r + (active_r - base_r) * glow_t;
+  const ImVec2 thumb_c(t_min.x + tw * std::clamp(anim.visual_norm, 0.0f, 1.0f), track_cy);
+
+  // Subtle focus / drag halo ring
+  if (glow_t > 0.02f && enabled)
+  {
+    const float halo_r = thumb_r + LayoutScale(compact ? 3.5f : 4.5f) * glow_t;
+    const float halo_a = (0.26f + 0.14f * anim.drag_t) * glow_t;
+    const ImVec4 halo_col = dark_focused_row ? ImVec4(1.0f, 1.0f, 1.0f, halo_a * 1.15f)
+                                             : ModAlpha(UISecondaryStrongColor, halo_a);
+    dl->AddCircleFilled(thumb_c, halo_r, ImGui::GetColorU32(halo_col), 24);
+  }
+
+  // Soft drop shadow
+  dl->AddCircleFilled(ImVec2(thumb_c.x, thumb_c.y + LayoutScale(1.4f)), thumb_r,
+                      IM_COL32(0, 0, 0, s_light_theme ? 45 : 95), 24);
+
+  // Crisp handle body + theme border
+  const ImVec4 knob_fill = (muted_visual || !enabled)
+                             ? (s_light_theme ? ImVec4(0.84f, 0.86f, 0.90f, 1.0f) : ImVec4(0.62f, 0.67f, 0.76f, 1.0f))
+                             : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+  dl->AddCircleFilled(thumb_c, thumb_r, ImGui::GetColorU32(knob_fill), 24);
+  if (s_light_theme)
+  {
+    const ImVec4 bcol = (muted_visual || !enabled) ? ImVec4(0.50f, 0.55f, 0.62f, 0.85f) : UISecondaryStrongColor;
+    dl->AddCircle(thumb_c, thumb_r, ImGui::GetColorU32(bcol), 24, LayoutScale(1.6f));
+  }
+  else if (!dark_focused_row)
+  {
+    dl->AddCircle(thumb_c, thumb_r, ImGui::GetColorU32(ImVec4(0.08f, 0.12f, 0.20f, 0.45f)), 24, LayoutScale(1.0f));
+  }
+
+  return changed;
+}
+
+bool ImGuiFullscreen::IsSliderFocused()
+{
+  return s_slider_focused_curr || s_slider_focused_prev;
+}
+
+bool ImGuiFullscreen::IsSliderTouchCaptured()
+{
+  if (s_mouse_slider_capture_id != 0)
+    return true;
+#ifdef __SWITCH__
+  return SwitchInputSource::IsTouchCaptured();
+#else
+  return false;
+#endif
+}
+
+bool ImGuiFullscreen::IsSliderAdjusting()
+{
+  return IsSliderTouchCaptured() || (s_slider_repeat.dir != 0);
+}
+
+bool ImGuiFullscreen::DrawModernSliderInt(ImGuiID id, const ImRect& track_rect, const ImRect& hit_rect, s32* value,
+                                          s32 min_val, s32 max_val, s32 step, bool focused, bool enabled,
+                                          bool muted_visual, bool allow_controller_lr, bool play_sfx,
+                                          SliderVisualStyle style)
+{
+  double dv = static_cast<double>(*value);
+  const bool ch = DrawModernSliderVisualAndInput(id, track_rect, hit_rect, &dv, static_cast<double>(min_val),
+                                                 static_cast<double>(max_val), static_cast<double>(step), true,
+                                                 focused, enabled, muted_visual, allow_controller_lr, play_sfx, style);
+  if (ch)
+    *value = static_cast<s32>(std::lround(dv));
+  return ch;
+}
+
+bool ImGuiFullscreen::DrawModernSliderFloat(ImGuiID id, const ImRect& track_rect, const ImRect& hit_rect, float* value,
+                                            float min_val, float max_val, float step, bool focused, bool enabled,
+                                            bool muted_visual, bool allow_controller_lr, bool play_sfx,
+                                            SliderVisualStyle style)
+{
+  double dv = static_cast<double>(*value);
+  const bool ch = DrawModernSliderVisualAndInput(id, track_rect, hit_rect, &dv, static_cast<double>(min_val),
+                                                 static_cast<double>(max_val), static_cast<double>(step), false,
+                                                 focused, enabled, muted_visual, allow_controller_lr, play_sfx, style);
+  if (ch)
+    *value = static_cast<float>(dv);
+  return ch;
+}
+
 bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, s32* value, s32 min, s32 max, s32 increment,
                                   const char* format, bool enabled /*= true*/,
                                   float height /*= LAYOUT_MENU_BUTTON_HEIGHT*/, ImFont* font /*= g_large_font*/,
-                                  ImFont* summary_font /*= g_medium_font*/)
+                                  ImFont* summary_font /*= g_medium_font*/, const char* unset_label /*= nullptr*/,
+                                  bool is_unset /*= false*/)
 {
+#ifdef __SWITCH__
+  const float row_h = height + (summary ? 22.0f : 14.0f);
+  ImRect bb;
+  bool visible, hovered;
+  MenuButtonFrame(title, enabled, row_h, &visible, &hovered, &bb, 0, 0.0f, false);
+  if (!visible)
+    return false;
+
+  ImGuiWindow* cur_win = ImGui::GetCurrentWindow();
+  const ImGuiID item_id = cur_win->GetID(title);
+  const bool focused = enabled && (ImGui::IsItemFocused() || (GImGui->NavWindow == cur_win && GImGui->NavId == item_id));
+  const bool dark_focused_row = (!s_light_theme && focused);
+
+  const SmallString value_text =
+    (is_unset && unset_label) ? SmallString(unset_label) : SmallString::from_sprintf(format, *value);
+  const ImVec2 pill_pad = LayoutScale(12.0f, 3.0f);
+  const ImVec2 value_size = font->CalcTextSizeA(font->FontSize * 0.86f, FLT_MAX, 0.0f, value_text.c_str());
+  const ImVec2 pill_max(bb.Max.x, bb.Min.y + font->FontSize + pill_pad.y * 1.4f);
+  const ImVec2 pill_min(pill_max.x - value_size.x - pill_pad.x * 2.0f, bb.Min.y - pill_pad.y * 0.2f);
+  const float text_end = pill_min.x - LayoutScale(12.0f);
+  const float midpoint = bb.Min.y + font->FontSize + LayoutScale(3.0f);
+  const ImRect title_bb(bb.Min, ImVec2(text_end, midpoint));
+  const ImRect summary_bb(ImVec2(bb.Min.x, midpoint), ImVec2(text_end, bb.Max.y - LayoutScale(20.0f)));
+
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec4 pill_bg = dark_focused_row ? ImVec4(1.0f, 1.0f, 1.0f, 0.20f)
+                                          : (s_light_theme ? UIPrimaryDarkColor : ImVec4(0.10f, 0.14f, 0.21f, 0.95f));
+  const ImVec4 pill_fg = dark_focused_row ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
+                                          : (is_unset || !enabled ? UIDisabledColor : UIPrimaryTextColor);
+  dl->AddRectFilled(pill_min, pill_max, ImGui::GetColorU32(pill_bg), (pill_max.y - pill_min.y) * 0.5f);
+  dl->AddText(font, font->FontSize * 0.86f,
+              ImVec2(std::floor((pill_min.x + pill_max.x - value_size.x) * 0.5f + 0.5f),
+                     std::floor((pill_min.y + pill_max.y - value_size.y) * 0.5f + 0.5f)),
+              ImGui::GetColorU32(pill_fg), value_text.c_str());
+
+  if (!enabled)
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+  else if (dark_focused_row)
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+
+  ImGui::PushFont(font);
+  ImGui::RenderTextClipped(title_bb.Min, title_bb.Max, title, nullptr, nullptr, ImVec2(0.0f, 0.0f), &title_bb);
+  ImGui::PopFont();
+
+  if (summary)
+  {
+    ImGui::PushFont(summary_font);
+    if (dark_focused_row)
+      ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImVec4(0.92f, 0.96f, 1.0f, 0.90f)));
+    ImGui::RenderTextClipped(summary_bb.Min, summary_bb.Max, summary, nullptr, nullptr, ImVec2(0.0f, 0.0f),
+                             &summary_bb);
+    if (dark_focused_row)
+      ImGui::PopStyleColor();
+    ImGui::PopFont();
+  }
+
+  if (!enabled || dark_focused_row)
+    ImGui::PopStyleColor();
+
+  const float track_cy = bb.Max.y - LayoutScale(10.0f);
+  const ImRect track_rect(ImVec2(bb.Min.x, track_cy - LayoutScale(3.5f)),
+                          ImVec2(bb.Max.x, track_cy + LayoutScale(3.5f)));
+  const ImRect hit_rect(ImVec2(bb.Min.x - LayoutScale(6.0f), std::min(track_cy - LayoutScale(22.0f), bb.Max.y - LayoutScale(44.0f))),
+                        ImVec2(bb.Max.x + LayoutScale(6.0f), bb.Max.y + LayoutScale(8.0f)));
+  const bool changed = DrawModernSliderInt(item_id, track_rect, hit_rect, value, min, max, increment, focused, enabled,
+                                           is_unset, true, true, SliderVisualStyle::SettingsRow);
+  s_menu_button_index++;
+  return changed;
+#else
+  (void)unset_label;
+  (void)is_unset;
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb);
@@ -1760,29 +2174,15 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, s32* v
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
-#ifdef __SWITCH__
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, LayoutScale(26.0f));
-#endif
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(ImGuiFullscreen::LAYOUT_MENU_BUTTON_X_PADDING,
                                                               ImGuiFullscreen::LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
-#ifdef __SWITCH__
-  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
-  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
-  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f)
-                                                                 : ImVec4(0.03f, 0.05f, 0.10f, 0.56f));
-#endif
 
   if (ImGui::BeginPopupModal(title, nullptr,
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
   {
     ImGui::SetNextItemWidth(LayoutScale(450.0f));
     changed = ImGui::SliderInt("##value", value, min, max, format, ImGuiSliderFlags_NoInput);
-#ifdef __SWITCH__
-    if (changed)
-      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-#endif
 
     BeginMenuButtons();
     if (MenuButton("OK", nullptr, true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY))
@@ -1792,21 +2192,90 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, s32* v
     ImGui::EndPopup();
   }
 
-#ifdef __SWITCH__
-  ImGui::PopStyleColor(3);
-  ImGui::PopStyleVar(2);
-#endif
   ImGui::PopStyleVar(3);
   ImGui::PopFont();
 
   return changed;
+#endif
 }
 
 bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, float* value, float min, float max,
                                   float increment, const char* format, bool enabled /*= true*/,
                                   float height /*= LAYOUT_MENU_BUTTON_HEIGHT*/, ImFont* font /*= g_large_font*/,
-                                  ImFont* summary_font /*= g_medium_font*/)
+                                  ImFont* summary_font /*= g_medium_font*/, const char* unset_label /*= nullptr*/,
+                                  bool is_unset /*= false*/)
 {
+#ifdef __SWITCH__
+  const float row_h = height + (summary ? 22.0f : 14.0f);
+  ImRect bb;
+  bool visible, hovered;
+  MenuButtonFrame(title, enabled, row_h, &visible, &hovered, &bb, 0, 0.0f, false);
+  if (!visible)
+    return false;
+
+  ImGuiWindow* cur_win = ImGui::GetCurrentWindow();
+  const ImGuiID item_id = cur_win->GetID(title);
+  const bool focused = enabled && (ImGui::IsItemFocused() || (GImGui->NavWindow == cur_win && GImGui->NavId == item_id));
+  const bool dark_focused_row = (!s_light_theme && focused);
+
+  const SmallString value_text =
+    (is_unset && unset_label) ? SmallString(unset_label) : SmallString::from_sprintf(format, *value);
+  const ImVec2 pill_pad = LayoutScale(12.0f, 3.0f);
+  const ImVec2 value_size = font->CalcTextSizeA(font->FontSize * 0.86f, FLT_MAX, 0.0f, value_text.c_str());
+  const ImVec2 pill_max(bb.Max.x, bb.Min.y + font->FontSize + pill_pad.y * 1.4f);
+  const ImVec2 pill_min(pill_max.x - value_size.x - pill_pad.x * 2.0f, bb.Min.y - pill_pad.y * 0.2f);
+  const float text_end = pill_min.x - LayoutScale(12.0f);
+  const float midpoint = bb.Min.y + font->FontSize + LayoutScale(3.0f);
+  const ImRect title_bb(bb.Min, ImVec2(text_end, midpoint));
+  const ImRect summary_bb(ImVec2(bb.Min.x, midpoint), ImVec2(text_end, bb.Max.y - LayoutScale(20.0f)));
+
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec4 pill_bg = dark_focused_row ? ImVec4(1.0f, 1.0f, 1.0f, 0.20f)
+                                          : (s_light_theme ? UIPrimaryDarkColor : ImVec4(0.10f, 0.14f, 0.21f, 0.95f));
+  const ImVec4 pill_fg = dark_focused_row ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
+                                          : (is_unset || !enabled ? UIDisabledColor : UIPrimaryTextColor);
+  dl->AddRectFilled(pill_min, pill_max, ImGui::GetColorU32(pill_bg), (pill_max.y - pill_min.y) * 0.5f);
+  dl->AddText(font, font->FontSize * 0.86f,
+              ImVec2(std::floor((pill_min.x + pill_max.x - value_size.x) * 0.5f + 0.5f),
+                     std::floor((pill_min.y + pill_max.y - value_size.y) * 0.5f + 0.5f)),
+              ImGui::GetColorU32(pill_fg), value_text.c_str());
+
+  if (!enabled)
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+  else if (dark_focused_row)
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+
+  ImGui::PushFont(font);
+  ImGui::RenderTextClipped(title_bb.Min, title_bb.Max, title, nullptr, nullptr, ImVec2(0.0f, 0.0f), &title_bb);
+  ImGui::PopFont();
+
+  if (summary)
+  {
+    ImGui::PushFont(summary_font);
+    if (dark_focused_row)
+      ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImVec4(0.92f, 0.96f, 1.0f, 0.90f)));
+    ImGui::RenderTextClipped(summary_bb.Min, summary_bb.Max, summary, nullptr, nullptr, ImVec2(0.0f, 0.0f),
+                             &summary_bb);
+    if (dark_focused_row)
+      ImGui::PopStyleColor();
+    ImGui::PopFont();
+  }
+
+  if (!enabled || dark_focused_row)
+    ImGui::PopStyleColor();
+
+  const float track_cy = bb.Max.y - LayoutScale(10.0f);
+  const ImRect track_rect(ImVec2(bb.Min.x, track_cy - LayoutScale(3.5f)),
+                          ImVec2(bb.Max.x, track_cy + LayoutScale(3.5f)));
+  const ImRect hit_rect(ImVec2(bb.Min.x - LayoutScale(6.0f), std::min(track_cy - LayoutScale(22.0f), bb.Max.y - LayoutScale(44.0f))),
+                        ImVec2(bb.Max.x + LayoutScale(6.0f), bb.Max.y + LayoutScale(8.0f)));
+  const bool changed = DrawModernSliderFloat(item_id, track_rect, hit_rect, value, min, max, increment, focused,
+                                             enabled, is_unset, true, true, SliderVisualStyle::SettingsRow);
+  s_menu_button_index++;
+  return changed;
+#else
+  (void)unset_label;
+  (void)is_unset;
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb);
@@ -1851,29 +2320,15 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, float*
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
-#ifdef __SWITCH__
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, LayoutScale(1.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, LayoutScale(26.0f));
-#endif
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(ImGuiFullscreen::LAYOUT_MENU_BUTTON_X_PADDING,
                                                               ImGuiFullscreen::LAYOUT_MENU_BUTTON_Y_PADDING));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
-#ifdef __SWITCH__
-  ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
-  ImGui::PushStyleColor(ImGuiCol_Border, UIPrimaryLineColor);
-  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, s_light_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.34f)
-                                                                 : ImVec4(0.03f, 0.05f, 0.10f, 0.56f));
-#endif
 
   if (ImGui::BeginPopupModal(title, nullptr,
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
   {
     ImGui::SetNextItemWidth(LayoutScale(450.0f));
     changed = ImGui::SliderFloat("##value", value, min, max, format, ImGuiSliderFlags_NoInput);
-#ifdef __SWITCH__
-    if (changed)
-      SwitchUIAudio::PlaySfx(SwitchUIAudio::Sfx::Move);
-#endif
 
     BeginMenuButtons();
     if (MenuButton("OK", nullptr, true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY))
@@ -1883,14 +2338,11 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, float*
     ImGui::EndPopup();
   }
 
-#ifdef __SWITCH__
-  ImGui::PopStyleColor(3);
-  ImGui::PopStyleVar(2);
-#endif
   ImGui::PopStyleVar(3);
   ImGui::PopFont();
 
   return changed;
+#endif
 }
 
 bool ImGuiFullscreen::MenuButtonWithValue(const char* title, const char* summary, const char* value, bool enabled,

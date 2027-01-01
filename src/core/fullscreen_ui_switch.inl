@@ -2358,7 +2358,8 @@ void DrawDashboardSettings(bool achievements)
   ImGui::SetCursorScreenPos(Point(336, 156));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   const ImGuiWindowFlags sc_flags = AnyOverlayActive()
-    ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse) : 0;
+    ? (ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollWithMouse)
+    : (ImGuiFullscreen::IsSliderTouchCaptured() ? ImGuiWindowFlags_NoScrollWithMouse : 0);
   if (ImGui::BeginChild("settings-content", Point(884, 474), 0, sc_flags)) {
     if (s_apply_zone_focus && s_focus_zone == FocusZone::SettingsContent) {
       s_apply_zone_focus = false;
@@ -2375,13 +2376,8 @@ void DrawDashboardSettings(bool achievements)
       s_was_in_settings_content = true;
     }
 
-    if (s_focus_zone == FocusZone::SettingsContent && !AnyOverlayActive()) {
+    if (s_focus_zone == FocusZone::SettingsContent && !AnyOverlayActive())
       s_settings_scroll[s_settings_category] = ImGui::GetScrollY();
-      if (NavLeft() && !ImGui::IsAnyItemActive()) {
-        s_was_in_settings_content = false;
-        EnterZone(FocusZone::SettingsCats);
-      }
-    }
 
     auto lock = Host::GetSettingsLock();
     switch (s_settings_category) {
@@ -2442,6 +2438,14 @@ void DrawDashboardSettings(bool achievements)
         ImGui::PushID("sys_emu"); DrawEmulationSettingsPage(); ImGui::PopID();
         ImGui::PushID("adv"); DrawAdvancedSettingsPage(); ImGui::PopID();
         break;
+    }
+
+    if (s_focus_zone == FocusZone::SettingsContent && !AnyOverlayActive() &&
+        !ImGuiFullscreen::IsSliderFocused() && !ImGuiFullscreen::IsSliderTouchCaptured() &&
+        NavLeft() && !ImGui::IsAnyItemActive())
+    {
+      s_was_in_settings_content = false;
+      EnterZone(FocusZone::SettingsCats);
     }
   }
   ImGui::EndChild();

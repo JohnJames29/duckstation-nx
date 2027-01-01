@@ -23,6 +23,7 @@
 #include "util/cd_image.h"
 #include "util/gpu_device.h"
 #include "util/imgui_fullscreen.h"
+#include "util/nx_slider.h"
 #include "util/imgui_manager.h"
 #include "util/ini_settings_interface.h"
 #include "util/input_manager.h"
@@ -721,7 +722,9 @@ static void DrawNXInterfaceAudioSection()
     const char* m_summary = (!m_on || mv == 0)
       ? "Muted. Adjust 0-100% dashboard music volume independently of game audio. (Default: 50%)"
       : "Adjust 0-100% dashboard background music volume independently of game audio. (Default: 50%)";
-    if (RangeButton(ICON_FA_VOLUME_DOWN "  Dashboard Music Volume", m_summary, &mv, 0, 100, 5, "%d%%"))
+    if (RangeButton(ICON_FA_VOLUME_DOWN "  Dashboard Music Volume", m_summary, &mv, 0, 100, 5, "%d%%",
+                    true, ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT, g_large_font, g_medium_font,
+                    "Muted", !m_on || mv == 0))
     {
       base->SetIntValue("NXAudio", "MusicVolume", mv);
       SetSettingsChanged(base);
@@ -742,7 +745,9 @@ static void DrawNXInterfaceAudioSection()
     const char* s_summary = (!s_on || sv == 0)
       ? "Muted. Adjust 0-100% navigation effect volume independently of game audio. (Default: 65%)"
       : "Adjust 0-100% navigation & UI sound effect volume independently of game audio. (Default: 65%)";
-    if (RangeButton(ICON_FA_VOLUME_UP "  Navigation Sound Volume", s_summary, &sv, 0, 100, 5, "%d%%"))
+    if (RangeButton(ICON_FA_VOLUME_UP "  Navigation Sound Volume", s_summary, &sv, 0, 100, 5, "%d%%",
+                    true, ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT, g_large_font, g_medium_font,
+                    "Muted", !s_on || sv == 0))
     {
       base->SetIntValue("NXAudio", "SfxVolume", sv);
       SetSettingsChanged(base);
@@ -1201,21 +1206,24 @@ void FullscreenUI::Render()
 
   ImGuiFullscreen::EndLayout();
 
-  if (s_settings_changed.load(std::memory_order_relaxed))
+  if (!ImGuiFullscreen::IsSliderAdjusting())
   {
-    Host::CommitBaseSettingChanges();
-    Host::RunOnCPUThread([]() { System::ApplySettings(false); });
-    s_settings_changed.store(false, std::memory_order_release);
-  }
-  if (s_game_settings_changed.load(std::memory_order_relaxed))
-  {
-    if (s_game_settings_interface)
+    if (s_settings_changed.load(std::memory_order_relaxed))
     {
-      s_game_settings_interface->Save();
-      if (System::IsValid())
-        Host::RunOnCPUThread([]() { System::ReloadGameSettings(false); });
+      Host::CommitBaseSettingChanges();
+      Host::RunOnCPUThread([]() { System::ApplySettings(false); });
+      s_settings_changed.store(false, std::memory_order_release);
     }
-    s_game_settings_changed.store(false, std::memory_order_release);
+    if (s_game_settings_changed.load(std::memory_order_relaxed))
+    {
+      if (s_game_settings_interface)
+      {
+        s_game_settings_interface->Save();
+        if (System::IsValid())
+          Host::RunOnCPUThread([]() { System::ReloadGameSettings(false); });
+      }
+      s_game_settings_changed.store(false, std::memory_order_release);
+    }
   }
 
   ImGuiFullscreen::ResetCloseMenuIfNeeded();
@@ -2565,6 +2573,20 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
   const bool game_settings = IsEditingGameSettings(bsi);
   const std::optional<int> value =
     bsi->GetOptionalIntValue(section, key, game_settings ? std::nullopt : std::optional<int>(default_value));
+#ifdef __SWITCH__
+  s32 cur_value = static_cast<s32>(value.value_or(default_value));
+  const s32 step = static_cast<s32>(NXSlider::ComputeStep(min_value, max_value, 0.0, true));
+  if (RangeButton(title, summary, &cur_value, min_value, max_value, step, format, enabled, height, font,
+                  summary_font, FSUI_CSTR("Use Global Setting"), !value.has_value()))
+  {
+    if (game_settings && cur_value == default_value)
+      bsi->DeleteValue(section, key);
+    else
+      bsi->SetIntValue(section, key, cur_value);
+    SetSettingsChanged(bsi);
+  }
+  return;
+#else
   const SmallString value_text =
     value.has_value() ? SmallString::from_sprintf(format, value.value()) : SmallString(FSUI_VSTR("Use Global Setting"));
 
@@ -2621,6 +2643,7 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
   ImGui::PopStyleColor(4);
   ImGui::PopStyleVar(6);
   ImGui::PopFont();
+#endif
 }
 
 void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* title, const char* summary,
@@ -2631,6 +2654,23 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
   const bool game_settings = IsEditingGameSettings(bsi);
   const std::optional<float> value =
     bsi->GetOptionalFloatValue(section, key, game_settings ? std::nullopt : std::optional<float>(default_value));
+#ifdef __SWITCH__
+  float cur_value = value.value_or(default_value) * multiplier;
+  const float s_min = min_value * multiplier;
+  const float s_max = max_value * multiplier;
+  const float step = static_cast<float>(NXSlider::ComputeStep(s_min, s_max, 0.0, false));
+  if (RangeButton(title, summary, &cur_value, s_min, s_max, step, format, enabled, height, font,
+                  summary_font, FSUI_CSTR("Use Global Setting"), !value.has_value()))
+  {
+    const float saved = cur_value / multiplier;
+    if (game_settings && std::abs(saved - default_value) < 1e-6f)
+      bsi->DeleteValue(section, key);
+    else
+      bsi->SetFloatValue(section, key, saved);
+    SetSettingsChanged(bsi);
+  }
+  return;
+#else
   const SmallString value_text = value.has_value() ? SmallString::from_sprintf(format, value.value() * multiplier) :
                                                      SmallString(FSUI_VSTR("Use Global Setting"));
 
@@ -2690,6 +2730,7 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
   ImGui::PopStyleColor(4);
   ImGui::PopStyleVar(6);
   ImGui::PopFont();
+#endif
 }
 
 void FullscreenUI::DrawFloatSpinBoxSetting(SettingsInterface* bsi, const char* title, const char* summary,
@@ -2700,6 +2741,24 @@ void FullscreenUI::DrawFloatSpinBoxSetting(SettingsInterface* bsi, const char* t
   const bool game_settings = IsEditingGameSettings(bsi);
   const std::optional<float> value =
     bsi->GetOptionalFloatValue(section, key, game_settings ? std::nullopt : std::optional<float>(default_value));
+#ifdef __SWITCH__
+  float cur_value = value.value_or(default_value) * multiplier;
+  const float s_min = min_value * multiplier;
+  const float s_max = max_value * multiplier;
+  const float step = (step_value > 0.0f) ? (step_value * multiplier)
+                                         : static_cast<float>(NXSlider::ComputeStep(s_min, s_max, 0.0, false));
+  if (RangeButton(title, summary, &cur_value, s_min, s_max, step, format, enabled, height, font,
+                  summary_font, FSUI_CSTR("Use Global Setting"), !value.has_value()))
+  {
+    const float saved = cur_value / multiplier;
+    if (game_settings && std::abs(saved - default_value) < 1e-6f)
+      bsi->DeleteValue(section, key);
+    else
+      bsi->SetFloatValue(section, key, saved);
+    SetSettingsChanged(bsi);
+  }
+  return;
+#else
   const SmallString value_text = value.has_value() ? SmallString::from_sprintf(format, value.value() * multiplier) :
                                                      SmallString(FSUI_VSTR("Use Global Setting"));
 
@@ -2820,6 +2879,7 @@ void FullscreenUI::DrawFloatSpinBoxSetting(SettingsInterface* bsi, const char* t
 
   ImGui::PopStyleVar(4);
   ImGui::PopFont();
+#endif
 }
 
 #if 0
@@ -2949,6 +3009,20 @@ void FullscreenUI::DrawIntSpinBoxSetting(SettingsInterface* bsi, const char* tit
   const bool game_settings = IsEditingGameSettings(bsi);
   const std::optional<int> value =
     bsi->GetOptionalIntValue(section, key, game_settings ? std::nullopt : std::optional<int>(default_value));
+#ifdef __SWITCH__
+  s32 cur_value = static_cast<s32>(value.value_or(default_value));
+  const s32 step = (step_value > 0) ? step_value : static_cast<s32>(NXSlider::ComputeStep(min_value, max_value, 0.0, true));
+  if (RangeButton(title, summary, &cur_value, min_value, max_value, step, format, enabled, height, font,
+                  summary_font, FSUI_CSTR("Use Global Setting"), !value.has_value()))
+  {
+    if (game_settings && cur_value == default_value)
+      bsi->DeleteValue(section, key);
+    else
+      bsi->SetIntValue(section, key, cur_value);
+    SetSettingsChanged(bsi);
+  }
+  return;
+#else
   TinyString value_text;
   if (value.has_value())
     value_text.sprintf(format, value.value());
@@ -3066,6 +3140,7 @@ void FullscreenUI::DrawIntSpinBoxSetting(SettingsInterface* bsi, const char* tit
 
   ImGui::PopStyleVar(4);
   ImGui::PopFont();
+#endif
 }
 
 #if 0
@@ -5072,6 +5147,15 @@ void FullscreenUI::DrawControllerSettingsPage()
         freq_summary = FSUI_VSTR("Disabled");
       else
         freq_summary.format(FSUI_FSTR("{} Frames"), frequency);
+#ifdef __SWITCH__
+      if (RangeButton(freq_title, nullptr, &frequency, 0, 60, 1, FSUI_CSTR("Toggle every %d frames")))
+      {
+        if (frequency == 0)
+          bsi->DeleteValue(section.c_str(), freq_key.c_str());
+        else
+          bsi->SetIntValue(section.c_str(), freq_key.c_str(), frequency);
+      }
+#else
       if (MenuButtonWithValue(freq_title, nullptr, freq_summary, true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY))
         ImGui::OpenPopup(freq_title);
 
@@ -5106,6 +5190,7 @@ void FullscreenUI::DrawControllerSettingsPage()
 
       ImGui::PopStyleVar(3);
       ImGui::PopFont();
+#endif
     }
 
     if (!ci->settings.empty())
@@ -5813,9 +5898,8 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
           {
             BeginMenuButtons();
 
-            const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
-
 #if 0
+            const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
             for (u32 i = 0; i < opt.vector_size; i++)
             {
               static constexpr const char* components[] = { "X", "Y", "Z", "W" };
@@ -5832,9 +5916,27 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
               }
             }
 #else
+            bool changed = false;
+#ifdef __SWITCH__
+            static constexpr const char* const comps[] = {"X", "Y", "Z", "W"};
+            for (u32 vi = 0; vi < std::min<u32>(opt.vector_size, 4); vi++)
+            {
+              TinyString lbl = (opt.vector_size == 1) ? TinyString(opt.ui_name.c_str())
+                                                      : TinyString::from_format("{} ({})", opt.ui_name, comps[vi]);
+              const float step_v = (opt.step_value[vi].float_value > 0.0f)
+                                     ? opt.step_value[vi].float_value
+                                     : static_cast<float>(NXSlider::ComputeStep(opt.min_value[vi].float_value,
+                                                                                opt.max_value[vi].float_value, 0.0, false));
+              ImGui::PushID(static_cast<int>(vi));
+              if (RangeButton(lbl.c_str(), nullptr, &opt.value[vi].float_value, opt.min_value[vi].float_value,
+                              opt.max_value[vi].float_value, step_v, "%.3f"))
+                changed = true;
+              ImGui::PopID();
+            }
+#else
+            const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
             ImGui::SetNextItemWidth(end);
 
-            bool changed = false;
             switch (opt.vector_size)
             {
               case 1:
@@ -5865,6 +5967,7 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
               }
               break;
             }
+#endif
 
             if (changed)
             {
@@ -5912,9 +6015,8 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
           {
             BeginMenuButtons();
 
-            const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
-
 #if 0
+            const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
             for (u32 i = 0; i < opt.vector_size; i++)
             {
               static constexpr const char* components[] = { "X", "Y", "Z", "W" };
@@ -5932,6 +6034,24 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
             }
 #else
             bool changed = false;
+#ifdef __SWITCH__
+            static constexpr const char* const comps[] = {"X", "Y", "Z", "W"};
+            for (u32 vi = 0; vi < std::min<u32>(opt.vector_size, 4); vi++)
+            {
+              TinyString lbl = (opt.vector_size == 1) ? TinyString(opt.ui_name.c_str())
+                                                      : TinyString::from_format("{} ({})", opt.ui_name, comps[vi]);
+              const s32 step_v = (opt.step_value[vi].int_value > 0)
+                                   ? opt.step_value[vi].int_value
+                                   : static_cast<s32>(NXSlider::ComputeStep(opt.min_value[vi].int_value,
+                                                                            opt.max_value[vi].int_value, 0.0, true));
+              ImGui::PushID(static_cast<int>(vi));
+              if (RangeButton(lbl.c_str(), nullptr, &opt.value[vi].int_value, opt.min_value[vi].int_value,
+                              opt.max_value[vi].int_value, step_v, "%d"))
+                changed = true;
+              ImGui::PopID();
+            }
+#else
+            const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
             ImGui::SetNextItemWidth(end);
             switch (opt.vector_size)
             {
@@ -5951,7 +6071,7 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
 
               case 3:
               {
-                changed = ImGui::SliderInt2("##value", &opt.value[0].int_value, opt.min_value[0].int_value,
+                changed = ImGui::SliderInt3("##value", &opt.value[0].int_value, opt.min_value[0].int_value,
                                             opt.max_value[0].int_value);
               }
               break;
@@ -5963,6 +6083,7 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
               }
               break;
             }
+#endif
 
             if (changed)
             {
@@ -6894,70 +7015,43 @@ void FullscreenUI::DrawPauseMenu()
         auto qslider = [&](const char* icon, const char* label, s32* val, bool muted, auto&& on_change, auto&& on_toggle_mute) {
           ImGui::PushID(label);
           const ImVec2 p = ImGui::GetCursorScreenPos();
-          const float sh = LayoutScale(44.0f);
+          const float sh = LayoutScale(46.0f);
           ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
           ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
           ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
           const bool pressed = ImGui::Button("##qsl", ImVec2(item_w, sh));
+          const ImGuiID sl_id = ImGui::GetItemID();
           if (pressed)
-            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+            ImGui::SetFocusID(sl_id, ImGui::GetCurrentWindow());
           const bool focused = ImGui::IsItemFocused() || (!IsGamepadInputSource() && ImGui::IsItemHovered());
           ImGui::PopStyleColor(3);
           ImGui::PopID();
-
-          const ImVec2 track_a(p.x + LayoutScale(14), p.y + LayoutScale(31));
-          const ImVec2 track_b(p.x + item_w - LayoutScale(14), p.y + LayoutScale(37));
-          const float tw = std::max(1.0f, track_b.x - track_a.x);
-          bool changed = false;
-
-          if (!q_blocked && focused)
-          {
-            if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) ||
-                ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
-            {
-              const s32 nv = std::max(0, *val - 5);
-              if (nv != *val) { *val = nv; changed = true; }
-            }
-            else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) ||
-                     ImGui::IsKeyPressed(ImGuiKey_RightArrow))
-            {
-              const s32 nv = std::min(100, *val + 5);
-              if (nv != *val) { *val = nv; changed = true; }
-            }
-          }
-          // Touch drag / tap along the slider bar
-          if (!q_blocked && ImGui::IsMouseDown(0))
-          {
-            const ImVec2 mp = ImGui::GetIO().MousePos;
-            if (mp.x >= p.x && mp.x <= p.x + item_w && mp.y >= p.y + LayoutScale(20) && mp.y <= p.y + sh + LayoutScale(4))
-            {
-              const float u = std::clamp((mp.x - track_a.x) / tw, 0.0f, 1.0f);
-              const s32 nv = static_cast<s32>(std::lround(u * 20.0f)) * 5;
-              if (nv != *val) { *val = nv; changed = true; }
-            }
-          }
-          if (changed)
-            on_change(*val);
-          else if (pressed && !q_blocked)
-            on_toggle_mute();
 
           if (focused)
             wdl->AddRectFilled(p, p + ImVec2(item_w, sh), ink(UIPrimaryLightColor), LayoutScale(8));
           const ImVec4 tc = focused ? UIPrimaryTextColor : UIBackgroundTextColor;
           const TinyString vt = muted ? TinyString("Muted") : TinyString::from_format("{}%", *val);
           const ImVec2 vs = g_medium_font->CalcTextSizeA(LayoutScale(13.5f), FLT_MAX, 0.0f, vt.c_str());
-          wdl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(p.x + LayoutScale(14), p.y + LayoutScale(7)), ink(tc), icon);
-          wdl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(p.x + LayoutScale(40), p.y + LayoutScale(7)), ink(tc), label);
-          wdl->AddText(g_medium_font, LayoutScale(13.5f), ImVec2(p.x + item_w - vs.x - LayoutScale(14), p.y + LayoutScale(7)),
+          wdl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(p.x + LayoutScale(14), p.y + LayoutScale(6)), ink(tc), icon);
+          wdl->AddText(g_medium_font, LayoutScale(14.5f), ImVec2(p.x + LayoutScale(40), p.y + LayoutScale(6)), ink(tc), label);
+          const ImVec2 vp_max(p.x + item_w - LayoutScale(10), p.y + LayoutScale(24));
+          const ImVec2 vp_min(vp_max.x - vs.x - LayoutScale(16), p.y + LayoutScale(5));
+          wdl->AddRectFilled(vp_min, vp_max, ink(UIPrimaryDarkColor), (vp_max.y - vp_min.y) * 0.5f);
+          wdl->AddText(g_medium_font, LayoutScale(13.0f),
+                       ImVec2(std::floor((vp_min.x + vp_max.x - vs.x) * 0.5f + 0.5f),
+                              std::floor((vp_min.y + vp_max.y - vs.y) * 0.5f + 0.5f)),
                        ink(muted ? UIDisabledColor : tc), vt.c_str());
-          wdl->AddRectFilled(track_a, track_b, ink(UIPrimaryDarkColor), LayoutScale(3));
-          const float frac = muted ? 0.0f : std::clamp(*val / 100.0f, 0.0f, 1.0f);
-          if (frac > 0.0f)
-            wdl->AddRectFilled(track_a, ImVec2(track_a.x + tw * frac, track_b.y),
-                               ink(UISecondaryStrongColor), LayoutScale(3));
-          const float kx = track_a.x + tw * frac;
-          wdl->AddCircleFilled(ImVec2(kx, (track_a.y + track_b.y) * 0.5f), LayoutScale(5.5f),
-                               ink(muted ? UIDisabledColor : ImVec4(1, 1, 1, 1)), 12);
+
+          const ImRect track_rect(ImVec2(p.x + LayoutScale(14), p.y + LayoutScale(31)),
+                                  ImVec2(p.x + item_w - LayoutScale(14), p.y + LayoutScale(37)));
+          const ImRect hit_rect(ImVec2(p.x, p.y + LayoutScale(20)), ImVec2(p.x + item_w, p.y + sh + LayoutScale(4)));
+          const bool changed = ImGuiFullscreen::DrawModernSliderInt(
+            sl_id, track_rect, hit_rect, val, 0, 100, 5, focused && !q_blocked, !q_blocked, muted,
+            !q_blocked, false, ImGuiFullscreen::SliderVisualStyle::CompactPanel);
+          if (changed)
+            on_change(*val);
+          else if (pressed && !q_blocked)
+            on_toggle_mute();
         };
 
         if (base)

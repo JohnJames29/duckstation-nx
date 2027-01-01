@@ -22,6 +22,7 @@ public:
     Pending,
     Dragging,
     LongPressed,
+    Captured,
   };
 
   struct Output
@@ -43,6 +44,14 @@ public:
     float drag_dy = 0.0f;
     float drag_start_x = 0.0f;
     float drag_start_y = 0.0f;
+
+    bool is_captured = false;
+    bool capture_just_started = false;
+    bool capture_just_ended = false;
+    float capture_x = 0.0f;
+    float capture_y = 0.0f;
+    float capture_start_x = 0.0f;
+    float capture_start_y = 0.0f;
 
     bool long_press_triggered = false;
     float long_press_x = 0.0f;
@@ -69,10 +78,11 @@ public:
 
   State GetState() const { return m_state; }
   bool IsDragging() const { return m_state == State::Dragging; }
+  bool IsCaptured() const { return m_state == State::Captured; }
 
   Output Update(bool finger_down, std::uint32_t finger_id, float x, float y,
                 float scale_x, float scale_y, double now_sec, float dt_sec,
-                bool allow_tap_advance = true)
+                bool allow_tap_advance = true, bool hit_capture_target = false)
   {
     Output out{};
     const float sx = std::max(0.1f, scale_x);
@@ -129,6 +139,26 @@ public:
     {
       if (m_state == State::Idle)
       {
+        if (hit_capture_target)
+        {
+          // Slider/control touch capture: claim finger immediately, zero scroll/tap/long-press.
+          m_state = State::Captured;
+          m_tap_phase = 0;
+          m_finger_id = finger_id;
+          m_start_x = m_last_x = x;
+          m_start_y = m_last_y = y;
+          m_down_time = now_sec;
+          m_vel_wx = m_vel_wy = 0.0f;
+          m_momentum_parking = false;
+          out.is_captured = true;
+          out.capture_just_started = true;
+          out.capture_x = x;
+          out.capture_y = y;
+          out.capture_start_x = x;
+          out.capture_start_y = y;
+          out.park_mouse = true;
+          return out;
+        }
         // New touch: stop momentum, enter Pending (NO MouseDown emitted yet!).
         m_state = State::Pending;
         m_finger_id = finger_id;
@@ -143,6 +173,19 @@ public:
       // Track original finger only
       if (finger_id != m_finger_id)
         return out;
+
+      if (m_state == State::Captured)
+      {
+        m_last_x = x;
+        m_last_y = y;
+        out.is_captured = true;
+        out.capture_x = x;
+        out.capture_y = y;
+        out.capture_start_x = m_start_x;
+        out.capture_start_y = m_start_y;
+        out.park_mouse = true;
+        return out;
+      }
 
       const float dx = x - m_last_x;
       const float dy = y - m_last_y;
@@ -242,6 +285,17 @@ public:
         out.drag_start_x = m_start_x;
         out.drag_start_y = m_start_y;
       }
+      return out;
+    }
+    if (m_state == State::Captured)
+    {
+      m_state = State::Idle;
+      out.capture_just_ended = true;
+      out.capture_x = m_last_x;
+      out.capture_y = m_last_y;
+      out.capture_start_x = m_start_x;
+      out.capture_start_y = m_start_y;
+      out.park_mouse = true;
       return out;
     }
     if (m_state == State::LongPressed)
