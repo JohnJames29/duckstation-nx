@@ -9,7 +9,7 @@ DuckStation-NX brings DuckStation's PlayStation 1 compatibility and accuracy int
   <img src="docs/screenshots/library.jpg" alt="DuckStation-NX Disc Library" width="49%" />
 </p>
 
-> **Important:** A PlayStation 1 BIOS file is required to play games. No BIOS files, games, or copyrighted media are included. Dump your BIOS and discs from your own console and games.
+> **Important:** A PlayStation 1 BIOS file is required to play games. No BIOS files, games, or copyrighted media are included. Dump your BIOS and discs from your own console and games, they will not be included here.
 
 ---
 
