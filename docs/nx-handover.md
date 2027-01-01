@@ -31,10 +31,21 @@
      - `scripts/test-nx-dashboard.sh`: **PASS 311 checks** (added `TestSingleJoyConNavAndPrompts()` covering `ResolvePromptIcon`, `StepTopTabLR` wrapping on Dashboard/Settings, and modal exclusivity blocking).
      - `scripts/test-nx-artwork.sh`: **PASS**.
      - `scripts/test-nx-audio.sh`: **PASS**.
-   - **Switch OLED Deployment / Verification (PAUSED — Pending Reboot):**
+   - **Switch OLED Deployment / Verification (PAUSED — `sys-autopilot` HDLS Handle Invalidated):**
      - `sys-autopilot` `status`, `screenshot`, and `hash_file` respond normally (dev `d303543` running on Dark Home; prod SHA-256 verified untouched).
-     - `sys-autopilot` input calls (`tap_buttons`, `clear_input`) return `input failed (rc=0x1c24ca)` (stale `hiddbg` virtual controller handle after ~3.8 days uptime). Did **not** overwrite `/switch/duckstation-nx/duckstation.nro` while DuckStation-NX is open and did **not** call `restart`.
-     - **After Switch reboot:** Close app (`HOME -> X -> A`), deploy `6215a3d3...` to `/switch/duckstation-nx/duckstation.nro`, verify Pro Controller `L`/`R` non-regression and modal lockout via `sys-autopilot`.
+     - `sys-autopilot` input calls (`tap_buttons`, `clear_input`) return `input failed (rc=0x1c24ca)`. Did **not** overwrite `/switch/duckstation-nx/duckstation.nro` while DuckStation-NX is open and did **not** call `sleep`, `restart`, or `power_off`.
+     - **Root Cause & REST Recovery Investigation (`TooTallNate/sys-autopilot` `1.5.0` & `1.6.0`):**
+       - Both `POST /controller/detach` and `POST /controller/attach` are present in `source/common/routes.c` on installed `1.5.0`.
+       - Live authenticated test results (no reboot/sleep/restart performed):
+         - `GET /status` -> `HTTP 200` (`version:"1.5.0"`, `controllerAttached:true`, `uptimeSeconds:330835`)
+         - `POST /controller/detach` -> `HTTP 500 {"error":"input failed","rc":"0x1c24ca"}`
+         - `POST /input/clear` / MCP `clear_input` -> `HTTP 500 {"error":"input failed","rc":"0x1c24ca"}`
+         - `POST /controller/attach` -> `HTTP 200 {"ok":true}` (no-op because `if (g_attached) return 0;`)
+         - `controllerAttached` remained `true` throughout.
+       - **Why REST detach/attach cannot recover:** In `source/common/input.c` (both `1.5.0` and `1.6.0`), `input_detach()` only sets `g_attached = false` when `hiddbgDetachHdlsVirtualDevice(g_handle)` succeeds. When the native Switch controller-pairing applet invalidates `g_handle` (`rc=0x1c24ca`), `input_detach()` keeps `g_attached = true`, permanently wedging `input_attach()`.
+       - **Non-reboot recovery procedure for future sessions:** Put the Switch to **Sleep and Wake it** once (manually by the user or via authorized power endpoint). `source/common/server.c` handles `PowerEvent_Sleep` by calling `input_suspend()`, which **unconditionally** sets `g_attached = false`, calls `hiddbgReleaseHdlsWorkBuffer(g_session_id)`, sets `g_workbuf_attached = false`, and resets `g_state` — ignoring detach errors — so the next input request or `POST /controller/attach` creates a fresh HDLS handle on wake. If Sleep/Wake does not clear `rc=0x1c24ca`, fall back to a console reboot.
+       - *(Prevention note: `POST /controller/detach` **before** opening the native controller-pairing applet, then `POST /controller/attach` afterward, avoids leaving a stale handle attached.)*
+     - **After Sleep/Wake (or reboot):** Close app (`HOME -> X -> A`), deploy `6215a3d3...` to `/switch/duckstation-nx/duckstation.nro`, verify Pro Controller `L`/`R` non-regression and modal lockout via `sys-autopilot`.
      - **Manual physical single Joy-Con checklist** (`sys-autopilot` emulates a Pro Controller only):
        - Pair single Left Joy-Con horizontally: verify Kenney `SL`/`SR` prompts appear, `SL`/`SR` switch Dashboard tabs, Per-Game Settings categories, Manage Artwork tabs/folders, and Adjust Image zoom; verify `SL`/`SR` do NOT switch tabs behind open modals; verify gameplay controls remain unchanged.
        - Repeat with single Right Joy-Con horizontally.
