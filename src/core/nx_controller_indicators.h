@@ -149,12 +149,46 @@ inline uint8_t PlayerLedMask(uint32_t player_index)
   }
 }
 
-inline constexpr float kUnitSpacing = 24.0f;
+inline constexpr float kUnitSpacing = 22.0f;
 inline constexpr float kChipSpacing = kUnitSpacing;
 inline constexpr float kIconHeight = 34.0f;
 inline constexpr float kHorizIconHeight = 17.5f;
 inline constexpr float kLedStripHeight = 4.5f;
 inline constexpr float kLedToIconGap = 4.0f;
+
+struct IconTexDims
+{
+  int w;
+  int h;
+};
+
+// Exact 1:1 pixel-matched texture dimensions for 720p handheld (scale=1.0) and 1080p docked (scale=1.5).
+inline IconTexDims IconPixelDims(ControllerKind kind, bool hi_dpi)
+{
+  if (hi_dpi)
+  {
+    switch (kind)
+    {
+      case ControllerKind::Handheld:              return {116, 51};
+      case ControllerKind::JoyConPair:            return {43, 51};
+      case ControllerKind::JoyConLeftHorizontal:
+      case ControllerKind::JoyConRightHorizontal: return {70, 26};
+      case ControllerKind::ProController:
+      case ControllerKind::None:
+      default:                                    return {72, 51};
+    }
+  }
+  switch (kind)
+  {
+    case ControllerKind::Handheld:              return {77, 34};
+    case ControllerKind::JoyConPair:            return {29, 34};
+    case ControllerKind::JoyConLeftHorizontal:
+    case ControllerKind::JoyConRightHorizontal: return {47, 18};
+    case ControllerKind::ProController:
+    case ControllerKind::None:
+    default:                                    return {48, 34};
+  }
+}
 
 inline float IconLogicalWidth(ControllerKind kind)
 {

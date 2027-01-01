@@ -53,15 +53,26 @@ constexpr std::array<const char*, static_cast<size_t>(PromptIcon::Count)> kPromp
   "nx/prompts/switch_stick_r_press.png",
 };
 
-constexpr std::array<const char*, static_cast<size_t>(ControllerLayer::Count)> kControllerLayerFiles = {
-  "nx/controllers/pro_outline.png",
-  "nx/controllers/pair_left_outline.png",
-  "nx/controllers/pair_right_outline.png",
-  "nx/controllers/horiz_left_outline.png",
-  "nx/controllers/horiz_right_outline.png",
-  "nx/controllers/handheld_tablet_outline.png",
-  "nx/controllers/handheld_left_outline.png",
-  "nx/controllers/handheld_right_outline.png",
+constexpr std::array<const char*, static_cast<size_t>(ControllerLayer::Count)> kControllerLayerFiles720 = {
+  "nx/controllers/pro_outline_720.png",
+  "nx/controllers/pair_left_outline_720.png",
+  "nx/controllers/pair_right_outline_720.png",
+  "nx/controllers/horiz_left_outline_720.png",
+  "nx/controllers/horiz_right_outline_720.png",
+  "nx/controllers/handheld_tablet_outline_720.png",
+  "nx/controllers/handheld_left_outline_720.png",
+  "nx/controllers/handheld_right_outline_720.png",
+};
+
+constexpr std::array<const char*, static_cast<size_t>(ControllerLayer::Count)> kControllerLayerFiles1080 = {
+  "nx/controllers/pro_outline_1080.png",
+  "nx/controllers/pair_left_outline_1080.png",
+  "nx/controllers/pair_right_outline_1080.png",
+  "nx/controllers/horiz_left_outline_1080.png",
+  "nx/controllers/horiz_right_outline_1080.png",
+  "nx/controllers/handheld_tablet_outline_1080.png",
+  "nx/controllers/handheld_left_outline_1080.png",
+  "nx/controllers/handheld_right_outline_1080.png",
 };
 
 constexpr std::array<const char*, static_cast<size_t>(TrophyIcon::Count)> kTrophyFiles = {
@@ -74,7 +85,8 @@ constexpr std::array<const char*, static_cast<size_t>(TrophyIcon::Count)> kTroph
 
 std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(PromptIcon::Count)> s_prompts_filled;
 std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(PromptIcon::Count)> s_prompts_outline;
-std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(ControllerLayer::Count)> s_controllers;
+std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(ControllerLayer::Count)> s_controllers_720;
+std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(ControllerLayer::Count)> s_controllers_1080;
 std::array<std::shared_ptr<GPUTexture>, static_cast<size_t>(TrophyIcon::Count)> s_trophies;
 bool s_initialized = false;
 
@@ -93,8 +105,10 @@ void Initialize()
     s_prompts_filled[i] = LoadOptional(kPromptFilled[i]);
   for (size_t i = 0; i < kPromptOutline.size(); i++)
     s_prompts_outline[i] = LoadOptional(kPromptOutline[i]);
-  for (size_t i = 0; i < kControllerLayerFiles.size(); i++)
-    s_controllers[i] = LoadOptional(kControllerLayerFiles[i]);
+  for (size_t i = 0; i < kControllerLayerFiles720.size(); i++)
+    s_controllers_720[i] = LoadOptional(kControllerLayerFiles720[i]);
+  for (size_t i = 0; i < kControllerLayerFiles1080.size(); i++)
+    s_controllers_1080[i] = LoadOptional(kControllerLayerFiles1080[i]);
   for (size_t i = 0; i < kTrophyFiles.size(); i++)
     s_trophies[i] = LoadOptional(kTrophyFiles[i]);
   s_initialized = true;
@@ -104,7 +118,8 @@ void Shutdown()
 {
   for (auto& t : s_prompts_filled) t.reset();
   for (auto& t : s_prompts_outline) t.reset();
-  for (auto& t : s_controllers) t.reset();
+  for (auto& t : s_controllers_720) t.reset();
+  for (auto& t : s_controllers_1080) t.reset();
   for (auto& t : s_trophies) t.reset();
   s_initialized = false;
 }
@@ -121,12 +136,14 @@ GPUTexture* GetPromptTexture(PromptIcon icon, bool outline)
   return s_prompts_filled[idx].get();
 }
 
-GPUTexture* GetControllerLayerTexture(ControllerLayer layer)
+GPUTexture* GetControllerLayerTexture(ControllerLayer layer, bool hi_dpi)
 {
   if (!s_initialized)
     Initialize();
   const size_t idx = static_cast<size_t>(layer);
-  return idx < s_controllers.size() ? s_controllers[idx].get() : nullptr;
+  if (idx >= s_controllers_720.size())
+    return nullptr;
+  return hi_dpi ? s_controllers_1080[idx].get() : s_controllers_720[idx].get();
 }
 
 GPUTexture* GetTrophyTexture(TrophyIcon icon)
@@ -228,27 +245,44 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
   const auto S = [](float v) { return ImGuiFullscreen::LayoutScale(v); };
   const auto snap = [](float v) { return std::floor(v + 0.5f); };
 
-  const float unit_gap = S(kUnitSpacing);
-  const float icon_to_num = S(7.5f);
-  const float num_px = S(17.5f);
-  const float led_sz = S(4.5f);
-  const float led_gap = S(3.2f);
+  const float scale = ImGuiFullscreen::g_layout_scale;
+  const bool hi_dpi = (scale > 1.25f);
+  const bool native_1to1 = hi_dpi ? (std::fabs(scale - 1.5f) < 0.02f) : (std::fabs(scale - 1.0f) < 0.02f);
+
+  const float unit_gap = snap(S(kUnitSpacing));
+  const float icon_to_label = snap(S(7.5f));
+  const float led_sz = snap(S(4.5f));
+  const float led_gap = snap(S(3.2f));
+  const float led_strip_h = snap(S(kLedStripHeight));
+  const float led_to_icon = snap(S(kLedToIconGap));
   const float led_row_w = led_sz * 4.0f + led_gap * 3.0f;
-  const float icon_h = S(kIconHeight);
-  const float total_inner_h = S(kLedStripHeight + kLedToIconGap + kIconHeight);
+  const float slot_icon_h = native_1to1 ? static_cast<float>(IconPixelDims(ControllerKind::ProController, hi_dpi).h)
+                                        : snap(S(kIconHeight));
+  const float total_inner_h = led_strip_h + led_to_icon + slot_icon_h;
   const ImU32 led_off = dark_theme ? IM_COL32(255, 255, 255, 42) : IM_COL32(20, 30, 48, 48);
   const ImU32 led_on = dark_theme ? IM_COL32(92, 230, 118, 255) : IM_COL32(22, 163, 74, 255);
   const ImU32 led_on_inactive = dark_theme ? IM_COL32(245, 180, 74, 205) : IM_COL32(180, 118, 24, 210);
 
   const auto draw_layer = [&](ControllerLayer layer, ImVec2 a, ImVec2 b, ImU32 tint) {
-    if (GPUTexture* tex = GetControllerLayerTexture(layer))
+    if (GPUTexture* tex = GetControllerLayerTexture(layer, hi_dpi))
       dl->AddImage(tex, a, b, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+  };
+
+  const auto icon_dims_for = [&](ControllerKind kind) -> ImVec2 {
+    if (native_1to1)
+    {
+      const IconTexDims d = IconPixelDims(kind, hi_dpi);
+      return ImVec2(static_cast<float>(d.w), static_cast<float>(d.h));
+    }
+    const bool is_horiz = (kind == ControllerKind::JoyConLeftHorizontal ||
+                           kind == ControllerKind::JoyConRightHorizontal);
+    return ImVec2(snap(S(IconLogicalWidth(kind))), snap(S(is_horiz ? kHorizIconHeight : kIconHeight)));
   };
 
   const auto draw_leds = [&](float icon_cx, float strip_top, u32 player_idx, bool active, bool dim_all) {
     const u8 mask = dim_all ? 0u : PlayerLedMask(player_idx);
     const float lx0 = snap(icon_cx - led_row_w * 0.5f);
-    const float ly0 = snap(strip_top + (S(kLedStripHeight) - led_sz) * 0.5f);
+    const float ly0 = snap(strip_top + (led_strip_h - led_sz) * 0.5f);
     for (int b = 0; b < 4; b++)
     {
       const bool lit = ((mask >> b) & 1u) != 0;
@@ -261,8 +295,10 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     }
   };
 
-  float x = left_x;
+  float x = snap(left_x);
   int drawn = 0;
+  const float inner_top = snap(center_y - total_inner_h * 0.5f);
+  const float slot_y = snap(inner_top + led_strip_h + led_to_icon);
 
   for (u32 p = 0; p < SwitchInputSource::NUM_CONTROLLERS && drawn < 4; p++)
   {
@@ -275,21 +311,16 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
       continue;
 
     const float alpha = ind.connected ? 1.0f : 0.48f;
-    const float icon_w = S(IconLogicalWidth(kind));
-    const std::string num = fmt::format("{}", p + 1);
-    const ImVec2 num_sz = f->CalcTextSizeA(num_px, FLT_MAX, 0.0f, num.c_str());
-
-    const float inner_top = center_y - total_inner_h * 0.5f;
+    const ImVec2 dims = icon_dims_for(kind);
     const float icon_x = snap(x);
-    const float icon_y = snap(inner_top + S(kLedStripHeight + kLedToIconGap));
-    const float icon_cx = icon_x + icon_w * 0.5f;
+    const float icon_y = snap(slot_y + (slot_icon_h - dims.y) * 0.5f);
+    const ImVec2 a(icon_x, icon_y);
+    const ImVec2 b(icon_x + dims.x, icon_y + dims.y);
 
-    draw_leds(icon_cx, inner_top, p, ind.connected, false);
+    draw_leds(icon_x + dims.x * 0.5f, inner_top, p, ind.connected, false);
 
     if (kind == ControllerKind::Handheld)
     {
-      const ImVec2 a(icon_x, icon_y);
-      const ImVec2 b(icon_x + icon_w, icon_y + icon_h);
       draw_layer(ControllerLayer::HandheldTablet, a, b, ResolveOutlineColor(0, dark_theme, alpha));
       draw_layer(ControllerLayer::HandheldLeft, a, b,
                  ResolveOutlineColor(ind.left_body_rgba, dark_theme,
@@ -300,8 +331,6 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
     }
     else if (kind == ControllerKind::JoyConPair)
     {
-      const ImVec2 a(icon_x, icon_y);
-      const ImVec2 b(icon_x + icon_w, icon_y + icon_h);
       draw_layer(ControllerLayer::PairLeft, a, b,
                  ResolveOutlineColor(ind.left_body_rgba, dark_theme,
                                      (ind.halves_mask & 0x1) ? alpha : alpha * 0.36f));
@@ -314,41 +343,32 @@ void DrawRealisticControllersBar(ImDrawList* dl, float left_x, float center_y, I
       const bool is_left = (kind == ControllerKind::JoyConLeftHorizontal);
       const u32 body_raw = is_left ? (ind.left_body_rgba ? ind.left_body_rgba : ind.single_body_rgba)
                                    : (ind.right_body_rgba ? ind.right_body_rgba : ind.single_body_rgba);
-      const float h_jc = S(kHorizIconHeight);
-      const float hy0 = snap(icon_y + (icon_h - h_jc) * 0.5f);
-      draw_layer(is_left ? ControllerLayer::HorizLeft : ControllerLayer::HorizRight,
-                 ImVec2(icon_x, hy0), ImVec2(icon_x + icon_w, hy0 + h_jc),
+      draw_layer(is_left ? ControllerLayer::HorizLeft : ControllerLayer::HorizRight, a, b,
                  ResolveOutlineColor(body_raw, dark_theme, alpha));
     }
     else
     {
-      draw_layer(ControllerLayer::Pro, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_w, icon_y + icon_h),
-                 ResolveOutlineColor(ind.single_body_rgba, dark_theme, alpha));
+      draw_layer(ControllerLayer::Pro, a, b, ResolveOutlineColor(ind.single_body_rgba, dark_theme, alpha));
     }
 
-    const float nx = snap(icon_x + icon_w + icon_to_num);
-    const float ny = snap(icon_y + (icon_h - num_sz.y) * 0.50f);
-    dl->AddText(f, num_px, ImVec2(nx, ny), ind.connected ? text_col : muted_col, num.c_str());
-
-    x = nx + num_sz.x + unit_gap;
+    x = icon_x + dims.x + unit_gap;
     drawn++;
   }
 
   if (drawn == 0)
   {
-    const float icon_w = S(IconLogicalWidth(ControllerKind::ProController));
+    const ImVec2 dims = icon_dims_for(ControllerKind::ProController);
     const char* label = "No Controller";
     const float lpx = S(15.5f);
     const ImVec2 lsz = f->CalcTextSizeA(lpx, FLT_MAX, 0.0f, label);
-    const float inner_top = center_y - total_inner_h * 0.5f;
     const float icon_x = snap(left_x);
-    const float icon_y = snap(inner_top + S(kLedStripHeight + kLedToIconGap));
-    draw_leds(icon_x + icon_w * 0.5f, inner_top, 0, false, true);
-    draw_layer(ControllerLayer::Pro, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_w, icon_y + icon_h),
+    draw_leds(icon_x + dims.x * 0.5f, inner_top, 0, false, true);
+    draw_layer(ControllerLayer::Pro, ImVec2(icon_x, slot_y), ImVec2(icon_x + dims.x, slot_y + dims.y),
                ResolveOutlineColor(0, dark_theme, 0.48f));
-    dl->AddText(f, lpx, ImVec2(snap(icon_x + icon_w + icon_to_num), snap(icon_y + (icon_h - lsz.y) * 0.50f)),
+    dl->AddText(f, lpx, ImVec2(snap(icon_x + dims.x + icon_to_label), snap(slot_y + (dims.y - lsz.y) * 0.50f)),
                 muted_col, label);
   }
+  (void)text_col;
 #else
   (void)dl; (void)left_x; (void)center_y; (void)text_col; (void)muted_col; (void)dark_theme;
 #endif

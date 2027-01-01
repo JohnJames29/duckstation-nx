@@ -64,7 +64,7 @@ void Initialize();
 void Shutdown();
 
 GPUTexture* GetPromptTexture(PromptIcon icon, bool outline = false);
-GPUTexture* GetControllerLayerTexture(ControllerLayer layer);
+GPUTexture* GetControllerLayerTexture(ControllerLayer layer, bool hi_dpi = false);
 GPUTexture* GetTrophyTexture(TrophyIcon icon);
 
 float MeasurePromptItem(PromptIcon icon, const char* label, float font_size, float icon_size);

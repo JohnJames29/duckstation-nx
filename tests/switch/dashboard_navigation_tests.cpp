@@ -275,17 +275,22 @@ static int TestControllerIndicators()
   if (lum_of(yel_dark) < 0.70f || lum_of(yel_light) > 0.52f) return -17;
   c += 3;
 
-  // Verify exact traced logical aspect ratios and 4-player standalone width budget (< 360px)
-  if (std::fabs(IconLogicalWidth(ControllerKind::ProController) - 48.2f) > 0.2f ||
-      std::fabs(IconLogicalWidth(ControllerKind::JoyConPair) - 28.7f) > 0.2f ||
-      std::fabs(IconLogicalWidth(ControllerKind::JoyConLeftHorizontal) - 46.7f) > 0.2f ||
-      std::fabs(IconLogicalWidth(ControllerKind::JoyConRightHorizontal) - 46.7f) > 0.2f ||
-      std::fabs(IconLogicalWidth(ControllerKind::Handheld) - 77.3f) > 0.2f ||
-      std::fabs(kHorizIconHeight - 17.5f) > 0.1f ||
-      kIconHeight < 33.0f) return -19;
-  const float four_w = 4.0f * (IconLogicalWidth(ControllerKind::ProController) + 7.5f + 10.0f) + 3.0f * kUnitSpacing;
-  if (four_w >= 360.0f) return -18;
-  c += 2;
+  // Verify exact 1:1 720p & 1080p integer pixel dimensions and 4-player LED-only width budget (< 300px)
+  const auto p720 = IconPixelDims(ControllerKind::ProController, false);
+  const auto p1080 = IconPixelDims(ControllerKind::ProController, true);
+  const auto j720 = IconPixelDims(ControllerKind::JoyConPair, false);
+  const auto j1080 = IconPixelDims(ControllerKind::JoyConPair, true);
+  const auto h720 = IconPixelDims(ControllerKind::JoyConRightHorizontal, false);
+  const auto h1080 = IconPixelDims(ControllerKind::JoyConRightHorizontal, true);
+  const auto hh720 = IconPixelDims(ControllerKind::Handheld, false);
+  const auto hh1080 = IconPixelDims(ControllerKind::Handheld, true);
+  if (p720.w != 48 || p720.h != 34 || p1080.w != 72 || p1080.h != 51) return -19;
+  if (j720.w != 29 || j720.h != 34 || j1080.w != 43 || j1080.h != 51) return -20;
+  if (h720.w != 47 || h720.h != 18 || h1080.w != 70 || h1080.h != 26) return -21;
+  if (hh720.w != 77 || hh720.h != 34 || hh1080.w != 116 || hh1080.h != 51) return -22;
+  const float four_w = 4.0f * p720.w + 3.0f * kUnitSpacing;
+  if (four_w >= 300.0f) return -18;
+  c += 5;
 
   return c;
 }

@@ -1,11 +1,11 @@
 # DuckStation-NX Handover — Interaction, Animation & Modal Focus Fixes
 
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
-- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons)
+- **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs)
 - **Production Install (UNTOUCHED):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro`
-  - **Build SHA-256:** `8f1c43125e3f65fb11c8104a50dcf9957577a4dfc2136db98962e9cbae62b330`
-  - **Build Size:** `27,040,777` bytes
+  - **Build SHA-256:** `dc2421d7d6b1b73f7989a089599ce627c3c0f5c52ba499c919c1ff7862efec15`
+  - **Build Size:** `27,025,429` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
 
 ## Root Causes & Fixes (from `71460ae`)
@@ -72,6 +72,20 @@
     - **Standalone Controller Icons (`src/core/nx_controller_indicators.h`, `src/core/nx_ui_assets.cpp`, `src/util/switch_input_source.cpp`):** Removed all surrounding rectangular chip containers so indicators sit directly on the footer bar like native Switch HOME icons. Enlarged/sharpened 4-LED player strips (`4.2x4.2px`, brighter Nintendo green + OLED glow), upgraded all 4 vector silhouettes (smooth 24-point Pro Controller contour with L/R shoulders and concave arch, flush Handheld OLED tablet + Joy-Cons, twin Joy-Con pair, sleek horizontal single Joy-Con with SL/SR nubs), raised charcoal `#313131`/`#3C3C3C` dark-OLED lift (`L < 0.25f`) with crisp rim while leaving vibrant/light Joy-Con hues intact, and added `sub` color logging in `SwitchStartup::Detail`.
 
 ## Verification Results
+- **Host Test Suites (PASS on `dc2421d7...`):**
+  - `scripts/test-nx-dashboard.sh`: **PASS 224 checks** (exact 1:1 720p/1080p `IconPixelDims`, aspect ratio preservation, `< 300px` 4-player LED-only budget)
+  - `scripts/test-nx-artwork.sh`: **PASS**
+  - `scripts/test-nx-audio.sh`: **PASS**
+- **Exact 1:1 Anti-Aliased Controller Rendering & LED-Only Labels (`dc2421d7...`):**
+  - Root causes eliminated: (1) 4.25× single-level bilinear minification (no mipmaps in `UploadTexture`/`GetLinearConfig`), (2) black RGB `(0,0,0)` on `A=0` transparent texels causing dark edge bleed under straight-alpha filtering, (3) fractional destination quad dimensions.
+  - `scripts/generate-nx-controller-icons.ps1`: exact **8×8 box area-averaged alpha downsample** with `RGB=(255,255,255)` on **every** pixel including `A=0` (zero encoder warnings). Generates 16 exact 1:1 PNGs preserving approved traced geometry (`14`/`9`/`7`/`5.85`): 720p set (`48×34`, `29×34`, `47×18`, `77×34`) + 1080p set (`72×51`, `43×51`, `70×26`, `116×51`).
+  - `nx_controller_indicators.h` & `nx_ui_assets.{h,cpp}`: added `IconPixelDims(kind, hi_dpi)`, dual `s_controllers_720`/`s_controllers_1080` caches, exact integer 1:1 texel-to-pixel lock at 720p/1080p, snapped LEDs, and **removed numerical player labels (`1..4`)** beside connected controllers (dynamic 4-LED strips communicate player assignments cleanly). Rest of UI and Kenney bottom-right prompts unchanged.
+- **Live Switch OLED Verification (`sys-autopilot`, 39-bit HOME forwarder -> `dc2421d7...`):**
+  - RomFS verified: 16 exact `*_720.png` / `*_1080.png` files, 0 legacy files.
+  - Visually verified full screenshots + 5× nearest-neighbor zoom (`scratch/after_oled_zoom5x.png`) across **DuckStation Dark** (Home, `steps/5463`), **DuckStation Light** (Settings, `steps/5466`), and **PlayStation 30th Anniversary** (Settings, `steps/5469`): crisp smooth continuous outlines, zero stair-stepping/black fringes, numerical `1` removed, dynamic 4-LED strip centered & sharp, Kenney prompts unchanged.
+  - Restored **DuckStation Dark** (`Internal Resolution Scale: 5x (1080p)`) on Home (`steps/5473`) and cleared virtual input.
+  - Production `/switch/duckstation/duckstation.nro` SHA-256 unchanged (`d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55`, `26,217,289` bytes).
+  - **Physical check note:** Virtual `sys-autopilot` pad reports as 720p handheld `FullKey` Pro Controller; 1080p docked `*_1080.png` set and paired/horizontal/handheld Joy-Con modes are wired for 1:1 pixel lock and ready for quick physical spot-check.
 - **Host Test Suites (PASS on `8f1c4312...`):**
   - `scripts/test-nx-dashboard.sh`: **PASS 221 checks** (exact traced viewBox aspect ratios: Pro `48.2`, Pair `28.7`, Horiz `46.7`, Handheld `77.3`, `kHorizIconHeight=17.5`, `< 360px` 4-player budget, neutral/chromatic outline checks)
   - `scripts/test-nx-artwork.sh`: **PASS**
