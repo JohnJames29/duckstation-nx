@@ -1,6 +1,6 @@
 # DuckStation-NX Handover — v0.71.0 Public Release Preparation
 
-- **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
+- **Branch:** `nx-modernization`
 - **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons), `62e42a4` (beginner-friendly Settings, UI audio controls, dynamic Home showcase & per-game leak fix), `d303543` (shared modern slider component & touch-capture overhaul), `55a2a17` (single horizontal Joy-Con SL/SR navigation & dynamic Kenney SL/SR prompts), `edada77` (Sleep/Wake recovery & Switch OLED check of `55a2a17`)
 - **Production Install (UNTOUCHED, Hash-Verified):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
 - **Dev Install (Deployed & Hash-Verified — `v0.71.0` Release Candidate):** `/switch/duckstation-nx/duckstation.nro`
@@ -94,7 +94,7 @@
    - Added `NoScrollWithMouse` lock during `IsSliderTouchCaptured()` and guarded `NavLeft()` sidebar return in `DrawDashboardSettings()`.
 
 4. **Verification (Host & Switch OLED):**
-   - **Host tests (`C:\devkitPro\msys2\usr\bin\bash.exe`):** `test-nx-dashboard.sh` **PASS 264 checks** (+22 `TestModernSliderAndTouchCapture`), `test-nx-artwork.sh` **PASS**, `test-nx-audio.sh` **PASS**.
+   - **Host tests (devkitPro MSYS2):** `test-nx-dashboard.sh` **PASS 264 checks** (+22 `TestModernSliderAndTouchCapture`), `test-nx-artwork.sh` **PASS**, `test-nx-audio.sh` **PASS**.
    - **Hardware verified on Switch OLED (`39c6fc87...`):**
      - `Settings -> Audio`: persistence across full restart (`55%`), single D-pad step (`50% -> 55%`), continuous D-pad hold (`55% -> 80%` in 650ms), continuous Left Analog Stick hold (`80% -> 55%` in 700ms with zero sidebar escape), `Game Output Volume`, `Fast Forward Volume`, and `OSD Scale` (`100%`).
      - All 3 themes (`DuckStation Dark`, `DuckStation Light`, `PlayStation 30th Anniversary`) verified on `Settings -> Audio`; restored `DuckStation Dark` on Home.
@@ -120,7 +120,7 @@
    - Top Home showcase updates live whenever highlighting any game in `Recently Played` or `Favorites` (controller or touchscreen) with smooth cross-faded disc art, metadata, region, playtime, Resume state, and debounced save-state screenshot backdrop. `Play`, `Resume`, and `Options` always operate on the showcased game (including when moving `UP` into Hero actions).
 
 4. **Verification (Host & Switch OLED):**
-   - **Host tests (`C:\devkitPro\msys2\usr\bin\bash.exe`):** `test-nx-dashboard.sh` **PASS 242 checks** (+18 `TestHomeShowcaseAndPerfOverlay`), `test-nx-artwork.sh` **PASS**, `test-nx-audio.sh` **PASS**.
+   - **Host tests (devkitPro MSYS2):** `test-nx-dashboard.sh` **PASS 242 checks** (+18 `TestHomeShowcaseAndPerfOverlay`), `test-nx-artwork.sh` **PASS**, `test-nx-audio.sh` **PASS**.
    - **Hardware verified on Switch OLED (`93ae3176...`):**
      - Dynamic Home showcase across `Recently Played`, `Favorites`, Hero `UP`, `Crash Bash` live save-state backdrop, and `Batman & Robin` / `Pink Panther` cross-themes.
      - Settings 11-category sidebar, `Quick Settings`, `Graphics & Perf`, `Save Manager` (incl. `Save State Options`), `Audio`, and `Personalization`: zero `?` glyphs, zero clipped summaries, user configs untouched.
