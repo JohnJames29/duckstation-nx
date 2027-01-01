@@ -3,8 +3,7 @@
 - **Branch:** `nx-modernization` (repo: `c:\github\PS1 Emulator for Switch\duckstation`)
 - **Prior Checkpoints:** `5caaef4` (v1 backup branch `backup/nx-v1-5caaef4`), `52b2250` (complete visual redesign), `71460ae` (UI polish & navigation overhaul), `662a07c` (touch gestures, modal stack & popup nav), `324381d` (calm multidirectional ambient drift), `95ad30c` (clean non-CRT native startup screen), `5d1b786` (top-nav touch, Favorites focus, rounded highlights, async swkbd, global SFX), `fcab4ea` (`DuckStation-NX` casing), `a55cdaf` (analog stick `StickNav` + unified Switch `swkbd`), `f9ff600` (SteamGridDB 2D overhaul, unified footer, unhidden Achievements, seamless startup merge), `748415e` (touch single-tap, trophy highlight alignment, prompt fades, integrated Disc Art picker, Summary dialog, Quick Menu swap), `aaf07ea` (initial Switch-native controller chips), `8b793ac` (louder BGM & standalone controller icons without container boxes), `5441bff` (two-layer sketch-based vector controller icons), `4254ad3` (simplified +25% hollow outline controller icons), `5082aee` (directly traced 14/9 outline SVGs/PNGs), `4ed838d` (8x-AA 1:1 native LED-only controller icons), `62e42a4` (beginner-friendly Settings, UI audio controls, dynamic Home showcase & per-game leak fix), `d303543` (shared modern slider component & touch-capture overhaul)
 - **Production Install (UNTOUCHED, Hash-Verified):** `/switch/duckstation/duckstation.nro` — SHA-256 `d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55` (`26,217,289` bytes)
-- **Dev Install (Currently Running on Switch OLED):** `/switch/duckstation-nx/duckstation.nro` — `d303543`, SHA-256 `39c6fc87b2968fc93bdcb96bdb7db61fff7fe36b513388b8072f9fe52520ffdf` (`26,996,757` bytes)
-- **New Local Build (NOT YET DEPLOYED — Pending Switch Reboot):** `build-switch-ninja/duckstation.nro`
+- **Dev Install (Deployed & Hash-Verified):** `/switch/duckstation-nx/duckstation.nro` — `55a2a17`
   - **Build SHA-256:** `6215a3d3a58600ddf81e5f2932b055d1840eb081ec8edcec034518077abb2db8`
   - **Build Size:** `26,999,549` bytes
   - **App Metadata (NACP & UI):** `DuckStation-NX` / `JohnJames29` / `v0.71.0`
@@ -31,21 +30,19 @@
      - `scripts/test-nx-dashboard.sh`: **PASS 311 checks** (added `TestSingleJoyConNavAndPrompts()` covering `ResolvePromptIcon`, `StepTopTabLR` wrapping on Dashboard/Settings, and modal exclusivity blocking).
      - `scripts/test-nx-artwork.sh`: **PASS**.
      - `scripts/test-nx-audio.sh`: **PASS**.
-   - **Switch OLED Deployment / Verification (PAUSED — `sys-autopilot` HDLS Handle Invalidated):**
-     - `sys-autopilot` `status`, `screenshot`, and `hash_file` respond normally (dev `d303543` running on Dark Home; prod SHA-256 verified untouched).
-     - `sys-autopilot` input calls (`tap_buttons`, `clear_input`) return `input failed (rc=0x1c24ca)`. Did **not** overwrite `/switch/duckstation-nx/duckstation.nro` while DuckStation-NX is open and did **not** call `sleep`, `restart`, or `power_off`.
-     - **Root Cause & REST Recovery Investigation (`TooTallNate/sys-autopilot` `1.5.0` & `1.6.0`):**
+   - **Switch OLED Deployment & Verification (CONFIRMED):**
+     - **Sleep -> Wake Recovery CONFIRMED (No Reboot):** After user performed a single Sleep/Wake cycle, `GET /status` reported `controllerAttached: false` with continuous `uptimeSeconds: 331075` (up from `330835`, confirming zero reboot). Subsequent `clear_input` and `tap_buttons` succeeded cleanly (`rc=0x1c24ca` resolved).
+     - **Prior Root Cause (`TooTallNate/sys-autopilot` `1.5.0` & `1.6.0`):**
        - Both `POST /controller/detach` and `POST /controller/attach` are present in `source/common/routes.c` on installed `1.5.0`.
-       - Live authenticated test results (no reboot/sleep/restart performed):
-         - `GET /status` -> `HTTP 200` (`version:"1.5.0"`, `controllerAttached:true`, `uptimeSeconds:330835`)
-         - `POST /controller/detach` -> `HTTP 500 {"error":"input failed","rc":"0x1c24ca"}`
-         - `POST /input/clear` / MCP `clear_input` -> `HTTP 500 {"error":"input failed","rc":"0x1c24ca"}`
-         - `POST /controller/attach` -> `HTTP 200 {"ok":true}` (no-op because `if (g_attached) return 0;`)
-         - `controllerAttached` remained `true` throughout.
-       - **Why REST detach/attach cannot recover:** In `source/common/input.c` (both `1.5.0` and `1.6.0`), `input_detach()` only sets `g_attached = false` when `hiddbgDetachHdlsVirtualDevice(g_handle)` succeeds. When the native Switch controller-pairing applet invalidates `g_handle` (`rc=0x1c24ca`), `input_detach()` keeps `g_attached = true`, permanently wedging `input_attach()`.
-       - **Non-reboot recovery procedure for future sessions:** Put the Switch to **Sleep and Wake it** once (manually by the user or via authorized power endpoint). `source/common/server.c` handles `PowerEvent_Sleep` by calling `input_suspend()`, which **unconditionally** sets `g_attached = false`, calls `hiddbgReleaseHdlsWorkBuffer(g_session_id)`, sets `g_workbuf_attached = false`, and resets `g_state` — ignoring detach errors — so the next input request or `POST /controller/attach` creates a fresh HDLS handle on wake. If Sleep/Wake does not clear `rc=0x1c24ca`, fall back to a console reboot.
-       - *(Prevention note: `POST /controller/detach` **before** opening the native controller-pairing applet, then `POST /controller/attach` afterward, avoids leaving a stale handle attached.)*
-     - **After Sleep/Wake (or reboot):** Close app (`HOME -> X -> A`), deploy `6215a3d3...` to `/switch/duckstation-nx/duckstation.nro`, verify Pro Controller `L`/`R` non-regression and modal lockout via `sys-autopilot`.
+       - Before Sleep/Wake: `POST /controller/detach` returned `HTTP 500 {"error":"input failed","rc":"0x1c24ca"}`, `POST /input/clear` & MCP `clear_input` returned `HTTP 500 {"error":"input failed","rc":"0x1c24ca"}`, and `POST /controller/attach` returned `HTTP 200 {"ok":true}` as a no-op (`if (g_attached) return 0;`), keeping `controllerAttached: true`.
+       - In `source/common/input.c`, `input_detach()` only clears `g_attached = false` when `hiddbgDetachHdlsVirtualDevice(g_handle)` succeeds. When the native Switch controller-pairing applet invalidates `g_handle`, `input_detach()` wedges `g_attached = true`.
+       - **Recovery procedure for future sessions:** Perform a single **Sleep -> Wake** cycle (`source/common/server.c` calls `input_suspend()` on `PowerEvent_Sleep`, unconditionally resetting `g_attached = false`, releasing the HDLS work buffer, and resetting `g_state`). *(Prevention: `POST /controller/detach` before opening the native pairing applet, then `POST /controller/attach` afterward.)*
+     - **Deployed & Hash-Verified:** Uploaded `build-switch-ninja/duckstation.nro` (`26,999,549` bytes) to `/switch/duckstation-nx/duckstation.nro` (`HTTP 201`). Dev SHA-256 `6215a3d3a58600ddf81e5f2932b055d1840eb081ec8edcec034518077abb2db8` (`matched: true`); production `/switch/duckstation/duckstation.nro` untouched (`d27e61c844b8f6189625815c83a6a511b34d1792c79fe227bf4b6a092fd61f55`, `matched: true`).
+     - **Hardware-Verified on Switch OLED (Pro Controller non-regression):**
+       - Dashboard Top Nav Bar: `R` x4 (Home -> Library -> Recents -> Achievements -> Settings) and `L` x4 back to Home; crisp Kenney `L`/`R` icons flanking pill.
+       - Modal exclusivity: opened Contextual Options (`X`) on Home, pressed `R`, confirmed tab stayed locked on Home behind modal.
+       - Per-Game Settings (`Donald Duck - Quack Attack`): `R` x2 + `L` x1 switched `Summary -> Graphics & Perf -> Controllers -> Graphics & Perf` cleanly with Kenney `L Prev` / `R Next` footer prompts.
+       - Manage Artwork: crisp Kenney `L Covers` / `R Heroes` prompts; `Adjust Image` held `R` (`500ms`) zoomed `Zoom (L/R)` smoothly to `1.64x` with live `512x512` preview and Kenney `L Out` / `R In` prompts; canceled cleanly with `B` x2 without saving; left cleanly on Dark Home with `clear_input`.
      - **Manual physical single Joy-Con checklist** (`sys-autopilot` emulates a Pro Controller only):
        - Pair single Left Joy-Con horizontally: verify Kenney `SL`/`SR` prompts appear, `SL`/`SR` switch Dashboard tabs, Per-Game Settings categories, Manage Artwork tabs/folders, and Adjust Image zoom; verify `SL`/`SR` do NOT switch tabs behind open modals; verify gameplay controls remain unchanged.
        - Repeat with single Right Joy-Con horizontally.
